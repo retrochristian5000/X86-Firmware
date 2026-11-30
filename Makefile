@@ -358,13 +358,15 @@ rom-strip-audit: $(OUT)rom.o
 
 ################ VGA build rules
 
-# VGA src files
-SRCVGA=src/output.c src/string.c src/hw/pci.c src/hw/serialio.c \
-    vgasrc/vgainit.c vgasrc/vgabios.c vgasrc/vgafb.c vgasrc/swcursor.c \
-    vgasrc/vgafonts.c vgasrc/vbe.c \
-    vgasrc/stdvga.c vgasrc/stdvgamodes.c vgasrc/stdvgaio.c \
-    vgasrc/clext.c vgasrc/svgamodes.c vgasrc/atiext.c vgasrc/bochsvga.c vgasrc/geodevga.c \
-    src/fw/coreboot.c vgasrc/cbvga.c vgasrc/bochsdisplay.c vgasrc/ramfb.c
+# All SeaVGABIOS sources execute on x86, including device backends.
+SRCVGA_SUPPORT=src/output.c src/string.c src/hw/pci.c src/hw/serialio.c
+SRCVGA_INTERFACE=vgasrc/vgainit.c vgasrc/vgabios.c vgasrc/vgafb.c vgasrc/swcursor.c \
+    vgasrc/vgafonts.c vgasrc/vbe.c
+SRCVGA_STANDARD=vgasrc/stdvga.c vgasrc/stdvgamodes.c vgasrc/stdvgaio.c
+SRCVGA_SVGA=vgasrc/clext.c vgasrc/svgamodes.c vgasrc/atiext.c vgasrc/bochsvga.c vgasrc/geodevga.c
+SRCVGA_FRAMEBUFFER=src/fw/coreboot.c vgasrc/cbvga.c vgasrc/bochsdisplay.c vgasrc/ramfb.c
+SRCVGA=$(SRCVGA_SUPPORT) $(SRCVGA_INTERFACE) $(SRCVGA_STANDARD) \
+    $(SRCVGA_SVGA) $(SRCVGA_FRAMEBUFFER)
 
 ifeq "$(CONFIG_VGA_FIXUP_ASM)" "y"
 $(OUT)vgaccode16.raw.s: $(OUT)autoconf.h $(OUT)bios-cpu.profile $(patsubst %.c, $(OUT)%.o,$(SRCVGA)) ; $(call whole-compile, $(filter-out -fomit-frame-pointer,$(CFLAGS16)) -fno-omit-frame-pointer -S -Isrc, $(SRCVGA),$@)

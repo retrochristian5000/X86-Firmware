@@ -37,3 +37,17 @@ code. However, much of the SeaBIOS
 [developer documentation](Developer_Documentation.md) applies to
 SeaVGABIOS. To contribute, please join the
 [SeaBIOS mailing list](Mailinglist.md).
+
+Firmware execution boundary
+===========================
+
+SeaVGABIOS runs on the guest x86 CPU (or an x86 option-ROM interpreter),
+not on the display controller. Cirrus, ATI, Bochs, Geode and framebuffer
+backends remain in `vgasrc/` and use the x86 firmware toolchain.
+The source groups in the root Makefile separate BIOS interfaces from
+hardware backends without changing their compilation order.
+
+Device-native non-x86 video firmware belongs in `firmware/video/`,
+with its own processor-specific build and loader. A GPU's vendor or
+PCI device ID alone does not establish the instruction set of any
+on-device processor. See [the native firmware boundary](../firmware/video/README.md).
