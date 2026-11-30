@@ -68,6 +68,8 @@ EXTRAVERSION=
 
 CPPFLAGS = -P -MD -MT $@
 
+# Kconfig uses HOSTCC, not the firmware compiler.
+ifneq ($(config-only),y)
 COMMONCFLAGS := -I$(OUT) -Isrc -Os -MD -g \
     -Wall -Wno-strict-aliasing -Wold-style-definition \
     $(call cc-option,$(CC),-Wtype-limits,) \
@@ -99,7 +101,6 @@ CFLAGS32SEG := $(CFLAGSSEG) -DMODE16=0
 cc16-option = $(shell printf '%s\n' 'unsigned probe(unsigned x) { return x + 1; }' | \
     $(CC) -m32 $(BIOS_CPU_CFLAGS) -mregparm=3 -ffreestanding -Os -Werror \
     $(1) -x c -c -o /dev/null - >/dev/null 2>&1 && printf '%s' '$(1)')
-ifneq ($(config-only),y)
 CFLAGS16_MODE := $(call cc16-option,-m16)
 ifeq ($(CFLAGS16_MODE),)
 CFLAGS16_MODE := $(call cc16-option,-Wa$(COMMA)src/code16gcc.s)
@@ -107,13 +108,13 @@ endif
 ifeq ($(CFLAGS16_MODE),)
 $(error Compiler cannot assemble 16-bit firmware using -m16 or the .code16gcc fallback)
 endif
-endif
 
 # GCC's stack-frame tuning is optional. Do not disable ordinary inlining
 # on compilers that lack it: that changes real-mode calls and stack usage.
 CFLAGS16 := $(CFLAGSSEG) -DMODE16=1 \
     $(CFLAGS16_MODE) \
     $(call cc-option,$(CC),--param large-stack-frame=4,)
+endif
 
 # Run with "make V=1" to see the actual compile commands
 ifdef V

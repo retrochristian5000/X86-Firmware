@@ -3,6 +3,7 @@
 """Exercise CPU-profile selection and incremental rebuilds without a ROM."""
 
 from pathlib import Path
+import os
 import shutil
 import subprocess
 import tempfile
@@ -12,6 +13,34 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class CPUProfileTests(unittest.TestCase):
+    def test_config_only_skips_guest_compiler_probes(self):
+        make = shutil.which("gmake") or shutil.which("make")
+        if not make:
+            self.skipTest("GNU make required")
+        with tempfile.TemporaryDirectory(prefix="seabios-config-") as tmp:
+            work = Path(tmp)
+            log = work / "compiler-called"
+            compiler = work / "compiler"
+            compiler.write_text(
+                '#!/bin/sh\n'
+                'touch "$WHP_TEST_COMPILER_LOG"\n'
+                'exit 1\n', encoding="utf-8")
+            compiler.chmod(0o755)
+            # Exercise the actual flag setup without running recursive Kconfig.
+            source = (ROOT / "Makefile").read_text(encoding="utf-8")
+            (work / "scripts").mkdir()
+            shutil.copyfile(ROOT / "scripts/cpu-profile.mk",
+                            work / "scripts/cpu-profile.mk")
+            (work / "Makefile").write_text(
+                source.split("# Run with", 1)[0] +
+                "\noldnoconfig: ; @:\n", encoding="utf-8")
+            env = dict(os.environ, WHP_TEST_COMPILER_LOG=str(log))
+            result = subprocess.run(
+                [make, "-n", "oldnoconfig", "CC=" + str(compiler)],
+                cwd=work, env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertFalse(log.exists(), "configuration probed guest CC")
+
     def test_profile_stamp(self):
         make = shutil.which("gmake") or shutil.which("make")
         cc = shutil.which("gcc") or shutil.which("clang")
@@ -67,6 +96,13 @@ class CPUProfileTests(unittest.TestCase):
                 if cpu != "i386":
                     for flag in ("-mno-mmx", "-mno-sse", "-mno-sse2"):
                         self.assertIn(flag, stamp)
+            profile = work / "out/bios-cpu.profile"
+            os.utime(profile, ns=(1_000_000_000, 1_000_000_000))
+            result = build("i386")
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(profile.stat().st_mtime_ns, 1_000_000_000)
+            self.assertEqual(len((work / "log").read_text().splitlines()), 4)
+
             result = build("i386", cc, "CFLAGS32FLAT=-m32 -Oz")
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertNotIn("undefined variable", result.stderr)
