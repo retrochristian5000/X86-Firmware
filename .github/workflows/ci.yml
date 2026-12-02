@@ -67,6 +67,9 @@ jobs:
       - name: Verify QEMU SeaBIOS memory reporting contract
         run: python3 scripts/test-memory-report.py
 
+      - name: Verify bounded SMBIOS table traversal
+        run: python3 scripts/test-smbios-tables.py
+
       - name: Verify SeaBIOS boot-menu F9 scancode and prompt
         run: python3 scripts/test-boot-menu-f9.py
 

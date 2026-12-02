@@ -292,28 +292,44 @@ find_acpi_features(void)
  * SMBIOS
  ****************************************************************/
 
+// Return the complete size of a record, including its string terminator.
+// Do not inspect strings until the formatted header and length are valid.
+static u32
+smbios_record_size(const u8 *record, u32 remaining)
+{
+    const struct smbios_structure_header *hdr = (const void *)record;
+    if (remaining < sizeof(*hdr) + 2 || hdr->length < sizeof(*hdr)
+        || hdr->length > remaining - 2)
+        return 0;
+    u32 i;
+    for (i = hdr->length; i < remaining - 1; i++)
+        if (!record[i] && !record[i + 1])
+            return i + 2;
+    return 0;
+}
+
 // Iterator for each sub-table in the smbios blob.
 void *
 smbios_next(void *start, u32 length, void *prev)
 {
-    if (!start)
+    if (!start || length > ~0UL - (unsigned long)start)
         return NULL;
-    void *end = start + length;
-
-    if (!prev) {
-        prev = start;
-    } else {
-        struct smbios_structure_header *hdr = prev;
-        if (prev + sizeof(*hdr) > end)
+    u8 *bytes = start;
+    u32 offset = 0;
+    if (prev) {
+        unsigned long pos = (unsigned long)prev;
+        unsigned long base = (unsigned long)start;
+        if (pos < base || pos - base >= length)
             return NULL;
-        prev += hdr->length + 2;
-        while (prev < end && (*(u8*)(prev-1) != '\0' || *(u8*)(prev-2) != '\0'))
-            prev++;
+        offset = pos - base;
+        u32 size = smbios_record_size(bytes + offset, length - offset);
+        if (!size || bytes[offset] == 127)
+            return NULL;
+        offset += size;
     }
-    struct smbios_structure_header *hdr = prev;
-    if (prev >= end || prev + sizeof(*hdr) >= end || prev + hdr->length >= end)
+    if (!smbios_record_size(bytes + offset, length - offset))
         return NULL;
-    return prev;
+    return bytes + offset;
 }
 
 void *
@@ -527,11 +543,10 @@ smbios_build_tables(struct romfile_s *f_tables,
                     u16 *max_structure_size,
                     u16 *number_of_structures)
 {
-    struct smbios_type_0 *t0;
     u32 qtables_len, need_t0 = 1;
     u8 *qtables, *tables;
 
-    if (f_tables->size != *length)
+    if (!*length || f_tables->size != *length || *length > 0x7fffffff)
         return 0;
 
     qtables = malloc_tmphigh(f_tables->size);
@@ -539,16 +554,26 @@ smbios_build_tables(struct romfile_s *f_tables,
         warn_noalloc();
         return 0;
     }
-    f_tables->copy(f_tables, qtables, f_tables->size);
+    if (f_tables->copy(f_tables, qtables, f_tables->size) != (int)f_tables->size) {
+        free(qtables);
+        return 0;
+    }
     qtables_len = f_tables->size;
 
-    /* did we get a type 0 structure ? */
-    for (t0 = smbios_next(qtables, qtables_len, NULL); t0;
-         t0 = smbios_next(qtables, qtables_len, t0)) {
-        if (t0->header.type == 0) {
-            need_t0 = 0;
-            break;
+    /* Validate the records even when a type 0 is already present. */
+    u32 offset = 0;
+    while (offset < qtables_len) {
+        u32 size = smbios_record_size(qtables + offset, qtables_len - offset);
+        if (!size) {
+            dprintf(1, "Invalid SMBIOS structure at offset %u\n", offset);
+            free(qtables);
+            return 0;
         }
+        if (qtables[offset] == 0)
+            need_t0 = 0;
+        if (qtables[offset] == 127)
+            break;
+        offset += size;
     }
 
     if (need_t0) {
@@ -645,13 +670,16 @@ smbios_romfile_setup(void)
     if (!f_anchor || !f_tables || f_anchor->size > sizeof(ep))
         return 0;
 
-    f_anchor->copy(f_anchor, &ep, f_anchor->size);
+    if (f_anchor->copy(f_anchor, &ep, f_anchor->size) != (int)f_anchor->size)
+        return 0;
 
     if (f_anchor->size == sizeof(ep.ep21) &&
-        ep.ep21.signature == SMBIOS_21_SIGNATURE) {
+        ep.ep21.signature == SMBIOS_21_SIGNATURE &&
+        ep.ep21.length == sizeof(ep.ep21)) {
         return smbios_21_setup_entry_point(f_tables, &ep.ep21);
     } else if (f_anchor->size == sizeof(ep.ep30) &&
-               valid_smbios_30_signature(&ep.ep30)) {
+               valid_smbios_30_signature(&ep.ep30) &&
+               ep.ep30.length == sizeof(ep.ep30)) {
         return smbios_30_setup_entry_point(f_tables, &ep.ep30);
     } else {
         dprintf(1, "Invalid SMBIOS signature at etc/smbios/smbios-anchor\n");
