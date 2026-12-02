@@ -306,3 +306,20 @@ claimed to support large payloads by this change.
 The synthetic early-shadow test forces a payload below E0000, and smoke
 CI builds a fixed 256 KiB ROM rather than silently accepting an auto-sized
 128 KiB image. Compare both ROMs with the same compiler, VGA ROM and machine.
+
+ACPI table relocation bounds
+----------------------------
+
+The QEMU fw_cfg table loader applies ADD_POINTER to a little-endian
+offset within a source blob, not an arbitrary physical address. Both
+ADD_POINTER and WRITE_POINTER now require the target to be inside the
+allocated source blob, below 4 GiB, and representable in the destination
+field (1, 2, 4 or 8 bytes). ADD_CHECKSUM requires its checksum byte to
+lie within the specified nonempty range. Duplicate ALLOCATE commands
+are rejected. A WRITE_POINTER resume record is allocated before sending
+the address to QEMU.
+
+These checks match the producer contract in QEMU's
+hw/acpi/bios-linker-loader.c. Invalid commands use the existing warning
+path without applying the rejected fixup. This is per-command validation,
+not transactional rollback of previously applied loader commands.

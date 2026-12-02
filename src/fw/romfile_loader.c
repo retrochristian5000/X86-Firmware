@@ -1,4 +1,5 @@
 #include "romfile_loader.h"
+#include "romfile-reloc.h" // romfile_reloc_address
 #include "byteorder.h" // leXX_to_cpu/cpu_to_leXX
 #include "util.h" // checksum
 #include "string.h" // strcmp
@@ -77,7 +78,8 @@ static void romfile_loader_allocate(struct romfile_loader_entry_s *entry,
     }
     if (alloc_align < MALLOC_MIN_ALIGN)
         alloc_align = MALLOC_MIN_ALIGN;
-    if (entry->alloc.file[ROMFILE_LOADER_FILESZ - 1])
+    if (entry->alloc.file[ROMFILE_LOADER_FILESZ - 1]
+        || romfile_loader_find(entry->alloc.file, files))
         goto err;
     file->file = romfile_find(entry->alloc.file);
     if (!file->file || !file->file->size)
@@ -112,15 +114,17 @@ static void romfile_loader_add_pointer(struct romfile_loader_entry_s *entry,
     src_file = romfile_loader_find(entry->pointer.src_file, files);
 
     if (!dest_file || !src_file || !dest_file->data || !src_file->data ||
-        offset + entry->pointer.size < offset ||
-        offset + entry->pointer.size > dest_file->file->size ||
+        !romfile_reloc_span(dest_file->file->size, offset,
+                            entry->pointer.size) ||
         entry->pointer.size < 1 || entry->pointer.size > 8 ||
         entry->pointer.size & (entry->pointer.size - 1))
         goto err;
 
     memcpy(&pointer, dest_file->data + offset, entry->pointer.size);
-    pointer = le64_to_cpu(pointer);
-    pointer += (unsigned long)src_file->data;
+    if (!romfile_reloc_address((u32)src_file->data, src_file->file->size,
+                               le64_to_cpu(pointer), entry->pointer.size,
+                               &pointer))
+        goto err;
     pointer = cpu_to_le64(pointer);
     memcpy(dest_file->data + offset, &pointer, entry->pointer.size);
 
@@ -140,8 +144,8 @@ static void romfile_loader_add_checksum(struct romfile_loader_entry_s *entry,
 
     file = romfile_loader_find(entry->cksum.file, files);
 
-    if (!file || !file->data || offset >= file->file->size ||
-        start + len < start || start + len > file->file->size)
+    if (!file || !file->data ||
+        !romfile_reloc_checksum(file->file->size, offset, start, len))
         goto err;
 
     data = file->data + offset;
@@ -166,33 +170,24 @@ static void romfile_loader_write_pointer(struct romfile_loader_entry_s *entry,
     src_file = romfile_loader_find(entry->wr_pointer.src_file, files);
 
     if (!dest_file || !src_file || !src_file->data ||
-        dst_offset + entry->wr_pointer.size < dst_offset ||
-        dst_offset + entry->wr_pointer.size > dest_file->size ||
-        src_offset >= src_file->file->size ||
-        entry->wr_pointer.size < 1 || entry->wr_pointer.size > 8 ||
-        entry->wr_pointer.size & (entry->wr_pointer.size - 1)) {
-        goto err;
-    }
-
-    pointer = (unsigned long)src_file->data + src_offset;
-    /* Make sure the pointer fits within wr_pointer.size */
-    if ((entry->wr_pointer.size != sizeof(u64)) &&
-        ((pointer >> (entry->wr_pointer.size * 8)) > 0)) {
+        !romfile_reloc_span(dest_file->size, dst_offset,
+                            entry->wr_pointer.size) ||
+        !romfile_reloc_address((u32)src_file->data, src_file->file->size,
+                               src_offset, entry->wr_pointer.size, &pointer)) {
         goto err;
     }
     pointer = cpu_to_le64(pointer);
 
-    /* Only supported on QEMU */
-    if (qemu_cfg_write_file(&pointer, dest_file, dst_offset,
-                            entry->wr_pointer.size) != entry->wr_pointer.size) {
-        goto err;
-    }
-
-    /* Store the info so it can replayed later if necessary */
+    /* Reserve the resume record before publishing the pointer to QEMU. */
     struct romfile_wr_pointer_entry *store = malloc_high(sizeof(*store));
     if (!store) {
         warn_noalloc();
         return;
+    }
+    if (qemu_cfg_write_file(&pointer, dest_file, dst_offset,
+                            entry->wr_pointer.size) != entry->wr_pointer.size) {
+        free(store);
+        goto err;
     }
     store->pointer = pointer;
     store->key = qemu_get_romfile_key(dest_file);
