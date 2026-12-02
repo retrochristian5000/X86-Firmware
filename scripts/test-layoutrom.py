@@ -309,6 +309,31 @@ class RomAlignmentReportTests(unittest.TestCase):
                       output.getvalue())
 
 
+class InitRelocationTests(unittest.TestCase):
+    def test_relocation_patch_sites(self):
+        src = StubSection('.text.init', 0xcb3b0, 0, size=16)
+        dst = StubSection('.data.init', 0xcb400, 0, size=8)
+        reloc = layoutrom.Reloc()
+        reloc.symbol = layoutrom.Symbol()
+        reloc.symbol.section = dst
+        reloc.type = 'R_386_32'
+        reloc.offset = 12
+        src.relocs = [reloc]
+        self.assertEqual(layoutrom.getRelocs([src], [dst]), [0xcb3bc])
+        self.assertEqual(layoutrom.getRelocs([src], [dst], 'R_386_PC32'), [])
+        reloc.offset = 13
+        with self.assertRaisesRegex(ValueError, 'outside section'):
+            layoutrom.getRelocs([src], [dst])
+        reloc.offset = 0
+        reloc.type = 'R_386_16'
+        with self.assertRaisesRegex(ValueError, 'Unsupported'):
+            layoutrom.getRelocs([src], [dst])
+        reloc.type = 'R_386_PC32'
+        src.relocs.append(reloc)
+        with self.assertRaisesRegex(ValueError, 'Duplicate'):
+            layoutrom.getRelocs([src], [dst])
+
+
 class ResetVectorTests(unittest.TestCase):
     def test_reset_vector_must_be_at_architectural_address(self):
         symbols = {'reset_vector': StubSymbol(0xfffe0)}

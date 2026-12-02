@@ -109,16 +109,20 @@ void
 interface_init(void)
 {
     // Running at new code address - do code relocation fixups
+    dprintf(1, "POST: initialization entry reached\n");
     malloc_init();
+    dprintf(1, "POST: allocator relocation fixups complete\n");
 
     // Setup romfile items.
     qemu_cfg_init();
+    dprintf(1, "POST: fw_cfg initialization returned\n");
     coreboot_cbfs_init();
     multiboot_init();
 
     // Setup ivt/bda/ebda
     ivt_init();
     bda_init();
+    dprintf(1, "POST: IVT and BDA initialized\n");
 
     // Other interfaces
     boot_init();
@@ -291,8 +295,11 @@ maininit(void)
     // Initialize internal interfaces.
     interface_init();
 
+    dprintf(1, "POST: internal interfaces initialized\n");
+
     // Setup platform devices (including the calibrated firmware timer).
     platform_hardware_setup();
+    dprintf(1, "POST: platform hardware setup returned\n");
 
     // Leave normal boots untouched: request timings explicitly through QEMU
     // with -fw_cfg name=opt/org.seabios/whp-post-timing,string=1.  The file's presence,
@@ -386,13 +393,32 @@ maininit(void)
  * POST entry and code relocation
  ****************************************************************/
 
-// Update given relocs for the code at 'dest' with a given 'delta'
+// Validate the linker-generated list before changing any patch sites.
+static void
+validateRelocs(u32 start, u32 end, u32 size, u32 first)
+{
+    if (start > end || ((start | end) & 3)
+        || start < SYMBOL(code32flat_start)
+        || end > SYMBOL(varlow_start))
+        panic("Invalid init relocation list bounds\n");
+    u32 *reloc;
+    for (reloc = (void*)start; reloc < (u32*)end; reloc++)
+        if (*reloc < first || size < 4 || *reloc > size - 4)
+            panic("Invalid init relocation offset %x\n", *reloc);
+}
+
+// Update little-endian 32-bit fields (x86 relocations can be unaligned).
 static void
 updateRelocs(void *dest, u32 *rstart, u32 *rend, u32 delta)
 {
     u32 *reloc;
-    for (reloc = rstart; reloc < rend; reloc++)
-        *((u32*)(dest + *reloc)) += delta;
+    for (reloc = rstart; reloc < rend; reloc++) {
+        u8 *p = dest + *reloc;
+        u32 value;
+        memcpy(&value, p, sizeof(value));
+        value += delta;
+        memcpy(p, &value, sizeof(value));
+    }
 }
 
 // Relocate init code and then call a function at its new address.
@@ -406,8 +432,19 @@ reloc_preinit(void *f, void *arg)
         func(arg);
 
     // Allocate space for init code.
-    u32 initsize = SYMBOL(code32init_end) - SYMBOL(code32init_start);
+    u32 start = SYMBOL(code32init_start), end = SYMBOL(code32init_end);
+    u32 image = SYMBOL(code32flat_start), imageend = SYMBOL(code32flat_end);
     u32 codealign = SYMBOL(_reloc_min_align);
+    if (image > start || start >= end || end > imageend
+        || !codealign || (codealign & (codealign - 1)))
+        panic("Invalid init relocation image geometry\n");
+    u32 initsize = end - start;
+    validateRelocs(SYMBOL(_reloc_abs_start), SYMBOL(_reloc_abs_end),
+                   initsize, 0);
+    validateRelocs(SYMBOL(_reloc_rel_start), SYMBOL(_reloc_rel_end),
+                   initsize, 0);
+    validateRelocs(SYMBOL(_reloc_init_start), SYMBOL(_reloc_init_end),
+                   imageend - image, SYMBOL(varlow_start) - image);
     void *codedest = memalign_tmp(codealign, initsize);
     void *codesrc = VSYMBOL(code32init_start);
     if (!codedest)
@@ -416,16 +453,25 @@ reloc_preinit(void *f, void *arg)
     // Copy code and update relocs (init absolute, init relative, and runtime)
     dprintf(1, "Relocating init from %p to %p (size %d)\n"
             , codesrc, codedest, initsize);
-    s32 delta = codedest - codesrc;
+    // ELF i386 fixups use modulo-2^32 arithmetic, not signed pointers.
+    u32 dest = (u32)codedest;
+    if (dest > (u32)-1 - initsize || (dest & (codealign - 1))
+        || (dest < imageend && dest + initsize > image))
+        panic("Invalid init relocation destination\n");
+    u32 delta = dest - start;
     memcpy(codedest, codesrc, initsize);
+    if (CONFIG_DEBUG_LEVEL && memcmp(codedest, codesrc, initsize))
+        panic("Init relocation copy differs from source\n");
+    dprintf(1, "POST: init copy complete\n");
     updateRelocs(codedest, VSYMBOL(_reloc_abs_start), VSYMBOL(_reloc_abs_end)
                  , delta);
     updateRelocs(codedest, VSYMBOL(_reloc_rel_start), VSYMBOL(_reloc_rel_end)
                  , -delta);
+    dprintf(1, "POST: relocated init fixups complete\n");
     updateRelocs(VSYMBOL(code32flat_start), VSYMBOL(_reloc_init_start)
                  , VSYMBOL(_reloc_init_end), delta);
-    if (f >= codesrc && f < VSYMBOL(code32init_end))
-        func = f + delta;
+    if ((u32)f >= start && (u32)f < end)
+        func = (void*)(dest + ((u32)f - start));
 
     // Call function in relocated code.
     barrier();

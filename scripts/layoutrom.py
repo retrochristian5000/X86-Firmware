@@ -560,11 +560,23 @@ def strRelocs(outname, outrel, relocs):
 
 # Find relocations to the given sections
 def getRelocs(sections, tosection, type=None):
-    return [section.finalloc + reloc.offset
-            for section in sections
-                for reloc in section.relocs
-                    if (reloc.symbol.section in tosection
-                        and (type is None or reloc.type == type))]
+    positions = []
+    for section in sections:
+        for reloc in section.relocs:
+            if reloc.symbol.section not in tosection:
+                continue
+            if type is not None and reloc.type != type:
+                continue
+            if reloc.type not in ('R_386_32', 'R_386_PC32'):
+                raise ValueError("Unsupported init relocation %s in %s"
+                                 % (reloc.type, section.name))
+            if reloc.offset < 0 or reloc.offset + 4 > section.size:
+                raise ValueError("Init relocation outside section %s"
+                                 % section.name)
+            positions.append(section.finalloc + reloc.offset)
+    if len(positions) != len(set(positions)):
+        raise ValueError("Duplicate init relocation patch site")
+    return positions
 
 # Output the linker scripts for all required sections.
 def writeLinkerScripts(li, out16, out32seg, out32flat):
