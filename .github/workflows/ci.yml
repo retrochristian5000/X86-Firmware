@@ -28,6 +28,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential \
             nasm \
+            lld \
             libncurses-dev \
             pkg-config \
             python3 \
@@ -124,6 +125,9 @@ jobs:
         run: python3 scripts/test-link-workflow.py
       - name: Verify 16-bit VGA call and return fixups
         run: python3 scripts/test-vgafixup-call.py
+
+      - name: Verify VGA ROM header relocation with GNU ld and LLD
+        run: python3 scripts/test-vga-header-link.py
 
       - name: Verify CSM ABI packing boundaries
         run: cc -std=c11 -Wall -Wextra -Werror -Isrc -fsyntax-only scripts/test-legacybios-pack.c

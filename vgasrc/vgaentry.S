@@ -14,7 +14,10 @@
  * Rom Header
  ****************************************************************/
 
-        .section .rom.header
+        // The header contains the real-mode entry jump as well as data.
+        // Mark it allocatable/executable so ELF linkers apply PC-relative
+        // relocations using the final ROM addresses.
+        .section .rom.header,"ax",@progbits
         .code16
         .global _rom_header, _rom_header_size, _rom_header_checksum
 _rom_header:
