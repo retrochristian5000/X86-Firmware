@@ -478,16 +478,14 @@ stdvga_restore_hw_state(u16 seg, struct saveVideoHardware *info)
         stdvga_sequ_write(i+1, GET_FARVAR(seg, info->sequ_regs[i]));
     stdvga_sequ_write(0x00, GET_FARVAR(seg, info->sequ0));
 
-    // Disable CRTC write protection
+    // Select the saved CRTC port range before unlocking its registers.
     u16 crtc_addr = GET_FARVAR(seg, info->crtc_addr);
+    stdvga_misc_mask(0x01, crtc_addr == VGAREG_VGA_CRTC_ADDRESS ? 0x01 : 0x00);
     stdvga_crtc_write(crtc_addr, 0x11, 0x00);
     // Set CRTC regs
     for (i=0; i<25; i++)
         if (i != 0x11)
             stdvga_crtc_write(crtc_addr, i, GET_FARVAR(seg, info->crtc_regs[i]));
-    // select crtc base address
-    stdvga_misc_mask(0x01, crtc_addr == VGAREG_VGA_CRTC_ADDRESS ? 0x01 : 0x00);
-
     // enable write protection if needed
     stdvga_crtc_write(crtc_addr, 0x11, GET_FARVAR(seg, info->crtc_regs[0x11]));
 
