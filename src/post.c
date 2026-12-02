@@ -199,11 +199,14 @@ startBoot(void)
     // Clear low-memory allocations (required by PMM spec).
     memset((void*)BUILD_STACK_ADDR, 0, BUILD_EBDA_MINIMUM - BUILD_STACK_ADDR);
 
-    dprintf(1, "POST: invoking INT 19h boot\n");
+    struct segoff_s vector = GET_IVT(0x19);
+    dprintf(1, "POST: invoking INT 19h boot at %04x:%04x\n",
+            vector.seg, vector.offset);
     struct bregs br;
     memset(&br, 0, sizeof(br));
     br.flags = F_IF;
     call16_int(0x19, &br);
+    panic("INT 19h returned unexpectedly\n");
 }
 
 // Emit opt-in elapsed POST timings.  The firmware's calibrated timer uses
@@ -322,9 +325,13 @@ maininit(void)
     vgarom_setup();
     dprintf(1, "POST: VGA option ROM scan returned\n");
     post_timing_log(post_timing, &post_last, "VGA option ROM");
+    dprintf(1, "POST: setting up console\n");
     sercon_setup();
     post_timing_log(post_timing, &post_last, "serial console");
+    if (GET_IVT(0x10).segoff == FUNC16(entry_10).segoff)
+        warn_printf("No INT 10h console handler installed\n");
     enable_vga_console();
+    dprintf(1, "POST: console setup returned\n");
     post_timing_log(post_timing, &post_last, "VGA console mode / banner");
 
     // Start deferred hardware discovery exactly once. Only the normal
@@ -337,10 +344,13 @@ maininit(void)
 
     // Run option roms
     optionrom_setup();
+    dprintf(1, "POST: option ROM setup returned\n");
     post_timing_log(post_timing, &post_last, "option ROMs");
 
     // Allow user to modify overall boot order.
+    dprintf(1, "POST: entering boot menu\n");
     interactive_bootmenu();
+    dprintf(1, "POST: boot menu returned\n");
     post_timing_log(post_timing, &post_last, "boot menu");
     wait_threads();
     post_timing_log(post_timing, &post_last, "device completion");
@@ -357,6 +367,7 @@ maininit(void)
 
     // Prepare for boot. malloc_prepboot() has already returned unused
     // whole pages of ZoneHigh to E820 before reporting retained storage.
+    dprintf(1, "POST: preparing boot handoff\n");
     prepareboot();
     if (memory_report)
         malloc_report_memory();
@@ -364,6 +375,7 @@ maininit(void)
 
     // Write protect bios memory.
     make_bios_readonly();
+    dprintf(1, "POST: BIOS write protection returned\n");
 
     // Invoke int 19 to start boot process.
     startBoot();

@@ -654,14 +654,22 @@ get_keystroke_full(int msec)
         return -1;
     }
 
-    u32 end = irqtimer_calc(msec);
-    for (;;) {
-        if (check_for_keystroke())
-            return get_raw_keystroke();
-        if (irqtimer_check(end))
-            return -1;
-        yield_toirq();
+    // A missing IRQ0 must not freeze unattended boot.  Use short
+    // calibrated timer intervals to avoid overflowing the 32-bit deadline.
+    while (msec > 0) {
+        int interval = msec > 100 ? 100 : msec;
+        u32 end = timer_calc(interval);
+        for (;;) {
+            if (check_for_keystroke())
+                return get_raw_keystroke();
+            if (timer_check(end))
+                break;
+            // Permit IRQs and workers without halting for an IRQ.
+            yield();
+        }
+        msec -= interval;
     }
+    return -1;
 }
 
 // Read a keystroke - waiting up to 'msec' milliseconds.
@@ -749,15 +757,28 @@ static const char menuchars[] = {
     'u', 'v', 'w', 'x', 'y', 'z'
 };
 
+// Bound queue draining even if an option ROM reports phantom keys.
+static void
+drain_boot_keys(void)
+{
+    int i;
+    for (i = 0; i < 32 && get_keystroke(0) >= 0; i++)
+        ;
+}
+
 // Show IPL option menu.
 void
 interactive_bootmenu(void)
 {
-    if (! CONFIG_BOOTMENU)
+    if (! CONFIG_BOOTMENU) {
+        dprintf(1, "Boot menu: not compiled in\n");
         return;
+    }
     int show_boot_menu = romfile_loadint("etc/show-boot-menu", 1);
-    if (!show_boot_menu)
+    if (!show_boot_menu) {
+        dprintf(1, "Boot menu: disabled by configuration\n");
         return;
+    }
 
     // skip menu if only one boot device and no TPM
     if (show_boot_menu == 2 && !tpm_can_show_menu()
@@ -776,9 +797,9 @@ interactive_bootmenu(void)
     if (dell_ui && !romfile_find("etc/boot-menu-key"))
         menukey = WHP_DELL_F12_SCANCODE;
     int scan_code;
+    dprintf(1, "Boot menu: key=%02x wait=%d ms\n", menukey, menutime);
     if (menutime >= 0) {
-        while (get_keystroke(0) >= 0)
-            ;
+        drain_boot_keys();
 
         char *bootmsg = romfile_loadfile("etc/boot-menu-message", NULL);
         if (bootmsg) {
@@ -813,8 +834,7 @@ interactive_bootmenu(void)
             return;
     }
 
-    while (get_keystroke(0) >= 0)
-        ;
+    drain_boot_keys();
 
     printf("Select boot device:\n\n");
     wait_threads();
@@ -1099,6 +1119,7 @@ do_boot(int seq_nr)
 
     // Boot the given BEV type.
     struct bev_s *ie = &BEV[seq_nr];
+    dprintf(1, "Boot attempt %d: IPL type %d\n", seq_nr, ie->type);
     switch (ie->type) {
     case IPL_TYPE_FLOPPY:
         printf("Booting from Floppy...\n");
@@ -1146,6 +1167,7 @@ void VISIBLE32FLAT
 handle_19(void)
 {
     debug_enter(NULL, DEBUG_HDL_19);
+    dprintf(1, "INT 19h: bootstrap entered\n");
     BootSequence = 0;
     do_boot(0);
 }
