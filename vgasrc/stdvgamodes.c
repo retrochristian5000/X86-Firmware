@@ -462,6 +462,11 @@ stdvga_set_mode(struct vgamode_s *vmode_g, int flags)
     struct stdvga_mode_s *stdmode_g = container_of(
         vmode_g, struct stdvga_mode_s, info);
 
+    // Trace text-mode setup without adding noise to graphics mode changes.
+    int text = GET_GLOBAL(vmode_g->memmodel) == MM_TEXT;
+    if (text)
+        dprintf(1, "VGA text: programming palette\n");
+
     // if palette loading (bit 3 of modeset ctl = 0)
     if (!(flags & MF_NOPALETTE)) {    // Set the PEL mask
         stdvga_pelmask_write(0xff);
@@ -482,12 +487,18 @@ stdvga_set_mode(struct vgamode_s *vmode_g, int flags)
             stdvga_perform_gray_scale_summing(0x00, 0x100);
     }
 
+    if (text)
+        dprintf(1, "VGA text: programming attribute controller\n");
+
     // Set Attribute Ctl
     u8 *regs = GET_GLOBAL(stdmode_g->actl_regs);
     int i;
     for (i = 0; i <= 0x13; i++)
         stdvga_attr_write(i, GET_GLOBAL(regs[i]));
     stdvga_attr_write(0x14, 0x00);
+
+    if (text)
+        dprintf(1, "VGA text: programming sequencer and graphics controller\n");
 
     // Set Sequencer Ctl
     stdvga_sequ_write(0x00, 0x03);
@@ -499,6 +510,9 @@ stdvga_set_mode(struct vgamode_s *vmode_g, int flags)
     regs = GET_GLOBAL(stdmode_g->grdc_regs);
     for (i = 0; i <= 8; i++)
         stdvga_grdc_write(i, GET_GLOBAL(regs[i]));
+
+    if (text)
+        dprintf(1, "VGA text: programming CRTC\n");
 
     // Select the CRTC I/O range before writing to it. VGA hardware
     // ignores accesses to the inactive color/monochrome port range.
@@ -519,13 +533,18 @@ stdvga_set_mode(struct vgamode_s *vmode_g, int flags)
     stdvga_attrindex_write(0x20);
 
     // Clear screen
-    if (!(flags & MF_NOCLEARMEM))
+    if (!(flags & MF_NOCLEARMEM)) {
+        if (text)
+            dprintf(1, "VGA text: clearing VRAM\n");
         clear_screen(vmode_g);
+    }
 
     // Write the fonts in memory
-    u8 memmodel = GET_GLOBAL(vmode_g->memmodel);
-    if (memmodel == MM_TEXT)
+    if (text) {
+        dprintf(1, "VGA text: loading font plane\n");
         stdvga_load_font(get_global_seg(), vgafont16, 0x100, 0, 0, 16);
+        dprintf(1, "VGA text: hardware mode setup complete\n");
+    }
 
     return 0;
 }
