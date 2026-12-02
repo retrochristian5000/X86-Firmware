@@ -25,7 +25,8 @@ NASMFLAGS?=
 # Retain GAS as the default until the NASM path has passed ROM boot tests.
 BIOS_IRQ_ASM ?= gas
 ifeq ($(BIOS_IRQ_ASM),nasm)
-IRQ_ASM_OBJ := $(OUT)src/irq-trampolines.o $(OUT)src/irq-entry.o
+IRQ_ASM_OBJ := $(OUT)src/irq-trampolines.o $(OUT)src/irq-entry.o \
+               $(OUT)src/segmented-entry.o
 IRQ_ASM_CPPFLAGS := -DBIOS_IRQ_ASM_NASM=1
 IRQ_ASM_VERSION_TOOL := ;$(NASM)
 else ifneq ($(BIOS_IRQ_ASM),gas)
@@ -277,7 +278,13 @@ $(OUT)ccode32flat.o: $(OUT)autoconf.h $(OUT)bios-cpu.profile $(OUT)rom-flat-cfla
 # Reassemble on tool/flag changes, including switches back to GAS.
 $(OUT)src/irq-trampolines.o: $(OUT)bios-cpu.profile
 
+# Both NASM entry objects share the ABI macros. Keep source first for $<.
 $(OUT)src/irq-entry.o: src/irq-entry.asm src/entryfuncs.inc $(OUT)bios-cpu.profile
+	@echo "  Assembling (NASM) $@"
+	$(Q)mkdir -p $(dir $@)
+	$(Q)$(NASM) -f elf32 -Isrc/ $(NASMFLAGS) -o $@ $<
+
+$(OUT)src/segmented-entry.o: src/segmented-entry.asm src/entryfuncs.inc $(OUT)bios-cpu.profile
 	@echo "  Assembling (NASM) $@"
 	$(Q)mkdir -p $(dir $@)
 	$(Q)$(NASM) -f elf32 -Isrc/ $(NASMFLAGS) -o $@ $<

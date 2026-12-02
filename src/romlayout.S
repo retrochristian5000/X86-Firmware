@@ -297,6 +297,7 @@ entry_apm16:
         popfw           // restore flags
         lretw
 
+#ifndef BIOS_IRQ_ASM_NASM
         DECLFUNC entry_apm32
         .code32
 entry_apm32:
@@ -324,6 +325,7 @@ entry_pcibios32:
         popfl
         lretl
         .code16
+#endif
 
         DECLFUNC entry_pcibios16
 entry_pcibios16:

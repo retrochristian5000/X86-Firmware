@@ -1,6 +1,8 @@
 ; SPDX-License-Identifier: LGPL-3.0-or-later
 ; Derived from entryfuncs.S, Copyright (C) 2008-2014 Kevin O'Connor.
-; These macros implement the SeaBIOS 16-bit C ABI. Use under BITS 16.
+; Shared register frames work in BITS 16 and BITS 32.
+; BIOS_ENTRY and BIOS_ENTRY_ARG_ST require BITS 16; BIOS_ENTRY_ARG_ESP
+; requires BITS 32.
 %ifndef SEABIOS_ENTRYFUNCS_INC
 %define SEABIOS_ENTRYFUNCS_INC
 
@@ -14,13 +16,14 @@
     push ebp
     push esi
     push edi
-    push es
-    push ds
+    ; bregs stores two 16-bit selectors, even in BITS 32.
+    o16 push es
+    o16 push ds
 %endmacro
 
 %macro BIOS_POPBREGS 0
-    pop ds
-    pop es
+    o16 pop ds
+    o16 pop es
     pop edi
     pop esi
     pop ebp
@@ -74,6 +77,22 @@
     mov eax, esp
     call ecx
     mov esp, ebx
+    BIOS_POPBREGS
+%endmacro
+
+; Segmented 32-bit C entry. Do not zero-extend SP into ESP.
+; The caller provides the flags/selector slots above the 32-byte frame.
+%macro BIOS_ENTRY_ARG_ESP 1
+%if __BITS__ != 32
+    %error BIOS_ENTRY_ARG_ESP requires BITS 32
+%endif
+    cli
+    cld
+    BIOS_PUSHBREGS
+    mov ax, ss
+    mov ds, eax              ; selector is AX; no redundant size prefix
+    mov eax, esp
+    call dword %1
     BIOS_POPBREGS
 %endmacro
 
