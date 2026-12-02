@@ -531,10 +531,12 @@ irqentry_arg_extrastack:
         iretw
 
         // Main entry point for software interrupts (using caller's stack)
+#ifndef BIOS_IRQ_ASM_NASM
         DECLFUNC irqentry_arg
 irqentry_arg:
         ENTRY_ARG_ST
         iretw
+#endif
 
         // Helper macros for hardware interrupt declaration
         .macro IRQ_ENTRY num
@@ -651,11 +653,13 @@ early_shadow_post:
         .code16
 #endif
 
+#ifndef BIOS_IRQ_ASM_NASM
         ORG 0xe2c3
         .global entry_02
 entry_02:
         ENTRY handle_02  // NMI handler does not switch onto extra stack
         iretw
+#endif
 
         ORG 0xe3fe
         .global entry_13_official
