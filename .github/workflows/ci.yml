@@ -141,6 +141,11 @@ jobs:
       - name: Verify Cirrus mode and bank capacity checks
         run: python3 scripts/test-cirrus-mode-capacity.py
 
+      - name: Verify VGA font aperture address boundaries
+        run: |
+          cc -std=c11 -Wall -Wextra -Werror tests/vga-font-address-test.c -o /tmp/vga-font-address-test
+          /tmp/vga-font-address-test
+
       - name: Verify severity labels and debug level gating
         run: python3 scripts/test-log-severity.py
 

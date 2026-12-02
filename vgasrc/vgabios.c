@@ -712,9 +712,9 @@ handle_101104(struct bregs *regs)
 static void
 handle_101110(struct bregs *regs)
 {
-    stdvga_load_font(regs->es, (void*)(regs->bp+0), regs->cx
-                     , regs->dx, regs->bl, regs->bh);
-    set_character_height(regs->bh);
+    if (!stdvga_load_font(regs->es, (void*)(regs->bp+0), regs->cx
+                          , regs->dx, regs->bl, regs->bh))
+        set_character_height(regs->bh);
 }
 
 static void

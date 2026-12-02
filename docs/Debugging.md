@@ -274,3 +274,16 @@ extended mode with MMIO enabled to mode 03h, verifies SR17 readback and
 checks the first text cell at B800:0000. This complements the POST and
 rendered-screen integration test; it does not prove the cause of a
 cold-boot stall.
+
+VGA font aperture addressing
+---------------------------
+
+VGA font data is addressed through plane 2 at A000:0000. Each of the
+eight font blocks occupies 8 KiB, with 256 slots of 32 bytes each.
+The block selector follows VGA hardware order rather than increasing
+physical offsets. Reject requests crossing the selected block or
+exceeding a 32-byte glyph height before changing plane access. A rejected
+custom font load must not change the character height (INT 10h AX=1110h).
+The INT 10h text probe now also compares the loaded letter A in plane 2
+with the ROM font returned by AX=1130h/BH=06h (stage G).
+This distinguishes glyph storage errors from text-cell addressing errors.

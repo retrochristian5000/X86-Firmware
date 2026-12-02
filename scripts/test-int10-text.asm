@@ -89,6 +89,39 @@ start:
     cmp word [es:164], 0x0720
     jne fail
 
+    ; Compare the loaded plane-2 glyph with its ROM font source.
+    mov byte [stage], 'G'
+    mov ax, 0x1130
+    mov bx, 0x0600
+    int 0x10
+    cmp cx, 16
+    jne fail
+    push ds
+    push es
+    pop ds
+    mov si, bp
+    add si, 65 * 16
+    mov ax, 0xa000
+    mov es, ax
+    mov di, 65 * 32
+    mov dx, 0x3c4
+    mov ax, 0x0704
+    out dx, ax
+    mov dx, 0x3ce
+    mov ax, 0x0204
+    out dx, ax
+    mov ax, 0x0005
+    out dx, ax
+    mov ax, 0x0406
+    out dx, ax
+    mov cx, 16
+    cld
+    repe cmpsb
+    pop ds
+    jne fail
+    mov ax, 0x0003
+    int 0x10
+
     mov al, 'P'
     jmp finish
 fail:

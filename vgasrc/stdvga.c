@@ -10,6 +10,7 @@
 #include "stdvga.h" // stdvga_setup
 #include "string.h" // memset_far
 #include "vgabios.h" // struct vgamode_s
+#include "vgafont-address.h" // vga_font_offset
 #include "x86.h" // outb
 
 
@@ -244,18 +245,22 @@ release_font_access(void)
     stdvga_grdc_write(0x05, 0x10);
 }
 
-void
+int
 stdvga_load_font(u16 seg, void *src_far, u16 count
                  , u16 start, u8 destflags, u8 fontsize)
 {
+    if (!vga_font_range_valid(start, count, fontsize))
+        return -1;
+    if (!count)
+        return 0;
     get_font_access();
-    u16 blockaddr = ((destflags & 0x03) << 14) + ((destflags & 0x04) << 11);
-    void *dest_far = (void*)(blockaddr + start*32);
+    void *dest_far = (void*)vga_font_offset(destflags, start);
     u16 i;
     for (i = 0; i < count; i++)
         memcpy_far(SEG_GRAPH, dest_far + i*32
                    , seg, src_far + i*fontsize, fontsize);
     release_font_access();
+    return 0;
 }
 
 
