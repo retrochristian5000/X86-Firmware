@@ -7,6 +7,11 @@
 int main(void)
 {
     struct i440fx_dram_geometry g;
+    for (unsigned int value = 0; value < 256; value++) {
+        unsigned int post = i440fx_dramc_post_value(value);
+        CHECK(post == ((value & 0x10) | 0x41));
+        CHECK(i440fx_dramc_post_value(post) == post);
+    }
     const unsigned char one[] = {4,4,4,4,4,4,4,4};
     CHECK(!i440fx_decode_dram(one, 0xfffc, &g));
     CHECK(g.top == 32*M && g.populated == 1);

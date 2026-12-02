@@ -513,9 +513,24 @@ static void i440fx_check_dram(u16 bdf)
             pci_config_readb(bdf, I440FX_DRAMC),
             pci_config_readb(bdf, I440FX_DRAMT),
             pci_config_readb(bdf, I440FX_FDHC));
-    if (geometry.top != RamSize)
+    if (geometry.top != RamSize) {
         dprintf(1, "440FX DRAM: row top %08x differs from memory inventory %08x; "
                 "retaining inventory\n", geometry.top, RamSize);
+        return;
+    }
+
+    // Only configure a coherent physical geometry. No live memory probes.
+    u8 old = pci_config_readb(bdf, I440FX_DRAMC);
+    u8 desired = i440fx_dramc_post_value(old);
+    if (old != desired)
+        pci_config_writeb(bdf, I440FX_DRAMC, desired);
+    u8 actual = pci_config_readb(bdf, I440FX_DRAMC);
+    if (actual != desired)
+        dprintf(1, "440FX DRAMC: requested %02x, readback %02x\n",
+                desired, actual);
+    else
+        dprintf(3, "440FX DRAMC: normal refresh, queue enabled (%02x)\n",
+                actual);
 }
 
 static void i440fx_mem_addr_setup(struct pci_device *dev, void *arg)

@@ -5,6 +5,20 @@
 #define I440FX_DRAM_ROWS 8
 #define I440FX_DRB_UNIT (8U << 20)
 #define I440FX_DRAM_MAX (1U << 30)
+#define I440FX_DRAMC_DRQE 0x40
+#define I440FX_DRAMC_DEDM 0x20
+#define I440FX_DRAMC_DRFT 0x10
+#define I440FX_DRAMC_DRR  0x07
+#define I440FX_DRAMC_NORMAL 0x01
+
+// Finish POST with normal refresh and no EDO detection. Keep the board's
+// existing refresh type rather than guessing its installed DRAM technology.
+static inline unsigned char
+i440fx_dramc_post_value(unsigned char old)
+{
+    return (old & I440FX_DRAMC_DRFT) | I440FX_DRAMC_DRQE
+        | I440FX_DRAMC_NORMAL;
+}
 
 struct i440fx_dram_geometry {
     unsigned int top;
