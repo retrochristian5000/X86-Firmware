@@ -163,7 +163,9 @@ __farcall16:
 
         retl
 
-// IRQ trampolines
+// IRQ trampolines. The optional NASM object supplies the same symbols
+// and independently placeable .text.asm.* sections.
+#ifndef BIOS_IRQ_ASM_NASM
         .macro IRQ_TRAMPOLINE num
         DECLFUNC irq_trampoline_0x\num
         irq_trampoline_0x\num :
@@ -182,6 +184,7 @@ __farcall16:
         IRQ_TRAMPOLINE 1b
         IRQ_TRAMPOLINE 1c
         IRQ_TRAMPOLINE 4a
+#endif
 
 
 /****************************************************************

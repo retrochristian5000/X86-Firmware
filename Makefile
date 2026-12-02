@@ -21,6 +21,16 @@ endif
 AS=$(CROSS_PREFIX)as
 NASM?=nasm
 NASMFLAGS?=
+# Select a production assembler for the small IRQ trampoline group.
+# Retain GAS as the default until the NASM path has passed ROM boot tests.
+BIOS_IRQ_ASM ?= gas
+ifeq ($(BIOS_IRQ_ASM),nasm)
+IRQ_ASM_OBJ := $(OUT)src/irq-trampolines.o
+IRQ_ASM_CPPFLAGS := -DBIOS_IRQ_ASM_NASM=1
+IRQ_ASM_VERSION_TOOL := ;$(NASM)
+else ifneq ($(BIOS_IRQ_ASM),gas)
+$(error Unsupported BIOS_IRQ_ASM: use gas or nasm)
+endif
 LD=$(CROSS_PREFIX)ld
 OBJCOPY=$(CROSS_PREFIX)objcopy
 OBJDUMP=$(CROSS_PREFIX)objdump
@@ -213,6 +223,9 @@ $(OUT)bios-cpu.profile: FORCE
 			$(call profile-quote,BIOS_CPU_CFLAGS=$(BIOS_CPU_CFLAGS)) \
 			$(call profile-quote,CC=$(CC)) \
 			$(call profile-quote,AS=$(AS)) \
+			$(call profile-quote,BIOS_IRQ_ASM=$(BIOS_IRQ_ASM)) \
+			$(call profile-quote,NASM=$(NASM)) \
+			$(call profile-quote,NASMFLAGS=$(NASMFLAGS)) \
 			$(call profile-quote,CFLAGS16=$(CFLAGS16)) \
 			$(call profile-quote,CFLAGS32SEG=$(CFLAGS32SEG)) \
 			$(call profile-quote,CFLAGS32FLAT=$(CFLAGS32FLAT)) \
@@ -261,15 +274,18 @@ $(OUT)rom-flat-cflags.profile: FORCE
 
 $(OUT)ccode32flat.o: $(OUT)autoconf.h $(OUT)bios-cpu.profile $(OUT)rom-flat-cflags.profile $(patsubst %.c, $(OUT)src/%.o,$(SRC32FLAT)) ; $(call whole-compile, $(CFLAGS32FLAT) $(ROM_FLAT_SIZE_CFLAGS), $(addprefix src/, $(SRC32FLAT)),$@)
 
+# Reassemble on tool/flag changes, including switches back to GAS.
+$(OUT)src/irq-trampolines.o: $(OUT)bios-cpu.profile
+
 $(OUT)romlayout.o: src/romlayout.S src/early-shadow.S $(OUT)autoconf.h $(OUT)bios-cpu.profile $(OUT)asm-offsets.h
 	@echo "  Compiling (16bit) $@"
-	$(Q)$(CC) $(CFLAGS16) -c -D__ASSEMBLY__ $< -o $@
+	$(Q)$(CC) $(CFLAGS16) $(IRQ_ASM_CPPFLAGS) -c -D__ASSEMBLY__ $< -o $@
 
 # Keep the intermediate links independent of linker-script generation.
 # A layout-only change must not rebuild the whole-program ELF inputs.
-$(OUT)autoversion.h: src/version.c scripts/buildversion.py $(OUT)ccode32flat.o $(OUT)ccode16.o $(OUT)code32seg.o $(OUT)romlayout.o
+$(OUT)autoversion.h: src/version.c scripts/buildversion.py $(OUT)ccode32flat.o $(OUT)ccode16.o $(OUT)code32seg.o $(OUT)romlayout.o $(IRQ_ASM_OBJ)
 	@echo "  Building BIOS version"
-	$(Q)$(PYTHON) ./scripts/buildversion.py -e "$(EXTRAVERSION)" -t "$(CC);$(AS);$(LD);$(OBJCOPY);$(OBJDUMP);$(STRIP)" $@
+	$(Q)$(PYTHON) ./scripts/buildversion.py -e "$(EXTRAVERSION)" -t "$(CC);$(AS);$(LD);$(OBJCOPY);$(OBJDUMP);$(STRIP)$(IRQ_ASM_VERSION_TOOL)" $@
 
 $(OUT)version.o: src/version.c $(OUT)autoversion.h
 	$(Q)$(CC) $(CFLAGS32FLAT) -c $< -o $@
@@ -278,7 +294,7 @@ $(OUT)code32flat.o: $(OUT)ccode32flat.o $(OUT)version.o
 	@echo "  Linking $@"
 	$(Q)$(LD) $(LD32BIT_FLAG) -r $^ -o $@
 
-$(OUT)code16.o: $(OUT)ccode16.o $(OUT)romlayout.o
+$(OUT)code16.o: $(OUT)ccode16.o $(OUT)romlayout.o $(IRQ_ASM_OBJ)
 	@echo "  Linking $@"
 	$(Q)$(LD) $(LD32BIT_FLAG) -r $^ -o $@
 
