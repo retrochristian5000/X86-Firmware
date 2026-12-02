@@ -33,6 +33,40 @@
     pop eax
 %endmacro
 
+; These two macros require asm-offsets.inc from the C compiler.
+; DS:EAX addresses the frame. The caller pushed DS then EAX on its
+; original stack. Explicit memory sizes avoid changing the POP width.
+%macro BIOS_SAVEBREGS_POP_DSEAX 0
+%if __BITS__ != 16
+    %error BIOS_SAVEBREGS_POP_DSEAX requires BITS 16
+%endif
+    pop dword [eax + BREGS_eax]
+    pop word [eax + BREGS_ds]
+    mov [eax + BREGS_edi], edi
+    mov [eax + BREGS_esi], esi
+    mov [eax + BREGS_ebp], ebp
+    mov [eax + BREGS_ebx], ebx
+    mov [eax + BREGS_edx], edx
+    mov [eax + BREGS_ecx], ecx
+    mov [eax + BREGS_es], es
+%endmacro
+
+%macro BIOS_RESTOREBREGS_DSEAX 0
+%if __BITS__ != 16
+    %error BIOS_RESTOREBREGS_DSEAX requires BITS 16
+%endif
+    mov edi, [eax + BREGS_edi]
+    mov esi, [eax + BREGS_esi]
+    mov ebp, [eax + BREGS_ebp]
+    mov ebx, [eax + BREGS_ebx]
+    mov edx, [eax + BREGS_edx]
+    mov ecx, [eax + BREGS_ecx]
+    mov es, [eax + BREGS_es]
+    push dword [eax + BREGS_eax]
+    mov ds, [eax + BREGS_ds]
+    pop eax
+%endmacro
+
 ; No bregs argument; preserve volatile C registers and original ESP.
 %macro BIOS_ENTRY 1
     cli

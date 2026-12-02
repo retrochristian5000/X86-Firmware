@@ -125,6 +125,7 @@ transition16big:
 // Far call a 16bit function from 16bit mode with a specified cpu register state
 // %eax = address of struct bregs, %edx = segment of struct bregs
 // Clobbers: %e[bc]x, %e[ds]i, flags
+#ifndef BIOS_IRQ_ASM_NASM
         DECLFUNC __farcall16
 __farcall16:
         // Save %edx/%eax, %ebp
@@ -162,6 +163,7 @@ __farcall16:
         popl %ebp
 
         retl
+#endif
 
 // IRQ trampolines. The optional NASM object supplies the same symbols
 // and independently placeable .text.asm.* sections.
@@ -473,6 +475,7 @@ entry_sercon:
  ****************************************************************/
 
         // Main entry point for hardware interrupts handled on extra stack
+#ifndef BIOS_IRQ_ASM_NASM
         DECLFUNC irqentry_extrastack
 irqentry_extrastack:
         cli
@@ -531,6 +534,7 @@ irqentry_arg_extrastack:
         pushl BREGS_code(%eax)
         RESTOREBREGS_DSEAX
         iretw
+#endif
 
         // Main entry point for software interrupts (using caller's stack)
 #ifndef BIOS_IRQ_ASM_NASM
