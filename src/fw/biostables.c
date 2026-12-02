@@ -12,6 +12,7 @@
 #include "output.h" // dprintf
 #include "romfile.h" // romfile_find
 #include "std/acpi.h" // struct rsdp_descriptor
+#include "acpi-fadt-address.h" // acpi_fadt_address
 #include "std/mptable.h" // MPTABLE_SIGNATURE
 #include "std/pirtable.h" // struct pir_header
 #include "std/smbios.h" // struct smbios_21_entry_point
@@ -197,17 +198,24 @@ void *
 find_acpi_dsdt(void)
 {
     struct fadt_descriptor_rev1 *fadt = find_acpi_fadt();
-    return fadt ? acpi_table_at(fadt->dsdt, DSDT_SIGNATURE) : NULL;
+    if (!fadt)
+        return NULL;
+    u32 addr = acpi_fadt_address((void*)fadt, fadt->length,
+                                 ACPI_FADT_X_DSDT_OFFSET, fadt->dsdt);
+    return acpi_table_at(addr, DSDT_SIGNATURE);
 }
 
 u32
 find_resume_vector(void)
 {
     struct fadt_descriptor_rev1 *fadt = find_acpi_fadt();
-    if (!fadt || !fadt->firmware_ctrl
-        || fadt->firmware_ctrl > (u32)-1 - sizeof(struct facs_descriptor_rev1))
+    if (!fadt)
         return 0;
-    struct facs_descriptor_rev1 *facs = (void*)fadt->firmware_ctrl;
+    u32 addr = acpi_fadt_address((void*)fadt, fadt->length,
+                                 ACPI_FADT_X_FACS_OFFSET, fadt->firmware_ctrl);
+    if (!addr || addr > (u32)-1 - sizeof(struct facs_descriptor_rev1))
+        return 0;
+    struct facs_descriptor_rev1 *facs = (void*)addr;
     dprintf(4, "facs=%p\n", facs);
     // FACS is a mutable control structure and has no ACPI table checksum.
     if (facs->signature != FACS_SIGNATURE || facs->length < sizeof(*facs))
@@ -252,8 +260,9 @@ acpi_reboot(void)
 static void
 acpi_set_reset_reg(struct acpi_20_generic_address *reg, u8 val)
 {
-    if (!reg || reg->address_space_id > 2 ||
-        reg->register_bit_width != 8 || reg->register_bit_offset)
+    if (!reg || reg->register_bit_width != 8 || reg->register_bit_offset
+        || !acpi_reset_address_valid(reg->address_space_id,
+                                     le64_to_cpu(reg->address)))
         return;
 
     acpi_reset_reg = *reg;

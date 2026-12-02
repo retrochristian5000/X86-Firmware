@@ -74,6 +74,8 @@ struct rsdp_descriptor {        /* Root System Descriptor Pointer */
  * ACPI 1.0 Fixed ACPI Description Table (FADT)
  */
 #define FACP_SIGNATURE 0x50434146 // FACP
+#define ACPI_FADT_X_FACS_OFFSET 132
+#define ACPI_FADT_X_DSDT_OFFSET 140
 struct fadt_descriptor_rev1
 {
     ACPI_TABLE_HEADER_DEF     /* ACPI common table header */
