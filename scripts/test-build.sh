@@ -27,7 +27,7 @@ SECTIONS
      }
 }
 EOF
-$CC -O -g -c $TMPFILE1 -o $TMPFILE1o > /dev/null 2>&1
+$CC -m32 -O -g -c $TMPFILE1 -o $TMPFILE1o > /dev/null 2>&1
 if [ $? -ne 0 ]; then
     echo "Unable to execute the C compiler ($CC)." >&2
     echo "" >&2
@@ -35,7 +35,7 @@ if [ $? -ne 0 ]; then
     echo -1
     exit 0
 fi
-$LD -T $TMPFILE1_ld $TMPFILE1o -o $TMPFILE2o > /dev/null 2>&1
+$LD -m elf_i386 -T $TMPFILE1_ld $TMPFILE1o -o $TMPFILE2o > /dev/null 2>&1
 if [ $? -ne 0 ]; then
     echo "The version of LD on this system ($LD) does not properly handle" >&2
     echo "alignments.  As a result, this project can not be built." >&2

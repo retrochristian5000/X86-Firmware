@@ -224,6 +224,7 @@ $(OUT)bios-cpu.profile: FORCE
 			$(call profile-quote,BIOS_CPU_CFLAGS=$(BIOS_CPU_CFLAGS)) \
 			$(call profile-quote,CC=$(CC)) \
 			$(call profile-quote,AS=$(AS)) \
+			$(call profile-quote,LD=$(LD)) \
 			$(call profile-quote,BIOS_IRQ_ASM=$(BIOS_IRQ_ASM)) \
 			$(call profile-quote,NASM=$(NASM)) \
 			$(call profile-quote,NASMFLAGS=$(NASMFLAGS)) \
@@ -346,15 +347,15 @@ ROM_LAYOUT_SCRIPTS := $(OUT)romlayout16.lds $(OUT)romlayout32seg.lds $(OUT)romla
 
 $(OUT)rom16.o: $(OUT)code16.o $(ROM_LAYOUT_SCRIPTS)
 	@echo "  Linking $@"
-	$(Q)$(LD) $(LD_NOEXECSTACK) -e 0 -T $(OUT)romlayout16.lds $< -o $@
+	$(Q)$(LD) $(LD32BIT_FLAG) $(LD_NOEXECSTACK) -e 0 -T $(OUT)romlayout16.lds $< -o $@
 
 $(OUT)rom32seg.o: $(OUT)code32seg.o $(ROM_LAYOUT_SCRIPTS)
 	@echo "  Linking $@"
-	$(Q)$(LD) $(LD_NOEXECSTACK) -e 0 -T $(OUT)romlayout32seg.lds $< -o $@
+	$(Q)$(LD) $(LD32BIT_FLAG) $(LD_NOEXECSTACK) -e 0 -T $(OUT)romlayout32seg.lds $< -o $@
 
 $(OUT)rom.o: $(OUT)rom16.noexec.o $(OUT)rom32seg.noexec.o $(OUT)code32flat.o $(ROM_LAYOUT_SCRIPTS)
 	@echo "  Linking $@"
-	$(Q)$(LD) $(LD_NOEXECSTACK) -N -T $(OUT)romlayout32flat.lds $(OUT)rom16.noexec.o $(OUT)rom32seg.noexec.o $(OUT)code32flat.o -o $@
+	$(Q)$(LD) $(LD32BIT_FLAG) $(LD_NOEXECSTACK) -N -T $(OUT)romlayout32flat.lds $(OUT)rom16.noexec.o $(OUT)rom32seg.noexec.o $(OUT)code32flat.o -o $@
 
 $(OUT)bios.bin.prep: $(OUT)rom.o scripts/checkrom.py
 	@echo "  Prepping $@"
@@ -425,7 +426,7 @@ $(OUT)vgarom.o: $(OUT)vgaccode16.o $(OUT)vgaentry.o $(OUT)vgasrc/vgalayout.lds v
 	@echo "  Linking $@"
 	$(Q)$(PYTHON) ./scripts/buildversion.py -e "$(EXTRAVERSION)" -t "$(CC);$(AS);$(LD);$(OBJCOPY);$(OBJDUMP);$(STRIP)" $(OUT)autovgaversion.h
 	$(Q)$(CC) $(CFLAGS16) -c vgasrc/vgaversion.c -o $(OUT)vgaversion.o
-	$(Q)$(LD) $(LD_NOEXECSTACK) --gc-sections -T $(OUT)vgasrc/vgalayout.lds $(OUT)vgaccode16.o $(OUT)vgaentry.o $(OUT)vgaversion.o -o $@
+	$(Q)$(LD) $(LD32BIT_FLAG) $(LD_NOEXECSTACK) --gc-sections -T $(OUT)vgasrc/vgalayout.lds $(OUT)vgaccode16.o $(OUT)vgaentry.o $(OUT)vgaversion.o -o $@
 
 $(OUT)vgabios.bin.raw: $(OUT)vgarom.o
 	@echo "  Extracting binary $@"
