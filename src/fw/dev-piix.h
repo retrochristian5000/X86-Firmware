@@ -1,6 +1,11 @@
 #ifndef __DEV_PIIX_H
 #define __DEV_PIIX_H
 
+#define I440FX_DRT                0x55
+#define I440FX_DRAMC              0x57
+#define I440FX_DRAMT              0x58
+#define I440FX_DRB                0x60
+#define I440FX_FDHC               0x68
 #define I440FX_PAM0               0x59
 #define I440FX_SMRAM              0x72
 

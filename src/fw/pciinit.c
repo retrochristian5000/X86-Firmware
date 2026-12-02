@@ -22,6 +22,7 @@
 #include "paravirt.h" // RamSize
 #include "romfile.h" // romfile_loadint
 #include "isa-irq.h" // piix_reserved_irqs
+#include "i440fx-dram.h" // i440fx_decode_dram
 #include "pci-bar-probe.h" // pci_bar_probe_mask
 #include "pci-mem-window.h" // pci_mem32_window
 #include "string.h" // memset
@@ -482,8 +483,46 @@ static void pci_enable_default_vga(void)
  * Platform device initialization
  ****************************************************************/
 
+// Compare the physical row geometry with the emulator's memory inventory.
+// Generic QEMU and non-representable RAM sizes may not expose real DRBs.
+// Never replace E820 or probe live RAM: the chipset map is diagnostic.
+static void i440fx_check_dram(u16 bdf)
+{
+    unsigned char drb[I440FX_DRAM_ROWS];
+    struct i440fx_dram_geometry geometry;
+
+    if (RamSizeOver4G || RamSize > I440FX_DRAM_MAX
+        || RamSize % I440FX_DRB_UNIT) {
+        dprintf(3, "440FX DRAM: virtual memory geometry outside chipset limits\n");
+        return;
+    }
+
+    // DRT requires byte access, including the upper half.
+    unsigned int drt = pci_config_readb(bdf, I440FX_DRT);
+    drt |= (unsigned int)pci_config_readb(bdf, I440FX_DRT + 1) << 8;
+    for (unsigned int i = 0; i < I440FX_DRAM_ROWS; i++)
+        drb[i] = pci_config_readb(bdf, I440FX_DRB + i);
+
+    if (i440fx_decode_dram(drb, drt, &geometry)) {
+        dprintf(3, "440FX DRAM: invalid or unavailable row geometry (DRT=%04x)\n",
+                drt);
+        return;
+    }
+    dprintf(1, "440FX DRAM: %u rows, top=%08x, DRT=%04x, DRAMC=%02x, "
+            "DRAMT=%02x, FDHC=%02x\n", geometry.populated, geometry.top, drt,
+            pci_config_readb(bdf, I440FX_DRAMC),
+            pci_config_readb(bdf, I440FX_DRAMT),
+            pci_config_readb(bdf, I440FX_FDHC));
+    if (geometry.top != RamSize)
+        dprintf(1, "440FX DRAM: row top %08x differs from memory inventory %08x; "
+                "retaining inventory\n", geometry.top, RamSize);
+}
+
 static void i440fx_mem_addr_setup(struct pci_device *dev, void *arg)
 {
+    if (dev->device == PCI_DEVICE_ID_INTEL_82441)
+        i440fx_check_dram(dev->bdf);
+
     if (RamSize <= 0x80000000)
         pcimem_start = 0x80000000;
     else if (RamSize <= 0xc0000000)
