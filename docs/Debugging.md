@@ -323,3 +323,20 @@ These checks match the producer contract in QEMU's
 hw/acpi/bios-linker-loader.c. Invalid commands use the existing warning
 path without applying the rejected fixup. This is per-command validation,
 not transactional rollback of previously applied loader commands.
+
+ACPI root table address bounds
+------------------------------
+
+SeaBIOS retains the address and size of QEMU's etc/acpi/tables allocation
+after the firmware table loader releases its temporary bookkeeping.
+RSDT, XSDT and common-header table lookups then check that both the header
+and the full declared length fit in that allocation before checksumming.
+XSDT entries are decoded without assuming eight-byte alignment or
+truncating addresses above 4 GiB. The firmware still falls back to RSDT
+for legacy or inaccessible XSDT entries. When no QEMU table allocation
+is known, the existing physical address-space check remains in place;
+this does not validate external platform memory ownership.
+
+See ACPI Specification 6.5, sections 5.2.6 through 5.2.8:
+https://uefi.org/specs/ACPI/6.5/05_ACPI_Software_Programming_Model.html
+and QEMU's hw/i386/acpi-build.c and include/hw/acpi/aml-build.h.

@@ -13,6 +13,7 @@
 #include "romfile.h" // romfile_find
 #include "std/acpi.h" // struct rsdp_descriptor
 #include "acpi-fadt-address.h" // acpi_fadt_address
+#include "acpi-root.h" // acpi_table_remaining
 #include "std/mptable.h" // MPTABLE_SIGNATURE
 #include "std/pirtable.h" // struct pir_header
 #include "std/smbios.h" // struct smbios_21_entry_point
@@ -134,17 +135,49 @@ void *find_acpi_rsdp(void)
     return NULL;
 }
 
-// Validate the common header before following or interpreting table fields.
-static struct acpi_table_header *
-acpi_table_at(u32 addr, u32 signature)
+// Retain the actual QEMU table allocation, not temporary loader metadata.
+static u32 AcpiTableBase, AcpiTableSize;
+
+void
+acpi_set_table_blob(u32 base, u32 size)
 {
-    if (!addr || addr > (u32)-1 - sizeof(struct acpi_table_header))
+    AcpiTableBase = base;
+    AcpiTableSize = size;
+}
+
+// Check the header and full length before dereferencing or checksumming.
+static struct acpi_table_header *
+acpi_table_at(u64 addr, u32 signature)
+{
+    u32 remaining = acpi_table_remaining(AcpiTableBase, AcpiTableSize, addr);
+    if (remaining < sizeof(struct acpi_table_header))
         return NULL;
-    struct acpi_table_header *tbl = (void*)addr;
-    if (tbl->signature != signature || tbl->length < sizeof(*tbl)
-        || tbl->length > (u32)-1 - addr || checksum(tbl, tbl->length))
+    struct acpi_table_header *tbl = (void*)(u32)addr;
+    if (tbl->signature != signature
+        || !acpi_table_length_valid(tbl->length, remaining)
+        || checksum(tbl, tbl->length))
         return NULL;
     return tbl;
+}
+
+static void *
+acpi_find_root_entry(u64 addr, u32 root_signature, unsigned width,
+                     u32 signature)
+{
+    struct acpi_table_header *root = acpi_table_at(addr, root_signature);
+    if (!root)
+        return NULL;
+    int count = acpi_root_count(root->length, width);
+    if (count < 0)
+        return NULL;
+    const u8 *entry = (const u8*)root + sizeof(*root);
+    for (int i = 0; i < count; i++, entry += width) {
+        u32 child = acpi_root_address(entry, width);
+        struct acpi_table_header *tbl = acpi_table_at(child, signature);
+        if (tbl)
+            return tbl;
+    }
+    return NULL;
 }
 
 void *
@@ -153,38 +186,17 @@ find_acpi_table(u32 signature)
     if (!RsdpAddr || RsdpAddr->signature != RSDP_SIGNATURE)
         return NULL;
 
-    // ACPI 1.0 RSDPs end at the RSDT address; do not read extended fields.
-    if (RsdpAddr->revision >= 2
-        && RsdpAddr->length >= ACPI_RSDP_V2_SIZE
-        && RsdpAddr->xsdt_physical_address < 0x100000000ULL) {
-        struct xsdt_descriptor_rev2 *xsdt = (void*)acpi_table_at(
-            RsdpAddr->xsdt_physical_address, XSDT_SIGNATURE);
-        if (xsdt && !((xsdt->length - sizeof(*xsdt)) % sizeof(u64))) {
-            unsigned count = (xsdt->length - sizeof(*xsdt)) / sizeof(u64);
-            for (unsigned i = 0; i < count; i++) {
-                u64 addr = xsdt->table_offset_entry[i];
-                if (addr >= 0x100000000ULL)
-                    continue;
-                struct acpi_table_header *tbl = acpi_table_at(addr, signature);
-                if (tbl)
-                    return tbl;
-            }
-        }
+    // ACPI 1.0 RSDPs do not have extended fields.
+    if (RsdpAddr->revision >= 2 && RsdpAddr->length >= ACPI_RSDP_V2_SIZE) {
+        void *tbl = acpi_find_root_entry(RsdpAddr->xsdt_physical_address,
+                                         XSDT_SIGNATURE, 8, signature);
+        if (tbl)
+            return tbl;
     }
 
-    // Preserve the original ACPI 1.0 lookup and fallback for legacy OSes.
-    struct rsdt_descriptor_rev1 *rsdt = (void*)acpi_table_at(
-        RsdpAddr->rsdt_physical_address, RSDT_SIGNATURE);
-    if (rsdt && !((rsdt->length - sizeof(*rsdt)) % sizeof(u32))) {
-        unsigned count = (rsdt->length - sizeof(*rsdt)) / sizeof(u32);
-        for (unsigned i = 0; i < count; i++) {
-            struct acpi_table_header *tbl = acpi_table_at(
-                rsdt->table_offset_entry[i], signature);
-            if (tbl)
-                return tbl;
-        }
-    }
-    return NULL;
+    // Firmware fallback for ACPI 1.0 and inaccessible XSDT entries.
+    return acpi_find_root_entry(RsdpAddr->rsdt_physical_address,
+                                RSDT_SIGNATURE, 4, signature);
 }
 
 static struct fadt_descriptor_rev1 *

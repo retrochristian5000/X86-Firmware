@@ -244,6 +244,12 @@ int romfile_loader_execute(const char *name)
         }
     }
 
+    // The allocation outlives this temporary loader bookkeeping.
+    static const char acpi_name[ROMFILE_LOADER_FILESZ] = "etc/acpi/tables";
+    struct romfile_loader_file *acpi = romfile_loader_find(acpi_name, files);
+    if (acpi)
+        acpi_set_table_blob((u32)acpi->data, acpi->file->size);
+
     free(files);
     free(data);
     return 0;
