@@ -182,6 +182,21 @@ int main(void)
     assert(ct1741_accept(&state, 0xe1));
     expect(&state, 4);
     expect(&state, 5);
+    /* 30h is a parameterless mode command, not UART mode or an IRQ. */
+    assert(ct1741_accept(&state, 0x30));
+    assert(ct1741_take_action(&state) == CT1741_ACTION_MIDI_POLL);
+    assert(state.midi_poll);
+    assert(!ct1741_take(&state, &value));
+    assert(ct1741_accept(&state, 0x30));
+    assert(ct1741_take_action(&state) == CT1741_ACTION_MIDI_POLL);
+    assert(state.midi_poll);
+    assert(ct1741_accept(&state, 0xe1));
+    expect(&state, 4);
+    expect(&state, 5);
+    ct1741_reset(&state);
+    expect(&state, 0xaa);
+    assert(!state.midi_poll);
+    assert(!ct1741_take_action(&state));
     test_unsupported_frames();
     return 0;
 }

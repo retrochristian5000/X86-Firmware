@@ -124,8 +124,24 @@ Command 38h consumes exactly one raw MIDI byte and commits mailbox action
 12 with that byte in argument 0. It neither changes MPU-401 UART mode nor
 produces a DSP response or PCM interrupt. QEMU must implement the action,
 serial transmission and write-buffer backpressure. Reset discards partial
-commands and unconsumed actions. MIDI input and DSP UART modes 30h/31h and
+commands and unconsumed actions. Interrupt-driven MIDI input 31h and DSP UART modes
 34h–37h remain unsupported. This extends the private v1 ABI; older QEMU
 hosts cannot deliver action 12. See Creative's Hardware Programming Guide,
 chapter 6, command 38h (p. 6-14):
 https://pdos.csail.mit.edu/6.1810/2017/readings/hardware/SoundBlaster.pdf
+
+### Polled SB-MIDI input (30h)
+
+Command 30h enables non-UART input through mailbox action 13, with no
+parameters or immediate reply. The MCU polls XDATA 0106h: A5h indicates
+a completed MIDI byte, while other values mean unavailable (including
+FFh from an older host). Reading 0107h consumes that byte. The firmware
+publishes it through the normal host output latch, only when that latch
+is empty and no command or response is pending. The host supplies serial
+timing and input routing. Repeating 30h is idempotent; DSP reset disables
+polling. The guide does not specify how to arbitrate simultaneous MPU
+and SB-MIDI input; see the QEMU integration policy. No MIDI IRQ or
+UART command reinterpretation is introduced. Commands 31h and 34h–37h
+remain unsupported. Reference: Creative Sound Blaster Series Hardware
+Programming Guide, pp. 5-4 and 6-11:
+https://www.scs.stanford.edu/05au-cs240c/lab/hardware/SoundBlaster.pdf

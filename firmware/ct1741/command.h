@@ -11,6 +11,7 @@ typedef struct {
     uint8_t args[4];
     uint8_t action;
     uint8_t speaker;
+    uint8_t midi_poll;
     uint8_t dma_id_value;
     uint8_t dma_id_mask;
     uint8_t test_register;
@@ -40,6 +41,7 @@ uint8_t ct1741_take(CT1741Command *state, uint8_t *value);
 #define CT1741_ACTION_DIRECT_DAC 10
 #define CT1741_ACTION_DAC_PAUSE 11
 #define CT1741_ACTION_MIDI_OUT 12
+#define CT1741_ACTION_MIDI_POLL 13
 
 uint8_t ct1741_take_action(CT1741Command *state);
 

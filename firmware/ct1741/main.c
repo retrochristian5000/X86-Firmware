@@ -19,6 +19,10 @@ __xdata __at (0x0104) volatile uint8_t ct1741_arg3;
 /* Optional completion handshake: A5h enables it, 00h completes a byte. */
 __xdata __at (0x0105) volatile uint8_t ct1741_completion;
 
+/* Read-only serial input mailbox: A5h means a completed frame is ready. */
+__xdata __at (0x0106) volatile uint8_t ct1741_midi_status;
+__xdata __at (0x0107) volatile uint8_t ct1741_midi_data;
+
 #define HOST_OUTPUT_FULL 0x01
 #define HOST_INPUT_READY 0x02
 
@@ -55,6 +59,9 @@ void main(void)
                 ct1741_action = action;
             }
             ct1741_completion = 0;
+        } else if (command.midi_poll && !command.parameter &&
+                   ct1741_midi_status == 0xa5) {
+            ct1741_data = ct1741_midi_data;
         }
     }
 }

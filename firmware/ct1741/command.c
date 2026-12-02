@@ -22,6 +22,7 @@ void ct1741_reset(CT1741Command *state)
     state->args[3] = 0;
     state->action = 0;
     state->speaker = 0;
+    state->midi_poll = 0;
     state->dma_id_value = 0xaa;
     state->dma_id_mask = 0x96;
     state->test_register = 0;
@@ -120,6 +121,10 @@ uint8_t ct1741_accept(CT1741Command *state, uint8_t value)
     case 0x74: case 0x75: case 0x76: case 0x77: case 0x80:
     case 0x16: case 0x17: case 0x24:
         state->arg_count = 2;
+        break;
+    case 0x30:
+        state->midi_poll = 1;
+        state->action = CT1741_ACTION_MIDI_POLL;
         break;
     case 0xe1:
         reply(state, DSP_MAJOR);
