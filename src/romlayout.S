@@ -597,6 +597,43 @@ entry_18:
 entry_post:
         cmpl $0, %cs:HaveRunPost                // Check for resume/reboot
         jnz entry_resume
+#if CONFIG_QEMU && (CONFIG_ROM_SIZE == 0 || CONFIG_ROM_SIZE > 64)
+        // The 440FX PAM copy needs the PIIX3 lower/extended ROM
+        // windows before reading the high alias. Intel 290550-001,
+        // 2.2.9: XBCS resets with these decode enables clear.
+        // Cold POST only; no stack or unshadowed code/data references.
+        movw $0xcf8, %dx
+        inl %dx, %eax
+        movl %eax, %ecx
+        movl $0x80000000, %eax
+        outl %eax, %dx
+        movw $0xcfc, %dx
+        inl %dx, %eax
+        cmpl $0x12378086, %eax  // 82441FX at 00:00.0
+        jne 8f
+        movw $0xcf8, %dx
+        movl $0x80000800, %eax
+        outl %eax, %dx
+        movw $0xcfc, %dx
+        inl %dx, %eax
+        cmpl $0x70008086, %eax  // 82371SB at 00:01.0
+        jne 8f
+        movw $0xcf8, %dx
+        movl $0x8000084c, %eax
+        outl %eax, %dx
+        movw $0xcfe, %dx
+        inb %dx, %al
+#if CONFIG_ROM_SIZE == 0 || CONFIG_ROM_SIZE > 128
+        orb $0xc0, %al         // Lower and extended BIOS enable
+#else
+        orb $0x40, %al         // Lower BIOS enable
+#endif
+        outb %al, %dx          // Preserve all unrelated XBCS controls
+8:
+        movw $0xcf8, %dx
+        movl %ecx, %eax
+        outl %eax, %dx
+#endif
 #if CONFIG_QEMU && (CONFIG_ROM_SIZE == 0 || CONFIG_ROM_SIZE > 128)
         ENTRY_INTO32 (BUILD_BIOS_ADDR+early_shadow_post)
 #else
