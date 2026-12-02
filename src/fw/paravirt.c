@@ -286,13 +286,18 @@ qemu_platform_setup(void)
 
     // Initialize pci
     pci_setup();
+    dprintf(1, "POST: PCI setup returned\n");
     smm_device_setup();
+    dprintf(1, "POST: starting SMM setup\n");
     smm_setup();
+    dprintf(1, "POST: SMM setup returned\n");
 
     // Initialize mtrr, msr_feature_control and smp
     mtrr_setup();
     msr_feature_control_setup();
+    dprintf(1, "POST: starting SMP setup\n");
     smp_setup();
+    dprintf(1, "POST: SMP setup returned\n");
 
     // Create bios tables
     if (MaxCountCPUs <= 255) {

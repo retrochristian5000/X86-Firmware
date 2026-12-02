@@ -14,6 +14,7 @@
 #include "hw/pci_regs.h" // PCI_DEVICE_ID
 #include "output.h" // dprintf
 #include "paravirt.h" // PORT_SMI_STATUS
+#include "smm-ack.h" // smm_wait_ack
 #include "stacks.h" // HaveSmmCall32
 #include "string.h" // memcpy
 #include "util.h" // smm_setup
@@ -88,10 +89,9 @@ handle_smi(u32 cs)
             smm->cpu.i64.smm_base = BUILD_SMM_ADDR;
         } else {
             warn_internalerror();
+            outb(SMM_ACK_BAD_REV, PORT_SMI_STATUS);
             return;
         }
-        // indicate to smm_relocate_and_restore() that the SMM code was executed
-        outb(0x00, PORT_SMI_STATUS);
 
         if (CONFIG_CALL32_SMM) {
             // Backup current cpu state for SMM trampolining
@@ -101,6 +101,8 @@ handle_smi(u32 cs)
             HaveSmmCall32 = 1;
         }
 
+        // Publish success only after preparing the relocated state.
+        outb(SMM_ACK_OK, PORT_SMI_STATUS);
         return;
     }
 
@@ -163,18 +165,32 @@ smm_save_and_copy(void)
     initsmm->codeentry = SMI_INSN;
 }
 
+static u8
+smm_read_status(void)
+{
+    cpu_relax();
+    return inb(PORT_SMI_STATUS);
+}
+
 static void
 smm_relocate_and_restore(void)
 {
     /* init APM status port */
-    outb(0x01, PORT_SMI_STATUS);
+    outb(SMM_ACK_PENDING, PORT_SMI_STATUS);
+    dprintf(1, "SMM: requesting SMBASE relocation\n");
 
     /* raise an SMI interrupt */
     outb(0x00, PORT_SMI_CMD);
 
-    /* wait until SMM code executed */
-    while (inb(PORT_SMI_STATUS) != 0x00)
-        ;
+    u8 status = smm_wait_ack(smm_read_status, SMM_ACK_POLL_LIMIT);
+    if (status == SMM_ACK_PENDING)
+        panic("SMM: relocation acknowledgement timed out\n");
+    if (status == SMM_ACK_BAD_REV)
+        panic("SMM: unsupported CPU save-state revision\n");
+    if (status != SMM_ACK_OK)
+        panic("SMM: unexpected acknowledgement %02x\n", status);
+
+    dprintf(1, "SMM: relocation acknowledged\n");
 
     /* restore original memory content */
     struct smm_layout *initsmm = (void*)BUILD_SMM_INIT_ADDR;
@@ -193,16 +209,25 @@ static void piix4_apmc_smm_setup(int isabdf, int i440_bdf)
 {
     /* check if SMM init is already done */
     u32 value = pci_config_readl(isabdf, PIIX_DEVACTB);
-    if (value & PIIX_DEVACTB_APMC_EN)
+    if (value & PIIX_DEVACTB_APMC_EN) {
+        dprintf(1, "SMM: PIIX4 relocation skipped (APMC already enabled)\n");
         return;
+    }
 
     /* enable the SMM memory window */
     pci_config_writeb(i440_bdf, I440FX_SMRAM, 0x02 | 0x48);
+    u8 smram = pci_config_readb(i440_bdf, I440FX_SMRAM);
+    if ((smram & 0x48) != 0x48)
+        panic("SMM: i440FX SMRAM did not open (%02x)\n", smram);
+    dprintf(1, "SMM: i440FX SMRAM open (%02x), PMBASE %04x\n",
+            smram, acpi_pm_base);
 
     smm_save_and_copy();
 
     /* enable SMI generation when writing to the APMC register */
     pci_config_writel(isabdf, PIIX_DEVACTB, value | PIIX_DEVACTB_APMC_EN);
+    if (!(pci_config_readl(isabdf, PIIX_DEVACTB) & PIIX_DEVACTB_APMC_EN))
+        panic("SMM: PIIX4 APMC enable did not latch\n");
 
     /* enable SMI generation */
     value = inl(acpi_pm_base + PIIX_PMIO_GLBCTL);
@@ -212,6 +237,9 @@ static void piix4_apmc_smm_setup(int isabdf, int i440_bdf)
 
     /* close the SMM memory window and enable normal SMM */
     pci_config_writeb(i440_bdf, I440FX_SMRAM, 0x02 | 0x08);
+    smram = pci_config_readb(i440_bdf, I440FX_SMRAM);
+    if ((smram & 0x48) != 0x08)
+        panic("SMM: i440FX SMRAM did not close (%02x)\n", smram);
 }
 
 /* PCI_VENDOR_ID_INTEL && PCI_DEVICE_ID_INTEL_ICH9_LPC */

@@ -74,6 +74,13 @@ jobs:
       - name: Verify QEMU SeaBIOS memory reporting contract
         run: python3 scripts/test-memory-report.py
 
+      - name: Verify bounded SMM acknowledgement
+        run: |
+          test_bin="$(mktemp)"
+          trap 'rm -f "$test_bin"' EXIT
+          cc -std=c99 -Wall -Wextra -Werror tests/smm-ack-test.c -o "$test_bin"
+          "$test_bin"
+
       - name: Verify ACPI FADT address selection and reset bounds
         run: |
           cc -std=c99 -Wall -Wextra -Werror tests/acpi-fadt-address-test.c -o /tmp/acpi-fadt-address-test
