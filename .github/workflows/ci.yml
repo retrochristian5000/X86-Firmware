@@ -135,6 +135,9 @@ jobs:
       - name: Verify VGA ROM candidate selection and resume BDF
         run: python3 scripts/test-vga-rom-selection.py
 
+      - name: Verify Cirrus mode and bank capacity checks
+        run: python3 scripts/test-cirrus-mode-capacity.py
+
       - name: Verify CSM ABI packing boundaries
         run: cc -std=c11 -Wall -Wextra -Werror -Isrc -fsyntax-only scripts/test-legacybios-pack.c
 

@@ -280,14 +280,25 @@ is_cirrus_mode(struct vgamode_s *vmode_g)
             && vmode_g <= &cirrus_modes[ARRAY_SIZE(cirrus_modes)-1].info);
 }
 
+// Extended modes must fit the detected VRAM. The 16-bit BIOS still
+// uses 32-bit arithmetic for framebuffer sizes.
+static int
+cirrus_mode_fits(struct vgamode_s *mode)
+{
+    u32 pitch = stdvga_minimum_linelength(mode);
+    u32 height = GET_GLOBAL(mode->height);
+    return pitch && height && pitch * height <= GET_GLOBAL(VBE_total_memory);
+}
+
 struct vgamode_s *
 clext_find_mode(int mode)
 {
     struct cirrus_mode_s *table_g = cirrus_modes;
     while (table_g < &cirrus_modes[ARRAY_SIZE(cirrus_modes)]) {
         if (GET_GLOBAL(table_g->mode) == mode
-            || GET_GLOBAL(table_g->vesamode) == mode)
-            return &table_g->info;
+            || (GET_GLOBAL(table_g->vesamode) != 0xffff
+                && GET_GLOBAL(table_g->vesamode) == mode))
+            return cirrus_mode_fits(&table_g->info) ? &table_g->info : NULL;
         table_g++;
     }
     return stdvga_find_mode(mode);
@@ -299,7 +310,7 @@ clext_list_modes(u16 seg, u16 *dest, u16 *last)
     int i;
     for (i=0; i<ARRAY_SIZE(cirrus_modes) && dest<last; i++) {
         u16 mode = GET_GLOBAL(cirrus_modes[i].vesamode);
-        if (mode == 0xffff)
+        if (mode == 0xffff || !cirrus_mode_fits(&cirrus_modes[i].info))
             continue;
         SET_FARVAR(seg, *dest, mode);
         dest++;
@@ -321,7 +332,11 @@ clext_get_window(struct vgamode_s *curmode_g, int window)
 int
 clext_set_window(struct vgamode_s *curmode_g, int window, int val)
 {
-    if (val >= 0x100)
+    if (window < 0 || window > 1 || val < 0 || val >= 0x100)
+        return -1;
+    if (is_cirrus_mode(curmode_g) &&
+        (u32)val * GET_GLOBAL(VBE_win_granularity) * 1024
+        >= GET_GLOBAL(VBE_total_memory))
         return -1;
     stdvga_grdc_write(window + 9, val);
     return 0;
@@ -482,6 +497,8 @@ clext_set_mode(struct vgamode_s *vmode_g, int flags)
         dprintf(1, "cirrus mode switch regular\n");
         return stdvga_set_mode(vmode_g, flags);
     }
+    if (!cirrus_mode_fits(vmode_g))
+        return VBE_RETURN_STATUS_FAILED;
     struct cirrus_mode_s *table_g = container_of(
         vmode_g, struct cirrus_mode_s, info);
     // Extended Cirrus modes use the color CRTC and A000 graphics aperture.
@@ -689,6 +706,9 @@ clext_setup(void)
     u16 totalmem = cirrus_get_memsize();
     SET_VGA(VBE_total_memory, totalmem * 64 * 1024);
     SET_VGA(VBE_win_granularity, 16);
+    dprintf(1, "Cirrus: CR27=%02x PCI BDF=%x VRAM=%u KiB LFB=%x\n",
+            stdvga_crtc_read(stdvga_get_crtc(), 0x27), bdf,
+            (u32)totalmem * 64, lfb_addr);
 
     // Publish only an EDID actually returned by the connected monitor.
     if ((stdvga_crtc_read(stdvga_get_crtc(), 0x27) & 0xfc) == 0xb8) {
