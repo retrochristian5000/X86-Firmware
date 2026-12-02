@@ -229,3 +229,29 @@ CPU state, ROM bytes and memory mappings at the earliest divergent stage:
 reset, POST, shadowing, option ROM, INT 19h or boot entry. Do not change
 compiler flags, ROM layout and emulated hardware simultaneously. A passing
 probe covers only its tested configuration, not every guest OS or device.
+
+INT 10h text console verification
+----------------------------------
+
+The system BIOS initially installs an IRET-only INT 10h vector. The VGA
+option ROM must install its handler before the console can display text.
+With debug output enabled, the text console reports the mode, columns
+and page returned by AH=0Fh after requesting mode 03h. A mismatch is a
+warning, not a successful mode change. The VGA BIOS also reports failed
+legacy mode-set operations without changing the legacy register ABI.
+
+Run the guest text probe using either VGA device:
+
+```
+python3 scripts/test-dos-stack.py --bios out/bios.bin --vga std --int10
+python3 scripts/test-dos-stack.py --bios out/bios.bin --vga cirrus --int10
+```
+
+The probe checks mode query (M), cursor (C), character/attribute write and
+readback (W), teletype (T), character-only write (A), and window clear (S).
+It checks real text memory at B800:00A4 as well as interrupt responses.
+A failing stage emits its letter; P denotes success. The probe does not
+verify glyph rendering or the VGA font plane; inspect those independently
+if video memory is correct but the display remains blank. Use --vgabios
+with the matching built option ROM to test the fork rather than the ROM
+bundled with the host QEMU.

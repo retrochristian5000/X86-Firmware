@@ -13,12 +13,13 @@ parser.add_argument("--bios", type=Path, required=True)
 parser.add_argument("--data-dir", type=Path)
 parser.add_argument("--vga", choices=("none", "std", "cirrus"), default="none")
 parser.add_argument("--vgabios", type=Path, help="explicit VGA option ROM")
+parser.add_argument("--int10", action="store_true", help="probe VGA text services")
 args = parser.parse_args()
-if args.vgabios and args.vga == "none":
-    parser.error("--vgabios requires --vga std or cirrus")
+if (args.vgabios or args.int10) and args.vga == "none":
+    parser.error("--vgabios and --int10 require --vga std or cirrus")
 bios = args.bios.resolve(strict=True)
 vgabios = args.vgabios.resolve(strict=True) if args.vgabios else None
-source = Path(__file__).with_suffix(".asm")
+source = Path(__file__).with_name("test-int10-text.asm") if args.int10 else Path(__file__).with_suffix(".asm")
 
 
 def fail(label, reason, log):
@@ -46,7 +47,8 @@ with tempfile.TemporaryDirectory(prefix="seabios-dos-stack-") as temp:
         disk.truncate(1440 * 1024)
 
     for interface, order in (("floppy", "a"), ("ide", "c")):
-        label = f"{interface}/{args.vga}"
+        probe = "INT 10h text" if args.int10 else "DOS-style stack and E820"
+        label = f"{interface}/{args.vga}/{probe}"
         log = directory / f"{interface}-firmware.log"
         command = [
             args.qemu, "-bios", str(bios), "-machine", "pc,accel=tcg",
@@ -73,4 +75,4 @@ with tempfile.TemporaryDirectory(prefix="seabios-dos-stack-") as temp:
         if result.returncode != 33 or result.stdout != b"P":
             fail(label, f"exit={result.returncode}, debug={result.stdout!r}, "
                         f"stderr={result.stderr!r}", log)
-        print(f"{label}: DOS-style stack and E820 checks passed")
+        print(f"{label}: checks passed")

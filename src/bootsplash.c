@@ -5,6 +5,7 @@
 //
 // This file may be distributed under the terms of the GNU LGPLv3 license.
 
+#include "biosvar.h" // GET_IVT
 #include "bregs.h" // struct bregs
 #include "config.h" // CONFIG_*
 #include "farptr.h" // FLATPTR_TO_SEG
@@ -103,6 +104,17 @@ enable_vga_console(void)
         memset(&br, 0, sizeof(br));
         br.ax = 0x0003;
         call16_int10(&br);
+        if (CONFIG_DEBUG_LEVEL && GET_IVT(0x10).segoff
+            != FUNC16(entry_10).segoff) {
+            memset(&br, 0, sizeof(br));
+            br.ax = 0x0fff;
+            br.bx = 0xff00;
+            call16_int10(&br);
+            dprintf(1, "INT 10h text mode: mode=%02x cols=%u page=%u\n",
+                    br.al, br.ah, br.bh);
+            if ((br.al & 0x7f) != 3 || br.ah != 80 || br.bh != 0)
+                warn_printf("INT 10h mode 03h query mismatch\n");
+        }
     } else {
         dprintf(1, "Turning on QEMU requested graphics console\n");
     }

@@ -349,7 +349,9 @@ handle_1000(struct bregs *regs)
     else
         regs->al = 0x30;
 
-    vga_set_mode(mode, flags);
+    int ret = vga_set_mode(mode, flags);
+    if (ret)
+        warn_printf("INT 10h mode %02x failed (status=%d)\n", mode, ret);
 }
 
 static void

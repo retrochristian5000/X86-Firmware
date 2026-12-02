@@ -224,3 +224,9 @@ jobs:
 
       - name: Verify boot and interrupt stack with Cirrus VGA
         run: python3 scripts/test-dos-stack.py --bios out/bios.bin --vga cirrus
+
+      - name: Verify standard VGA INT 10h text services
+        run: python3 scripts/test-dos-stack.py --bios out/bios.bin --vga std --int10
+
+      - name: Verify Cirrus VGA INT 10h text services
+        run: python3 scripts/test-dos-stack.py --bios out/bios.bin --vga cirrus --int10
