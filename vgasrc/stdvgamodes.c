@@ -500,8 +500,10 @@ stdvga_set_mode(struct vgamode_s *vmode_g, int flags)
     for (i = 0; i <= 8; i++)
         stdvga_grdc_write(i, GET_GLOBAL(regs[i]));
 
-    // Set CRTC address VGA or MDA
+    // Select the CRTC I/O range before writing to it. VGA hardware
+    // ignores accesses to the inactive color/monochrome port range.
     u8 miscreg = GET_GLOBAL(stdmode_g->miscreg);
+    stdvga_misc_write(miscreg);
     u16 crtc_addr = VGAREG_VGA_CRTC_ADDRESS;
     if (!(miscreg & 1))
         crtc_addr = VGAREG_MDA_CRTC_ADDRESS;
@@ -512,9 +514,6 @@ stdvga_set_mode(struct vgamode_s *vmode_g, int flags)
     regs = GET_GLOBAL(stdmode_g->crtc_regs);
     for (i = 0; i <= 0x18; i++)
         stdvga_crtc_write(crtc_addr, i, GET_GLOBAL(regs[i]));
-
-    // Set the misc register
-    stdvga_misc_write(miscreg);
 
     // Enable video
     stdvga_attrindex_write(0x20);
