@@ -228,8 +228,10 @@ cdrom_boot(struct drive_s *drive)
     CDEmu.controller_index = drive->cntl_id / 2;
     CDEmu.device_spec = drive->cntl_id % 2;
 
-    // And we read the image in memory
-    nbsectors = DIV_ROUND_UP(nbsectors, 4);
+    // El Torito 1.0, Figure 3: load count is in 512-byte virtual sectors.
+    // Transfer full CD blocks directly and stage a partial final block.
+    unsigned tail = nbsectors % 4;
+    nbsectors /= 4;
     dop.lba = lba;
     dop.buf_fl = MAKE_FLATPTR(boot_segment, 0);
     while (nbsectors) {
@@ -243,6 +245,15 @@ cdrom_boot(struct drive_s *drive)
         nbsectors -= count;
         dop.lba += count;
         dop.buf_fl += count*CDROM_SECTOR_SIZE;
+    }
+    if (tail) {
+        void *dest = dop.buf_fl;
+        dop.buf_fl = buffer;
+        dop.count = 1;
+        ret = process_op(&dop);
+        if (ret || dop.count != 1)
+            return 12;
+        memcpy(dest, buffer, tail * (CDROM_SECTOR_SIZE / 4));
     }
 
     if (media == 0) {

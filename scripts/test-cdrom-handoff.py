@@ -51,8 +51,9 @@ static struct drive_s drive, *emulated_drive_gf, *cdemu_drive_gf = &drive;
 static int hdcount;
 static u8 image[2 * CDROM_SECTOR_SIZE];
 static int reads, measured;
+static unsigned requested;
 enum mode { GOOD, BAD_SUM, BAD_MEDIA, EMPTY, SHORT_RECORD,
-            SHORT_CATALOG, SHORT_IMAGE, IO_ERROR };
+            SHORT_CATALOG, SHORT_IMAGE, IO_ERROR, SHORT_TAIL };
 static enum mode mode;
 
 static int getDriveId(int type, struct drive_s *d)
@@ -115,15 +116,33 @@ static int process_op(struct disk_op_s *op)
             buf[0x1c]++;
         buf[0x20] = 0x88;
         buf[0x21] = mode == BAD_MEDIA ? 5 : 0;
-        buf[0x26] = mode == EMPTY ? 0 : 8;
+        buf[0x26] = mode == EMPTY ? 0 : requested;
         buf[0x28] = 0x30;
         return 0;
     case 2:
-        assert(op->lba == 0x30 && op->count == 2 && buf == image);
+        assert(op->lba == 0x30);
         if (mode == IO_ERROR)
             return 1;
-        if (mode == SHORT_IMAGE)
-            op->count = 1;
+        if (requested >= 4) {
+            assert(op->count == requested / 4 && buf == image);
+            memset(buf, 0x5a, op->count * CDROM_SECTOR_SIZE);
+            if (mode == SHORT_IMAGE)
+                op->count = 1;
+            return 0;
+        }
+        // A sub-block image has no direct transfer.
+        assert(requested && op->count == 1 && buf != image);
+        memset(buf, 0x5a, CDROM_SECTOR_SIZE);
+        if (mode == SHORT_TAIL)
+            op->count = 0;
+        return 0;
+    case 3:
+        assert(requested >= 4 && requested % 4);
+        assert(op->lba == 0x30 + requested / 4 && op->count == 1);
+        assert(buf != image + (requested / 4) * CDROM_SECTOR_SIZE);
+        memset(buf, 0x5a, CDROM_SECTOR_SIZE);
+        if (mode == SHORT_TAIL)
+            op->count = 0;
         return 0;
     default:
         assert(0);
@@ -136,6 +155,7 @@ CHECKS = r"""
 static void run_case(enum mode m, int status, int nreads, int nmeasures)
 {
     mode = m;
+    requested = 8;
     reads = measured = 0;
     memset(&CDEmu, 0, sizeof(CDEmu));
     emulated_drive_gf = NULL;
@@ -150,6 +170,23 @@ static void run_case(enum mode m, int status, int nreads, int nmeasures)
     }
 }
 
+static void run_partial(unsigned count, enum mode m)
+{
+    mode = m;
+    requested = count;
+    reads = measured = 0;
+    memset(image, 0xcc, sizeof(image));
+    memset(&CDEmu, 0, sizeof(CDEmu));
+    emulated_drive_gf = NULL;
+    assert(cdrom_boot(&drive) == (m == SHORT_TAIL ? 12 : 0));
+    assert(reads == (count >= 4 ? 4 : 3) && measured == 1);
+    unsigned copied = m == SHORT_TAIL ? (count / 4) * 2048 : count * 512;
+    for (unsigned i = 0; i < sizeof(image); i++)
+        assert(image[i] == (i < copied ? 0x5a : 0xcc));
+    if (m == GOOD)
+        assert(CDEmu.sector_count == count);
+}
+
 int main(void)
 {
     run_case(GOOD, 0, 3, 1);
@@ -160,6 +197,13 @@ int main(void)
     run_case(SHORT_CATALOG, 7, 2, 0);
     run_case(SHORT_IMAGE, 12, 3, 1);
     run_case(IO_ERROR, 12, 3, 1);
+    run_partial(1, GOOD);
+    run_partial(2, GOOD);
+    run_partial(3, GOOD);
+    run_partial(5, GOOD);
+    run_partial(7, GOOD);
+    run_partial(1, SHORT_TAIL);
+    run_partial(5, SHORT_TAIL);
     return 0;
 }
 """
@@ -195,4 +239,4 @@ assert "free(labelled);" in menu[label:]
 assert "buffer[40 + 32] = 0;" in source[end:]
 assert "if (volume)\n        nullTrailingSpace(volume);" in source[end:]
 
-print("SeaBIOS El Torito handoff: 8 cases passed; lazy menu labels checked")
+print("SeaBIOS El Torito handoff: 15 cases passed; lazy menu labels checked")
