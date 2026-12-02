@@ -199,7 +199,7 @@ startBoot(void)
     // Clear low-memory allocations (required by PMM spec).
     memset((void*)BUILD_STACK_ADDR, 0, BUILD_EBDA_MINIMUM - BUILD_STACK_ADDR);
 
-    dprintf(3, "Jump to int19\n");
+    dprintf(1, "POST: invoking INT 19h boot\n");
     struct bregs br;
     memset(&br, 0, sizeof(br));
     br.flags = F_IF;
@@ -318,7 +318,9 @@ maininit(void)
     }
 
     // Run VGA option ROM and establish the first usable console.
+    dprintf(1, "POST: starting VGA option ROM\n");
     vgarom_setup();
+    dprintf(1, "POST: VGA option ROM scan returned\n");
     post_timing_log(post_timing, &post_last, "VGA option ROM");
     sercon_setup();
     post_timing_log(post_timing, &post_last, "serial console");
@@ -441,12 +443,14 @@ dopost(void)
     // Detect ram and setup internal malloc.  Coreboot may install its legacy
     // fallback first; a valid GRUB Multiboot map is authoritative for this
     // launch and replaces it before the allocator or storage DMA setup runs.
+    dprintf(1, "POST: detecting platform memory\n");
     qemu_preinit();
     coreboot_preinit();
     multiboot_preinit();
     malloc_preinit();
 
     // Relocate initialization code and call maininit().
+    dprintf(1, "POST: relocating initialization code\n");
     reloc_preinit(maininit, NULL);
 }
 
@@ -466,7 +470,9 @@ handle_post(void)
     xen_preinit();
 
     // Allow writes to modify bios area (0xf0000)
+    dprintf(1, "POST: enabling BIOS shadow RAM\n");
     make_bios_writable();
+    dprintf(1, "POST: BIOS shadow RAM setup returned\n");
 
     // Now that memory is read/writable - start post process.
     dopost();
