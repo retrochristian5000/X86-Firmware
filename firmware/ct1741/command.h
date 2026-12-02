@@ -12,6 +12,7 @@ typedef struct {
     uint8_t action;
     uint8_t speaker;
     uint8_t midi_poll;
+    uint8_t midi_uart;
     uint8_t dma_id_value;
     uint8_t dma_id_mask;
     uint8_t test_register;
@@ -21,6 +22,7 @@ typedef struct {
 } CT1741Command;
 
 void ct1741_reset(CT1741Command *state);
+void ct1741_uart_exit(CT1741Command *state);
 /* Accept one byte only when the preceding response has drained. */
 uint8_t ct1741_accept(CT1741Command *state, uint8_t value);
 /* Return one response byte if available. */
@@ -42,6 +44,7 @@ uint8_t ct1741_take(CT1741Command *state, uint8_t *value);
 #define CT1741_ACTION_DAC_PAUSE 11
 #define CT1741_ACTION_MIDI_OUT 12
 #define CT1741_ACTION_MIDI_POLL 13
+#define CT1741_ACTION_MIDI_TIMESTAMP 14
 
 uint8_t ct1741_take_action(CT1741Command *state);
 

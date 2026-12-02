@@ -23,6 +23,17 @@ __xdata __at (0x0105) volatile uint8_t ct1741_completion;
 __xdata __at (0x0106) volatile uint8_t ct1741_midi_status;
 __xdata __at (0x0107) volatile uint8_t ct1741_midi_data;
 
+/* Timestamp belongs to the byte reserved by the status read. */
+__xdata __at (0x0108) volatile uint8_t ct1741_midi_time0;
+__xdata __at (0x0109) volatile uint8_t ct1741_midi_time1;
+__xdata __at (0x010a) volatile uint8_t ct1741_midi_time2;
+/* Warm UART exit request/acknowledgment and atomic four-byte output. */
+__xdata __at (0x010b) volatile uint8_t ct1741_uart_exit_request;
+__xdata __at (0x010c) volatile uint8_t ct1741_packet0;
+__xdata __at (0x010d) volatile uint8_t ct1741_packet1;
+__xdata __at (0x010e) volatile uint8_t ct1741_packet2;
+__xdata __at (0x010f) volatile uint8_t ct1741_packet3;
+
 #define HOST_OUTPUT_FULL 0x01
 #define HOST_INPUT_READY 0x02
 
@@ -39,10 +50,18 @@ void main(void)
     for (;;) {
         uint8_t status = ct1741_p1;
 
-        if (status & HOST_OUTPUT_FULL)
+        if (command.midi_uart && ct1741_uart_exit_request == 0xa5) {
+            ct1741_uart_exit(&command);
+            ct1741_uart_exit_request = 0;
+            continue;
+        }
+
+        if ((status & HOST_OUTPUT_FULL) &&
+            !(command.midi_uart && (status & HOST_INPUT_READY)))
             continue;
 
-        if (ct1741_take(&command, &response)) {
+        if (!(status & HOST_OUTPUT_FULL) &&
+            ct1741_take(&command, &response)) {
             ct1741_data = response;
             continue;
         }
@@ -59,9 +78,16 @@ void main(void)
                 ct1741_action = action;
             }
             ct1741_completion = 0;
-        } else if (command.midi_poll && !command.parameter &&
-                   ct1741_midi_status == 0xa5) {
-            ct1741_data = ct1741_midi_data;
+        } else if ((command.midi_uart || command.midi_poll) &&
+                   !command.parameter && ct1741_midi_status == 0xa5) {
+            if (command.midi_uart) {
+                ct1741_packet0 = ct1741_midi_time0;
+                ct1741_packet1 = ct1741_midi_time1;
+                ct1741_packet2 = ct1741_midi_time2;
+                ct1741_packet3 = ct1741_midi_data;
+            } else {
+                ct1741_data = ct1741_midi_data;
+            }
         }
     }
 }

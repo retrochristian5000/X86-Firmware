@@ -197,6 +197,31 @@ int main(void)
     expect(&state, 0xaa);
     assert(!state.midi_poll);
     assert(!ct1741_take_action(&state));
+    assert(ct1741_accept(&state, 0xe4));
+    assert(ct1741_accept(&state, 0x5a));
+    assert(ct1741_accept(&state, 0xd1));
+    assert(ct1741_take_action(&state) == CT1741_ACTION_SPEAKER);
+    assert(ct1741_accept(&state, 0x30));
+    assert(ct1741_take_action(&state) == CT1741_ACTION_MIDI_POLL);
+    assert(ct1741_accept(&state, 0x36));
+    assert(ct1741_take_action(&state) == CT1741_ACTION_MIDI_TIMESTAMP);
+    assert(state.midi_uart && state.midi_poll);
+    for (unsigned int i = 0; i < 256; i++) {
+        assert(ct1741_accept(&state, (uint8_t)i));
+        assert(ct1741_take_action(&state) == CT1741_ACTION_MIDI_OUT);
+        assert(state.args[0] == i);
+        assert(!ct1741_take(&state, &value));
+    }
+    ct1741_uart_exit(&state);
+    expect(&state, 0xaa);
+    assert(!state.midi_uart && state.midi_poll);
+    assert(ct1741_accept(&state, 0xe8));
+    expect(&state, 0x5a);
+    assert(ct1741_accept(&state, 0xd8));
+    expect(&state, 0xff);
+    ct1741_reset(&state);
+    expect(&state, 0xaa);
+    assert(!state.midi_uart && !state.midi_poll);
     test_unsupported_frames();
     return 0;
 }
