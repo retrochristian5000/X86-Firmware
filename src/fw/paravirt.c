@@ -361,7 +361,7 @@ qemu_cfg_select(u16 f)
     outw(f, PORT_QEMU_CFG_CTL);
 }
 
-static void
+static int
 qemu_cfg_dma_transfer(void *address, u32 length, u32 control)
 {
     QemuCfgDmaAccess access;
@@ -372,11 +372,28 @@ qemu_cfg_dma_transfer(void *address, u32 length, u32 control)
 
     barrier();
 
+    // The low write triggers DMA; explicitly clear the upper address.
+    outl(0, PORT_QEMU_CFG_DMA_ADDR_HIGH);
     outl(cpu_to_be32((u32)&access), PORT_QEMU_CFG_DMA_ADDR_LOW);
 
-    while(be32_to_cpu(access.control) & ~QEMU_CFG_DMA_CTL_ERROR) {
-        yield();
+    // QEMU completes synchronously. Do not reuse a live stack descriptor
+    // if a broken device leaves the request pending indefinitely.
+    unsigned int budget = 1000000;
+    while (budget--) {
+        barrier();
+        u32 status = be32_to_cpu(access.control);
+        if (status & QEMU_CFG_DMA_CTL_ERROR) {
+            warn_printf("fw_cfg DMA error: control=%x length=%u status=%x\n",
+                        control, length, status);
+            return -1;
+        }
+        if (!status)
+            return 0;
+        cpu_relax();
     }
+    panic("fw_cfg DMA completion timeout: control=%x length=%u\n",
+          control, length);
+    return -1;
 }
 
 static void
@@ -387,24 +404,22 @@ qemu_cfg_read(void *buf, int len)
     }
 
     if (qemu_cfg_dma_enabled()) {
-        qemu_cfg_dma_transfer(buf, len, QEMU_CFG_DMA_CTL_READ);
+        if (qemu_cfg_dma_transfer(buf, len, QEMU_CFG_DMA_CTL_READ))
+            panic("fw_cfg DMA stream read failed\n");
     } else {
         insb(PORT_QEMU_CFG_DATA, buf, len);
     }
 }
 
-static void
+static int
 qemu_cfg_write(void *buf, int len)
 {
-    if (len == 0) {
-        return;
-    }
-
-    if (qemu_cfg_dma_enabled()) {
-        qemu_cfg_dma_transfer(buf, len, QEMU_CFG_DMA_CTL_WRITE);
-    } else {
-        warn_internalerror();
-    }
+    if (!len)
+        return 0;
+    if (qemu_cfg_dma_enabled())
+        return qemu_cfg_dma_transfer(buf, len, QEMU_CFG_DMA_CTL_WRITE);
+    warn_internalerror();
+    return -1;
 }
 
 static void
@@ -415,7 +430,8 @@ qemu_cfg_skip(int len)
     }
 
     if (qemu_cfg_dma_enabled()) {
-        qemu_cfg_dma_transfer(0, len, QEMU_CFG_DMA_CTL_SKIP);
+        if (qemu_cfg_dma_transfer(0, len, QEMU_CFG_DMA_CTL_SKIP))
+            panic("fw_cfg DMA stream skip failed\n");
     } else {
         while (len--)
             inb(PORT_QEMU_CFG_DATA);
@@ -428,23 +444,24 @@ qemu_cfg_read_entry(void *buf, int e, int len)
     if (qemu_cfg_dma_enabled()) {
         u32 control = (e << 16) | QEMU_CFG_DMA_CTL_SELECT
                         | QEMU_CFG_DMA_CTL_READ;
-        qemu_cfg_dma_transfer(buf, len, control);
+        if (qemu_cfg_dma_transfer(buf, len, control))
+            panic("fw_cfg DMA entry read failed: %x\n", e);
     } else {
         qemu_cfg_select(e);
         qemu_cfg_read(buf, len);
     }
 }
 
-static void
+static int
 qemu_cfg_write_entry(void *buf, int e, int len)
 {
     if (qemu_cfg_dma_enabled()) {
         u32 control = (e << 16) | QEMU_CFG_DMA_CTL_SELECT
                         | QEMU_CFG_DMA_CTL_WRITE;
-        qemu_cfg_dma_transfer(buf, len, control);
-    } else {
-        warn_internalerror();
+        return qemu_cfg_dma_transfer(buf, len, control);
     }
+    warn_internalerror();
+    return -1;
 }
 
 struct qemu_romfile_s {
@@ -459,8 +476,18 @@ qemu_cfg_read_file(struct romfile_s *file, void *dst, u32 maxlen)
         return -1;
     struct qemu_romfile_s *qfile;
     qfile = container_of(file, struct qemu_romfile_s, file);
-    if (qfile->skip == 0) {
-        /* Do it in one transfer */
+    if (qemu_cfg_dma_enabled()) {
+        u32 control = ((u32)qfile->select << 16) | QEMU_CFG_DMA_CTL_SELECT;
+        if (qfile->skip) {
+            if (qemu_cfg_dma_transfer(0, qfile->skip,
+                                      control | QEMU_CFG_DMA_CTL_SKIP))
+                return -1;
+            control = 0;
+        }
+        if (qemu_cfg_dma_transfer(dst, file->size,
+                                  control | QEMU_CFG_DMA_CTL_READ))
+            return -1;
+    } else if (qfile->skip == 0) {
         qemu_cfg_read_entry(dst, qfile->select, file->size);
     } else {
         qemu_cfg_select(qfile->select);
@@ -475,13 +502,18 @@ qemu_cfg_read_file(struct romfile_s *file, void *dst, u32 maxlen)
 int
 qemu_cfg_write_file_simple(void *src, u16 key, u32 offset, u32 len)
 {
+    if (!qemu_cfg_dma_enabled() || len > 0x7fffffffU
+        || offset > 0x7fffffffU)
+        return -1;
     if (offset == 0) {
-        /* Do it in one transfer */
-        qemu_cfg_write_entry(src, key, len);
+        if (qemu_cfg_write_entry(src, key, len))
+            return -1;
     } else {
-        qemu_cfg_select(key);
-        qemu_cfg_skip(offset);
-        qemu_cfg_write(src, len);
+        u32 control = ((u32)key << 16) | QEMU_CFG_DMA_CTL_SELECT;
+        if (qemu_cfg_dma_transfer(0, offset,
+                                  control | QEMU_CFG_DMA_CTL_SKIP)
+            || qemu_cfg_write(src, len))
+            return -1;
     }
     return len;
 }
@@ -489,7 +521,7 @@ qemu_cfg_write_file_simple(void *src, u16 key, u32 offset, u32 len)
 int
 qemu_cfg_write_file(void *src, struct romfile_s *file, u32 offset, u32 len)
 {
-    if ((offset + len) > file->size)
+    if (offset > file->size || len > file->size - offset)
         return -1;
 
     if (!qemu_cfg_dma_enabled() || (file->copy != qemu_cfg_read_file)) {
