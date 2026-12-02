@@ -416,10 +416,16 @@ init_pcirom(struct pci_device *pci, int isvga, u64 *sources)
              , pci->vendor, pci->device);
     struct romfile_s *file = romfile_find(fname);
     struct rom_header *rom = NULL;
-    if (file)
+    if (file) {
+        if (isvga)
+            dprintf(1, "VGA ROM: loading fw_cfg image %s size=%u\n",
+                    fname, file->size);
         rom = deploy_romfile(file);
-    else if (RunPCIroms > 1 || (RunPCIroms == 1 && isvga))
+    } else if (RunPCIroms > 1 || (RunPCIroms == 1 && isvga)) {
+        if (isvga)
+            dprintf(1, "VGA ROM: loading PCI expansion ROM BAR\n");
         rom = map_pcirom(pci);
+    }
     if (!rom) {
         if (isvga && (file || RunPCIroms > 0))
             warn_printf("PCI VGA %pP: no usable option ROM\n", pci);
@@ -561,7 +567,9 @@ vgarom_setup(void)
     int have_vga = 0;
 
     // Screen output must remain observable even without option ROMs.
+    dprintf(1, "VGA ROM: loading screen-and-debug setting\n");
     ScreenAndDebug = romfile_loadint("etc/screen-and-debug", 1);
+    dprintf(1, "VGA ROM: screen-and-debug=%d\n", ScreenAndDebug);
     if (! CONFIG_OPTIONROMS)
         return;
 
@@ -572,8 +580,15 @@ vgarom_setup(void)
     S3ResumeVga = romfile_loadint("etc/s3-resume-vga-init", CONFIG_QEMU);
     RunPCIroms = romfile_loadint("etc/pci-optionrom-exec", 2);
 
-    // Clear option rom memory
-    memset((void*)BUILD_ROM_START, 0, rom_get_max() - BUILD_ROM_START);
+    dprintf(1, "VGA ROM: policy checksum=%d s3=%d pci=%d\n",
+            EnforceChecksum, S3ResumeVga, RunPCIroms);
+
+    // Clear only reclaimed space, never an installed ROM or live firmware.
+    u32 start = rom_get_last(), limit = rom_get_max();
+    dprintf(1, "VGA ROM: clearing unused shadow %x-%x (exclusive)\n",
+            start, limit);
+    memset((void*)start, 0, limit - start);
+    dprintf(1, "VGA ROM: shadow clear returned\n");
 
     // Find and deploy PCI VGA rom.
     struct pci_device *pci;

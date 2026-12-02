@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 #include "legacy-memory.h"
 #include "fw/shadow-umb.h"
+#include "umb-alloc.h"
 
 #define CHECK(expr) do { if (!(expr)) return __LINE__; } while (0)
 
@@ -59,6 +60,16 @@ int main(void)
     CHECK(legacy_e801_high_blocks(65535) == 0);
     CHECK(legacy_e801_high_blocks(65536) == 1);
     CHECK(legacy_e801_high_blocks(0xffffffffu) == 0xffff);
+
+    // Reclaim relocated init bytes, but never touch resident BIOS code.
+    CHECK(umb_rom_window_valid(0xc0000, 0xc0000, 0xe0000, 0xe4000));
+    CHECK(umb_rom_window_valid(0xc0000, 0xc8000, 0xe0000, 0xe4000));
+    CHECK(umb_rom_window_valid(0xc0000, 0xc0000, 0xc0000, 0xe4000));
+    CHECK(!umb_rom_window_valid(0xc0000, 0xbffff, 0xe0000, 0xe4000));
+    CHECK(!umb_rom_window_valid(0xc0000, 0xe0001, 0xe0000, 0xe4000));
+    CHECK(!umb_rom_window_valid(0xc0000, 0xc0000, 0xbffff, 0xe4000));
+    CHECK(!umb_rom_window_valid(0xc0000, 0xc0000, 0xe4001, 0xe4000));
+    CHECK(!umb_rom_window_valid(0xc0000, 0xc0000, 0xffffffffu, 0xe4000));
 
     // Initial and mixed shadow states, including a partial first block.
     u8 pam[7] = {0};

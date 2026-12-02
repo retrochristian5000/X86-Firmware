@@ -5,6 +5,13 @@
 
 #include "types.h"
 
+// A reclaimed option ROM window must stop before permanent firmware.
+static inline int
+umb_rom_window_valid(u32 base, u32 used, u32 limit, u32 readonly)
+{
+    return base <= used && used <= limit && limit <= readonly;
+}
+
 // Return zero on failure. Option ROM addresses are always nonzero.
 static inline u32
 umb_rom_end(u32 start, u32 limit, u32 size, u32 align)

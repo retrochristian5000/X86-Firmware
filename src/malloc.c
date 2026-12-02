@@ -380,14 +380,21 @@ static struct allocinfo_s *RomBase;
 u32
 rom_get_max(void)
 {
+    u32 limit = SYMBOL(final_readonly_start);
     if (CONFIG_MALLOC_UPPERMEMORY) {
         if (!RomBase || RomBase->range_end <
-            BUILD_ROM_START + OPROM_HEADER_RESERVE)
+            BUILD_ROM_START + OPROM_HEADER_RESERVE ||
+            RomBase->range_end > SYMBOL(final_varlow_start))
             panic("Invalid upper memory allocation boundary\n");
-        return ALIGN_DOWN(RomBase->range_end - OPROM_HEADER_RESERVE
-                          , OPTION_ROM_ALIGN);
+        limit = ALIGN_DOWN(RomBase->range_end - OPROM_HEADER_RESERVE
+                           , OPTION_ROM_ALIGN);
     }
-    return SYMBOL(final_readonly_start);
+    if (!umb_rom_window_valid(BUILD_ROM_START, RomEnd, limit,
+                              SYMBOL(final_readonly_start))
+        || limit > BUILD_BIOS_ADDR)
+        panic("Invalid option ROM window: used=%x limit=%x readonly=%x\n",
+              RomEnd, limit, SYMBOL(final_readonly_start));
+    return limit;
 }
 
 // Return the end of the last deployed option rom.
