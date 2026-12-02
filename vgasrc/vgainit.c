@@ -26,7 +26,9 @@ int PlatformRunningOn VAR16;
  * PCI Data
  ****************************************************************/
 
-struct pci_data rom_pci_data VAR16 VISIBLE16 = {
+// PCI firmware requires the PCIR structure at a DWORD-aligned ROM offset.
+// The packed type alone does not guarantee that alignment.
+struct pci_data rom_pci_data VAR16 VISIBLE16 __aligned(4) = {
     .signature = PCI_ROM_SIGNATURE,
     .vendor = CONFIG_VGA_VID,
     .device = CONFIG_VGA_DID,

@@ -129,6 +129,9 @@ jobs:
       - name: Verify VGA ROM header relocation with GNU ld and LLD
         run: python3 scripts/test-vga-header-link.py
 
+      - name: Verify VGA PCI data structure alignment and ROM finalization
+        run: python3 scripts/test-vga-pcir.py
+
       - name: Verify CSM ABI packing boundaries
         run: cc -std=c11 -Wall -Wextra -Werror -Isrc -fsyntax-only scripts/test-legacybios-pack.c
 

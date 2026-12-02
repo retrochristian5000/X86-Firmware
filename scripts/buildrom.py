@@ -27,13 +27,26 @@ def main():
     data = f.read()
     f.close()
     count = len(data)
+    if count < 28 or data[:2] != b'\x55\xaa':
+        sys.exit('Invalid option ROM header')
+
+    # Validate the linked PCI data before padding or patching its fields.
+    pcidata = struct.unpack_from('<H', data, 24)[0]
+    if pcidata:
+        if pcidata & 3:
+            sys.exit('Unaligned PCIR structure at ROM offset 0x%x' % pcidata)
+        if pcidata < 28 or pcidata + 24 > count:
+            sys.exit('PCI data structure outside option ROM')
+        if data[pcidata:pcidata + 4] != b'PCIR':
+            sys.exit('Invalid PCIR signature')
 
     # Pad to a 512 byte boundary
     data += b"\0" * (alignpos(count, 512) - count)
     count = len(data)
+    if count > 255 * 512:
+        sys.exit('Option ROM exceeds legacy size field')
 
     # Check if a pci header is present
-    pcidata = ord(data[24:25]) + (ord(data[25:26]) << 8)
     if pcidata != 0:
         blocks = struct.pack('<H', int(count/512))
         data = data[:pcidata + 16] + blocks + data[pcidata + 18:]
