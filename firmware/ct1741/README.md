@@ -117,3 +117,15 @@ A5h once after initialization to advertise the handshake, then writes
 action has been committed. This lets the board report busy until the
 command byte is actually processed, rather than just fetched. Old ROMs
 that do not advertise the extension retain their old latch behavior.
+
+### Non-UART SB-MIDI output (38h)
+
+Command 38h consumes exactly one raw MIDI byte and commits mailbox action
+12 with that byte in argument 0. It neither changes MPU-401 UART mode nor
+produces a DSP response or PCM interrupt. QEMU must implement the action,
+serial transmission and write-buffer backpressure. Reset discards partial
+commands and unconsumed actions. MIDI input and DSP UART modes 30h/31h and
+34h–37h remain unsupported. This extends the private v1 ABI; older QEMU
+hosts cannot deliver action 12. See Creative's Hardware Programming Guide,
+chapter 6, command 38h (p. 6-14):
+https://pdos.csail.mit.edu/6.1810/2017/readings/hardware/SoundBlaster.pdf

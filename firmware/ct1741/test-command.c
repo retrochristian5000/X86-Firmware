@@ -11,7 +11,7 @@ static void expect(CT1741Command *state, uint8_t expected)
 
 static void test_unsupported_frames(void)
 {
-    static const uint8_t commands[] = { 0x16, 0x17, 0x38 };
+    static const uint8_t commands[] = { 0x16, 0x17 };
     CT1741Command state;
     uint8_t value;
 
@@ -21,10 +21,8 @@ static void test_unsupported_frames(void)
         assert(ct1741_accept(&state, commands[i]));
         assert(ct1741_accept(&state, 0xf2));
         assert(!ct1741_take_action(&state));
-        if (commands[i] != 0x38) {
-            assert(ct1741_accept(&state, 0xf3));
-            assert(!ct1741_take_action(&state));
-        }
+        assert(ct1741_accept(&state, 0xf3));
+        assert(!ct1741_take_action(&state));
         assert(!ct1741_take(&state, &value));
         assert(ct1741_accept(&state, 0xe1));
         expect(&state, 4);
@@ -161,6 +159,29 @@ int main(void)
         expect(&state, 0xaa);
         assert(!ct1741_take_action(&state));
     }
+    /* Every possible MIDI byte is data, including DSP command opcodes. */
+    for (unsigned int i = 0; i < 256; i++) {
+        assert(ct1741_accept(&state, 0x38));
+        assert(!ct1741_take_action(&state));
+        assert(ct1741_accept(&state, (uint8_t)i));
+        assert(!ct1741_accept(&state, 0xe1));
+        assert(ct1741_take_action(&state) == CT1741_ACTION_MIDI_OUT);
+        assert(state.args[0] == i);
+        assert(!ct1741_take_action(&state));
+        assert(!ct1741_take(&state, &value));
+    }
+    assert(ct1741_accept(&state, 0x38));
+    ct1741_reset(&state);
+    expect(&state, 0xaa);
+    assert(!ct1741_take_action(&state));
+    assert(ct1741_accept(&state, 0x38));
+    assert(ct1741_accept(&state, 0x90));
+    ct1741_reset(&state);
+    expect(&state, 0xaa);
+    assert(!ct1741_take_action(&state));
+    assert(ct1741_accept(&state, 0xe1));
+    expect(&state, 4);
+    expect(&state, 5);
     test_unsupported_frames();
     return 0;
 }
