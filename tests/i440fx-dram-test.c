@@ -21,6 +21,13 @@ int main(void)
     const unsigned char max[] = {16,32,48,64,80,96,112,128};
     CHECK(!i440fx_decode_dram(max, 0, &g));
     CHECK(g.top == 1024*M && g.populated == 8);
+    CHECK(i440fx_dram_pins_valid(one, 0));
+    CHECK(i440fx_dram_pins_valid(mixed, 0));
+    CHECK(!i440fx_dram_pins_valid(max, 0));
+    CHECK(i440fx_dram_pins_valid(max, I440FX_PMCCFG_ELME));
+    const unsigned char upper_only[] = {0,0,0,0,0,0,0,1};
+    CHECK(!i440fx_dram_pins_valid(upper_only, 0));
+    CHECK(i440fx_dram_pins_valid(upper_only, I440FX_PMCCFG_ELME));
     const unsigned char empty[] = {0,0,0,0,0,0,0,0};
     const unsigned char reset[] = {1,1,1,1,1,1,1,1};
     const unsigned char decreasing[] = {4,3,3,3,3,3,3,3};

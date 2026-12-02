@@ -3,6 +3,7 @@
 #define __I440FX_DRAM_H
 
 #define I440FX_DRAM_ROWS 8
+#define I440FX_PMCCFG_ELME 0x40 // Bit 14 in the high configuration byte
 #define I440FX_DRB_UNIT (8U << 20)
 #define I440FX_DRAM_MAX (1U << 30)
 #define I440FX_DRAMC_DRQE 0x40
@@ -18,6 +19,16 @@ i440fx_dramc_post_value(unsigned char old)
 {
     return (old & I440FX_DRAMC_DRFT) | I440FX_DRAMC_DRQE
         | I440FX_DRAMC_NORMAL;
+}
+
+// After validating monotonic DRBs, check the PC8 multiplexed-pin strap.
+// Without RAS6#/RAS7#, neither upper row may contribute capacity.
+static inline int
+i440fx_dram_pins_valid(const unsigned char drb[I440FX_DRAM_ROWS],
+                      unsigned char pmccfg_hi)
+{
+    return (pmccfg_hi & I440FX_PMCCFG_ELME)
+        || drb[5] == drb[7];
 }
 
 struct i440fx_dram_geometry {

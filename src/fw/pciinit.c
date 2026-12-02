@@ -508,6 +508,12 @@ static void i440fx_check_dram(u16 bdf)
                 drt);
         return;
     }
+    u8 pmccfg_hi = pci_config_readb(bdf, I440FX_PMCCFG_HI);
+    if (!i440fx_dram_pins_valid(drb, pmccfg_hi)) {
+        dprintf(1, "440FX DRAM: upper rows require PC8/RAS6-7 strap; "
+                "retaining memory inventory\n");
+        return;
+    }
     dprintf(1, "440FX DRAM: %u rows, top=%08x, DRT=%04x, DRAMC=%02x, "
             "DRAMT=%02x, FDHC=%02x\n", geometry.populated, geometry.top, drt,
             pci_config_readb(bdf, I440FX_DRAMC),
