@@ -7,6 +7,23 @@ Diagnostic information
 SeaBIOS has the ability to output diagnostic messages. This is
 implemented in the code via calls to the "dprintf()" C function.
 
+Severity labels
+---------------
+
+In the WHP X86-Firmware fork, `warn_printf()` and `error_printf()` add
+`WARNING:` and `ERROR:` prefixes using the existing debug output path
+at level 1. Recoverable failures or degraded operation are warnings;
+a rejected operation is an error. `panic()` prefixes its existing
+halt diagnostic with `FATAL:`. Ordinary POST milestones and optional
+probe misses remain ordinary debug messages. Existing invalid-parameter
+and unimplemented-service register dumps retain their verbosity gates.
+A debug level of zero still disables these diagnostics.
+
+These are firmware-generated text labels, not separate host log
+categories. QEMU's debugcon, serial and coreboot transports remain
+unchanged. An error label does not itself stop POST; only the existing
+fatal path halts execution.
+
 On QEMU these messages are written to a special debug port. One can
 view these messages by adding '-chardev stdio,id=seabios -device
 isa-debugcon,iobase=0x402,chardev=seabios' to the QEMU command line.

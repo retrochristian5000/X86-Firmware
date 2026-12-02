@@ -76,7 +76,7 @@ rom_image_size(struct rom_header *rom, u32 available)
         return 0;
     u32 len = rom->size * 512u;
     if (len > available) {
-        dprintf(1, "Option ROM size exceeds available image bytes\n");
+        error_printf("Option ROM size exceeds available image bytes\n");
         return 0;
     }
     return len;
@@ -93,10 +93,13 @@ is_valid_rom(struct rom_header *rom, u32 available)
             , rom, rom->signature, rom->size);
     u8 sum = checksum(rom, len);
     if (sum != 0) {
-        dprintf(1, "Found option rom with bad checksum: loc=%p len=%d sum=%x\n"
-                , rom, len, sum);
-        if (EnforceChecksum)
+        if (EnforceChecksum) {
+            error_printf("Found option rom with bad checksum: loc=%p len=%d sum=%x\n"
+                         , rom, len, sum);
             return 0;
+        }
+        warn_printf("Found option rom with bad checksum: loc=%p len=%d sum=%x\n"
+                    , rom, len, sum);
     }
     return 1;
 }
@@ -152,7 +155,7 @@ get_pci_rom(struct rom_header *rom, u32 available)
     if (pd->signature != PCI_ROM_SIGNATURE)
         return NULL;
     if (rom->pcioffset & 3)
-        dprintf(1, "WARNING! Found unaligned PCI rom (vd=%04x:%04x)\n"
+        warn_printf("Found unaligned PCI rom (vd=%04x:%04x)\n"
                 , pd->vendor, pd->device);
     return pd;
 }
@@ -183,7 +186,7 @@ init_optionrom(struct rom_header *rom, u16 bdf, int isvga)
     // INIT may shrink the resident image or discard it entirely, but it
     // cannot enlarge the reservation made before calling the ROM.
     if (newrom->size * 512u > initial) {
-        dprintf(1, "Option ROM reported a resident size larger than INIT\n");
+        warn_printf("Option ROM reported a resident size larger than INIT\n");
         newrom->size = initial / 512;
     }
     u32 resident = newrom->size * 512;
@@ -418,8 +421,10 @@ init_pcirom(struct pci_device *pci, int isvga, u64 *sources)
     else if (RunPCIroms > 1 || (RunPCIroms == 1 && isvga))
         rom = map_pcirom(pci);
     if (!rom) {
-        if (isvga)
-            dprintf(1, "PCI VGA %pP: no usable option ROM\n", pci);
+        if (isvga && (file || RunPCIroms > 0))
+            warn_printf("PCI VGA %pP: no usable option ROM\n", pci);
+        else if (isvga)
+            dprintf(3, "PCI VGA %pP: option ROM execution disabled\n", pci);
         return 0;
     }
     int irq_was_captured = boot_irq_captured();
@@ -427,7 +432,7 @@ init_pcirom(struct pci_device *pci, int isvga, u64 *sources)
     setRomSource(sources, rom, RS_PCIROM | (u32)pci);
     int ret = init_optionrom(rom, pci->bdf, isvga);
     if (CONFIG_ROM_SIZE > 128 && ret)
-        dprintf(1, "PCI option ROM initialization failed at %pP\n", pci);
+        error_printf("PCI option ROM initialization failed at %pP\n", pci);
     if (isvga && !ret && rom->size) {
         VgaROM = rom;
         VgaROMBDF = pci->bdf;
@@ -539,7 +544,7 @@ static void try_setup_display_other(void)
         dprintf(1, "Other display found at %pP\n", pci);
         int ret = init_optionrom(rom, pci->bdf, 1);
         if (ret && CONFIG_ROM_SIZE > 128)
-            dprintf(1, "Display option ROM initialization failed at %pP\n",
+            error_printf("Display option ROM initialization failed at %pP\n",
                     pci);
         if (!ret && rom->size) {
             VgaROM = rom;

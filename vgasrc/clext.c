@@ -673,8 +673,10 @@ clext_setup(void)
         return ret;
 
     dprintf(1, "cirrus init\n");
-    if (! cirrus_check())
+    if (!cirrus_check()) {
+        error_printf("Cirrus: extended sequencer unlock failed\n");
         return -1;
+    }
     dprintf(1, "cirrus init 2\n");
 
     // memory setup
@@ -700,7 +702,7 @@ clext_setup(void)
             pci_config_readw(bdf, PCI_COMMAND),
             pci_config_readl(bdf, PCI_BASE_ADDRESS_0));
         if (!lfb_addr)
-            dprintf(1, "Cirrus PCI: framebuffer unavailable; using banked VGA\n");
+            warn_printf("Cirrus PCI: framebuffer unavailable; using banked VGA\n");
     }
     SET_VGA(VBE_framebuffer, lfb_addr);
     u16 totalmem = cirrus_get_memsize();

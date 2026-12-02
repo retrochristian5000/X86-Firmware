@@ -174,7 +174,7 @@ vga_post(struct bregs *regs)
 
     int ret = vgahw_setup();
     if (ret) {
-        dprintf(1, "Failed to initialize VGA hardware.  Exiting.\n");
+        error_printf("Failed to initialize VGA hardware (status=%d)\n", ret);
         return;
     }
 

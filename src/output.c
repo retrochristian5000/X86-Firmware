@@ -367,6 +367,7 @@ void
 panic(const char *fmt, ...)
 {
     if (CONFIG_DEBUG_LEVEL) {
+        puts_cs(&debuginfo, "FATAL: ");
         va_list args;
         va_start(args, fmt);
         bvprintf(&debuginfo, fmt, args);
@@ -569,7 +570,7 @@ __warn_unimplemented(struct bregs *regs, int lineno, const char *fname)
 void
 __warn_internalerror(int lineno, const char *fname)
 {
-    dprintf(1, "WARNING - internal error detected at %s:%d!\n"
+    error_printf("internal error detected at %s:%d!\n"
             , fname, lineno);
 }
 
@@ -577,7 +578,7 @@ __warn_internalerror(int lineno, const char *fname)
 void
 __warn_noalloc(int lineno, const char *fname)
 {
-    dprintf(1, "WARNING - Unable to allocate resource at %s:%d!\n"
+    warn_printf("Unable to allocate resource at %s:%d!\n"
             , fname, lineno);
 }
 
@@ -585,7 +586,7 @@ __warn_noalloc(int lineno, const char *fname)
 void
 __warn_timeout(int lineno, const char *fname)
 {
-    dprintf(1, "WARNING - Timeout at %s:%d!\n", fname, lineno);
+    warn_printf("Timeout at %s:%d!\n", fname, lineno);
 }
 
 // Report a handler reporting an invalid parameter to the caller.

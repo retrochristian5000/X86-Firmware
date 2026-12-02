@@ -36,6 +36,10 @@ void hexdump(const void *d, int len);
         if (CONFIG_DEBUG_LEVEL && (lvl) <= CONFIG_DEBUG_LEVEL)  \
             __dprintf((fmt) , ##args );                         \
     } while (0)
+// Severity labels are part of the same debug transport as dprintf.
+#define warn_printf(fmt, args...) dprintf(1, "WARNING: " fmt, ##args)
+#define error_printf(fmt, args...) dprintf(1, "ERROR: " fmt, ##args)
+
 #define debug_enter(regs, lvl) do {                     \
         if ((lvl) && (lvl) <= CONFIG_DEBUG_LEVEL)       \
             __debug_enter((regs), __func__);            \
