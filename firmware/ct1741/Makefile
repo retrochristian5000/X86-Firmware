@@ -10,6 +10,11 @@ SOURCE_DIR := $(CURDIR)
 ROM_SIZE := 8192
 MCUFLAGS := -mmcs51 --model-small --iram-size 256 --code-size $(ROM_SIZE)
 
+# Keep SDCC and its companion programs on the same installed tool path.
+ifneq ($(findstring /,$(SDCC)),)
+export PATH := $(dir $(abspath $(SDCC))):$(PATH)
+endif
+
 .PHONY: all check clean
 all: $(OUT)/ct1741.bin
 
