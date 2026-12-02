@@ -255,3 +255,22 @@ verify glyph rendering or the VGA font plane; inspect those independently
 if video memory is correct but the display remains blank. Use --vgabios
 with the matching built option ROM to test the fork rather than the ROM
 bundled with the host QEMU.
+
+GD5446 legacy mode switchback
+---------------------------
+
+The GD5446 extended-control register SR17 selects the MMIO window and
+its enable state. Before returning to a standard VGA mode, the Cirrus
+firmware clears bits 6 and 2 while retaining other register fields.
+This avoids carrying the extended MMIO configuration into legacy VGA
+text-memory setup. The same cleanup applies to GD5446 revisions A and B;
+CR27 identifies the family, not the board revision. See Cirrus Logic,
+*CL-GD5446 Technical Reference Manual*, second edition, November 1996,
+sections 8.2, 8.13 and 8.36:
+https://vgamuseum.info/images/doc/cirrus/cl-gd5446technical.pdf
+
+The GD5446B palette regression also checks the transition from an
+extended mode with MMIO enabled to mode 03h, verifies SR17 readback and
+checks the first text cell at B800:0000. This complements the POST and
+rendered-screen integration test; it does not prove the cause of a
+cold-boot stall.

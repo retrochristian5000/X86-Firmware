@@ -44,10 +44,11 @@ def main():
             check=False, timeout=60,
         )
     if result.returncode == 0x21:
-        print("GD5446B palette and DDC2B tests passed")
+        print("GD5446B palette, DDC2B and legacy VGA switchback tests passed")
         return 0
     failures = {0x41: "hidden DAC mode", 0x43: "palette preservation",
-                0x45: "grayscale summing", 0x47: "DDC2B EDID"}
+                0x45: "grayscale summing", 0x47: "DDC2B EDID",
+                0x49: "legacy VGA MMIO switchback"}
     raise SystemExit(f"Cirrus palette test failed: "
                      f"{failures.get(result.returncode, result.returncode)}")
 

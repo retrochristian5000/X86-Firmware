@@ -493,6 +493,11 @@ clext_set_mode(struct vgamode_s *vmode_g, int flags)
         return VBE_RETURN_STATUS_FAILED;
 
     if (!is_cirrus_mode(vmode_g)) {
+        // GD5446 TRM 8.13: keep MMIO out of the legacy VGA aperture.
+        // Preserve DRAM bank configuration and unrelated control bits.
+        stdvga_sequ_write(0x06, 0x12);
+        if ((stdvga_crtc_read(stdvga_get_crtc(), 0x27) & 0xfc) == 0xb8)
+            stdvga_sequ_mask(0x17, 0x44, 0);
         cirrus_switch_mode(&mode_switchback, flags);
         dprintf(1, "cirrus mode switch regular\n");
         return stdvga_set_mode(vmode_g, flags);
@@ -531,7 +536,7 @@ static void
 clext_101280(struct bregs *regs)
 {
     u8 v = stdvga_crtc_read(stdvga_get_crtc(), 0x27);
-    // CR27 holds the controller ID above the two silicon revision bits.
+    // GD5446 TRM 8.36: CR27[7:2] is the device ID; [1:0] is reserved.
     switch (v & 0xfc) {
     case 0x8c: // CL-GD5422
         regs->ax = 0x0013;

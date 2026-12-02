@@ -152,6 +152,30 @@ _start:
     int $0x10
     cmpw $0x014f, %ax
     jne fail_ddc
+    /* Return from extended graphics with MMIO enabled at B800:0000. */
+    movw $0x3c4, %dx
+    movw $0x1206, %ax
+    outw %ax, %dx
+    movb $0x17, %al
+    outb %al, %dx
+    incw %dx
+    inb %dx, %al
+    andb $0xbb, %al
+    orb $0x04, %al
+    outb %al, %dx
+    movw $0x0003, %ax
+    int $0x10
+    movw $0x3c4, %dx
+    movb $0x17, %al
+    outb %al, %dx
+    incw %dx
+    inb %dx, %al
+    testb $0x44, %al
+    jnz fail_legacy
+    movw $0xb800, %ax
+    movw %ax, %es
+    cmpw $0x0720, %es:0
+    jne fail_legacy
     movb $0x10, %al
     jmp exit_test
 
@@ -191,6 +215,9 @@ fail_gray:
     jmp exit_test
 fail_ddc:
     movb $0x23, %al
+    jmp exit_test
+fail_legacy:
+    movb $0x24, %al
 exit_test:
     outb %al, $0xf4
     cli
