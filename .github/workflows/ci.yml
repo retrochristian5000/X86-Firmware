@@ -141,6 +141,9 @@ jobs:
       - name: Verify severity labels and debug level gating
         run: python3 scripts/test-log-severity.py
 
+      - name: Verify PIIX ATA DMA descriptor and address boundaries
+        run: python3 scripts/test-ata-dma-prd.py
+
       - name: Verify CSM ABI packing boundaries
         run: cc -std=c11 -Wall -Wextra -Werror -Isrc -fsyntax-only scripts/test-legacybios-pack.c
 

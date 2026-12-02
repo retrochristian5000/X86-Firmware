@@ -385,6 +385,33 @@ struct sff_dma_prd {
     u32 count;
 };
 
+#define ATA_PRD_MAX 16
+
+// Validate the entire transfer before writing any descriptors. PIIX PRDs
+// describe even byte counts at even addresses and cannot cross 64KiB.
+// The table itself must be DWORD aligned and contained in one 64KiB page.
+static int
+ata_dma_prd_count(u32 dest, u32 bytes, u32 table)
+{
+    if (!bytes || (dest & 1) || (bytes & 1) ||
+        bytes > ATA_PRD_MAX * 0x10000u ||
+        bytes - 1 > 0xffffffffu - dest || (table & 3))
+        return 0;
+
+    u32 last = dest + bytes - 1;
+    u32 entries = (last >> 16) - (dest >> 16) + 1;
+    if (entries > ATA_PRD_MAX)
+        return 0;
+    u32 tablebytes = entries * sizeof(struct sff_dma_prd);
+    if (tablebytes > 0x10000u - (table & 0xffff) ||
+        tablebytes - 1 > 0xffffffffu - table)
+        return 0;
+    // DMA must not overwrite its descriptors (or use them as payload).
+    if (dest <= table + tablebytes - 1 && table <= last)
+        return 0;
+    return entries;
+}
+
 // Check if DMA available and setup transfer if so.
 static int
 ata_try_dma(struct disk_op_s *op, int iswrite, int blocksize)
@@ -393,26 +420,26 @@ ata_try_dma(struct disk_op_s *op, int iswrite, int blocksize)
     if (! CONFIG_ATA_DMA)
         return -1;
     u32 dest = (u32)op->buf_fl;
-    if (dest & 1)
-        // Need minimum alignment of 1.
-        return -1;
     struct atadrive_s *adrive_gf = container_of(
         op->drive_fl, struct atadrive_s, drive);
     struct ata_channel_s *chan_gf = GET_GLOBALFLAT(adrive_gf->chan_gf);
     u16 iomaster = GET_GLOBALFLAT(chan_gf->iomaster);
     if (!iomaster || !GET_GLOBALFLAT(adrive_gf->dma_supported))
         return -1;
-    u32 bytes = op->count * blocksize;
-    if (! bytes)
+    if (!op->count || blocksize <= 0 ||
+        (u32)blocksize > (ATA_PRD_MAX * 0x10000u) / op->count)
         return -1;
+    u32 bytes = (u32)op->count * blocksize;
 
-    // Build PRD dma structure.
+    // Validate the PRD placement and payload before touching the table
+    // or the bus-master registers. Unsupported layouts use PIO.
     struct sff_dma_prd *dma = MAKE_FLATPTR(SEG_LOW, ExtraStack);
     struct sff_dma_prd *origdma = dma;
+    if (!ata_dma_prd_count(dest, bytes, (u32)origdma)) {
+        dprintf(3, "IDE DMA: unsuitable buffer/table; using PIO\n");
+        return -1;
+    }
     while (bytes) {
-        if (dma >= &origdma[16])
-            // Too many descriptors..
-            return -1;
         u32 count = bytes;
         u32 max = 0x10000 - (dest & 0xffff);
         if (count > max)
@@ -490,7 +517,7 @@ ata_dma_transfer(struct disk_op_s *op)
         // Success.
         return 0;
 
-    dprintf(6, "IDE DMA error (dma=%x ide=%x/%x/%x)\n", status, idestatus
+    error_printf("IDE DMA transfer failed (dma=%x ide=%x/%x/%x)\n", status, idestatus
             , inb(iobase2 + ATA_CB_ASTAT), inb(iobase1 + ATA_CB_ERR));
     return -1;
 }
