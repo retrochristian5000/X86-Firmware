@@ -556,6 +556,8 @@ menu "Debugging"
             Control how verbose debug output is.  The higher the
             number, the more verbose SeaBIOS will be.
 
+            Level 1 reports normal diagnostics without handler traces.
+            Level 2 and above enable handler tracing by category.
             Set to zero to disable debugging.
 
     config DEBUG_SERIAL

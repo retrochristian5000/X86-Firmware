@@ -69,11 +69,10 @@
 #define SEG32_MODE16BIG_CS (5 << 3)
 #define SEG32_MODE16BIG_DS (6 << 3)
 
-// Debugging levels.  If non-zero and CONFIG_DEBUG_LEVEL is greater
-// than the specified value, then the corresponding irq handler will
-// report every enter event.
-#define DEBUG_ISR_02 1
-#define DEBUG_HDL_05 1
+// Handler tracing starts at level 2; higher levels select noisier handlers.
+#define DEBUG_trace 2
+#define DEBUG_ISR_02 DEBUG_trace
+#define DEBUG_HDL_05 DEBUG_trace
 #define DEBUG_ISR_08 20
 #define DEBUG_ISR_09 9
 #define DEBUG_ISR_0e 9
@@ -84,20 +83,20 @@
 #define DEBUG_HDL_15 9
 #define DEBUG_HDL_16 9
 #define DEBUG_HDL_17 2
-#define DEBUG_HDL_18 1
-#define DEBUG_HDL_19 1
+#define DEBUG_HDL_18 DEBUG_trace
+#define DEBUG_HDL_19 DEBUG_trace
 #define DEBUG_HDL_1a 9
-#define DEBUG_HDL_40 1
+#define DEBUG_HDL_40 DEBUG_trace
 #define DEBUG_ISR_70 9
 #define DEBUG_ISR_74 9
-#define DEBUG_ISR_75 1
+#define DEBUG_ISR_75 DEBUG_trace
 #define DEBUG_ISR_76 10
 #define DEBUG_ISR_hwpic1 5
 #define DEBUG_ISR_hwpic2 5
 #define DEBUG_HDL_smi 9
-#define DEBUG_HDL_smp 1
-#define DEBUG_HDL_pnp 1
-#define DEBUG_HDL_pmm 1
+#define DEBUG_HDL_smp DEBUG_trace
+#define DEBUG_HDL_pnp DEBUG_trace
+#define DEBUG_HDL_pmm DEBUG_trace
 #define DEBUG_HDL_pcibios 9
 #define DEBUG_HDL_apm 9
 

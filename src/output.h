@@ -40,16 +40,20 @@ void hexdump(const void *d, int len);
 #define warn_printf(fmt, args...) dprintf(1, "WARNING: " fmt, ##args)
 #define error_printf(fmt, args...) dprintf(1, "ERROR: " fmt, ##args)
 
-#define debug_enter(regs, lvl) do {                     \
-        if ((lvl) && (lvl) <= CONFIG_DEBUG_LEVEL)       \
-            __debug_enter((regs), __func__);            \
+#define debug_enter(regs, lvl) do {                             \
+        if (CONFIG_DEBUG_LEVEL >= DEBUG_trace && (lvl)           \
+            && (lvl) <= CONFIG_DEBUG_LEVEL)                     \
+            __debug_enter((regs), __func__);                     \
     } while (0)
-#define debug_isr(lvl) do {                             \
-        if ((lvl) && (lvl) <= CONFIG_DEBUG_LEVEL)       \
-            __debug_isr(__func__);                      \
+#define debug_isr(lvl) do {                                     \
+        if (CONFIG_DEBUG_LEVEL >= DEBUG_trace && (lvl)           \
+            && (lvl) <= CONFIG_DEBUG_LEVEL)                     \
+            __debug_isr(__func__);                               \
     } while (0)
-#define debug_stub(regs)                        \
-    __debug_stub((regs), __LINE__, __func__)
+#define debug_stub(regs) do {                                   \
+        if (CONFIG_DEBUG_LEVEL >= DEBUG_trace)                  \
+            __debug_stub((regs), __LINE__, __func__);            \
+    } while (0)
 #define warn_invalid(regs)                      \
     __warn_invalid((regs), __LINE__, __func__)
 #define warn_unimplemented(regs)                        \
