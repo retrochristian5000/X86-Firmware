@@ -139,6 +139,28 @@ int main(void)
     ct1741_reset(&state);
     expect(&state, 0xaa);
     assert(!ct1741_take_action(&state));
+    /* DAC pause: complete the frame once, including command-like bytes.
+     * Reset must discard an incomplete frame or unconsumed action. */
+    {
+        static const uint16_t durations[] = { 0, 0xf2d1, 0xffff };
+        for (unsigned int i = 0; i < sizeof(durations)/sizeof(durations[0]); i++) {
+            assert(ct1741_accept(&state, 0x80));
+            assert(ct1741_accept(&state, (uint8_t)durations[i]));
+            assert(!ct1741_take_action(&state));
+            assert(ct1741_accept(&state, durations[i] >> 8));
+            assert(!ct1741_accept(&state, 0xe1));
+            assert(ct1741_take_action(&state) == CT1741_ACTION_DAC_PAUSE);
+            assert(state.args[0] == (uint8_t)durations[i]);
+            assert(state.args[1] == durations[i] >> 8);
+            assert(!ct1741_take_action(&state));
+            assert(!ct1741_take(&state, &value));
+        }
+        assert(ct1741_accept(&state, 0x80));
+        assert(ct1741_accept(&state, 0xff));
+        ct1741_reset(&state);
+        expect(&state, 0xaa);
+        assert(!ct1741_take_action(&state));
+    }
     test_unsupported_frames();
     return 0;
 }

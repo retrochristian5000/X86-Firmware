@@ -83,7 +83,13 @@ minus one), 4 PCM start (command, mode, length low, length high),
 5 legacy start (command, length low, length high), 6 DMA control
 (command), 7 speaker (0/1), 8 test IRQ (0=8-bit, 1=16-bit), 9 DMA identification byte.
 Playback supports B0/B2/B4/B6 and C0/C2/C4/C6, legacy 14h/1Ch/90h/91h,
-40h/41h/48h and pause/resume/exit commands. Capture, ADPCM and cycle-accurate timers remain unimplemented.
+40h/41h/48h and pause/resume/exit commands. Capture, ADPCM and cycle-accurate timers remain unimplemented. Command 80h
+now publishes action 11, with the little-endian sampling-period count minus
+one in arguments 0 and 1. The board schedules an 8-bit DSP completion IRQ
+using virtual time, without a DMA transfer. This implements the timing
+notification for an idle DAC; interactions with active PCM and audible
+silence insertion are not yet modeled. See Creative's guide, chapter 6,
+command 80h. Older QEMU builds do not implement this additional action.
 
 ### DMA identification (E2h)
 

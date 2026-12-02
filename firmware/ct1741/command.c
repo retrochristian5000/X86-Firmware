@@ -64,6 +64,10 @@ static void complete(CT1741Command *state)
     case 0x48:
         state->action = CT1741_ACTION_BLOCK;
         break;
+    case 0x80:
+        /* Duration is a little-endian count of sampling periods minus one. */
+        state->action = CT1741_ACTION_DAC_PAUSE;
+        break;
     case 0x14:
         state->args[2] = b;
         state->args[1] = a;
