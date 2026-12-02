@@ -132,6 +132,9 @@ jobs:
       - name: Verify VGA PCI data structure alignment and ROM finalization
         run: python3 scripts/test-vga-pcir.py
 
+      - name: Verify VGA ROM candidate selection and resume BDF
+        run: python3 scripts/test-vga-rom-selection.py
+
       - name: Verify CSM ABI packing boundaries
         run: cc -std=c11 -Wall -Wextra -Werror -Isrc -fsyntax-only scripts/test-legacybios-pack.c
 

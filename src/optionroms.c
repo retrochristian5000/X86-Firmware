@@ -396,8 +396,13 @@ static void boot_irq_restore(void)
     SET_IVT(0x19, seabios);
 }
 
-// Attempt to map and initialize the option rom on a given PCI device.
-static void
+// Track the resident PCI VGA image and the BDF passed to its INIT code.
+struct rom_header *VgaROM;
+static u16 VgaROMBDF;
+
+// Return zero only when no image was deployed. Once an INIT has been
+// attempted, do not try another legacy VGA ROM over potentially live hooks.
+static int
 init_pcirom(struct pci_device *pci, int isvga, u64 *sources)
 {
     dprintf(4, "Attempting to init PCI bdf %pP (vd %04x:%04x)\n"
@@ -412,15 +417,21 @@ init_pcirom(struct pci_device *pci, int isvga, u64 *sources)
         rom = deploy_romfile(file);
     else if (RunPCIroms > 1 || (RunPCIroms == 1 && isvga))
         rom = map_pcirom(pci);
-    if (! rom)
-        // No ROM present.
-        return;
+    if (!rom) {
+        if (isvga)
+            dprintf(1, "PCI VGA %pP: no usable option ROM\n", pci);
+        return 0;
+    }
     int irq_was_captured = boot_irq_captured();
     int had_pnp = !!get_pnp_rom(rom);
     setRomSource(sources, rom, RS_PCIROM | (u32)pci);
     int ret = init_optionrom(rom, pci->bdf, isvga);
     if (CONFIG_ROM_SIZE > 128 && ret)
         dprintf(1, "PCI option ROM initialization failed at %pP\n", pci);
+    if (isvga && !ret && rom->size) {
+        VgaROM = rom;
+        VgaROMBDF = pci->bdf;
+    }
     if (boot_irq_captured() && !irq_was_captured &&
         !file && !isvga && had_pnp) {
         // This PCI ROM captured INT 19h despite advertising PnP support.
@@ -428,6 +439,7 @@ init_pcirom(struct pci_device *pci, int isvga, u64 *sources)
         dprintf(1, "PnP option ROM %pP captured INT 19h, restoring\n", pci);
         boot_irq_restore();
     }
+    return 1;
 }
 
 
@@ -504,7 +516,6 @@ optionrom_setup(void)
  ****************************************************************/
 
 int ScreenAndDebug;
-struct rom_header *VgaROM;
 
 static void try_setup_display_other(void)
 {
@@ -526,9 +537,14 @@ static void try_setup_display_other(void)
             continue;
         }
         dprintf(1, "Other display found at %pP\n", pci);
-        if (init_optionrom(rom, pci->bdf, 1) && CONFIG_ROM_SIZE > 128)
+        int ret = init_optionrom(rom, pci->bdf, 1);
+        if (ret && CONFIG_ROM_SIZE > 128)
             dprintf(1, "Display option ROM initialization failed at %pP\n",
                     pci);
+        if (!ret && rom->size) {
+            VgaROM = rom;
+            VgaROMBDF = pci->bdf;
+        }
         return;
     }
 }
@@ -559,20 +575,28 @@ vgarom_setup(void)
         if (!is_pci_vga(pci))
             continue;
         vgahook_setup(pci);
-        init_pcirom(pci, 1, NULL);
-        have_vga = 1;
-        break;
+        dprintf(1, "PCI VGA candidate %pP id=%04x:%04x\n",
+                pci, pci->vendor, pci->device);
+        if (init_pcirom(pci, 1, NULL)) {
+            have_vga = 1;
+            break;
+        }
     }
     if (!have_vga)
         try_setup_display_other();
 
     // Find and deploy CBFS vga-style roms not associated with a device.
+    u32 file_start = rom_get_last();
     run_file_roms("vgaroms/", 1, NULL);
     rom_reserve(0);
 
-    if (rom_get_last() != BUILD_ROM_START)
-        // VGA rom found
-        VgaROM = (void*)BUILD_ROM_START;
+    if (!VgaROM && rom_get_last() != file_start) {
+        // Preserve the legacy file-ROM fallback, but not a failed PCI ROM.
+        VgaROM = (void*)file_start;
+        VgaROMBDF = 0;
+    }
+    if (VgaROM)
+        dprintf(1, "VGA resident ROM %p, BDF %04x\n", VgaROM, VgaROMBDF);
 }
 
 void
@@ -582,5 +606,5 @@ s3_resume_vga(void)
         return;
     if (!VgaROM || !is_valid_rom(VgaROM, BUILD_BIOS_ADDR - (u32)VgaROM))
         return;
-    callrom(VgaROM, 0);
+    callrom(VgaROM, VgaROMBDF);
 }
