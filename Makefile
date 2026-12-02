@@ -261,7 +261,7 @@ $(OUT)rom-flat-cflags.profile: FORCE
 
 $(OUT)ccode32flat.o: $(OUT)autoconf.h $(OUT)bios-cpu.profile $(OUT)rom-flat-cflags.profile $(patsubst %.c, $(OUT)src/%.o,$(SRC32FLAT)) ; $(call whole-compile, $(CFLAGS32FLAT) $(ROM_FLAT_SIZE_CFLAGS), $(addprefix src/, $(SRC32FLAT)),$@)
 
-$(OUT)romlayout.o: src/romlayout.S $(OUT)autoconf.h $(OUT)bios-cpu.profile $(OUT)asm-offsets.h
+$(OUT)romlayout.o: src/romlayout.S src/early-shadow.S $(OUT)autoconf.h $(OUT)bios-cpu.profile $(OUT)asm-offsets.h
 	@echo "  Compiling (16bit) $@"
 	$(Q)$(CC) $(CFLAGS16) -c -D__ASSEMBLY__ $< -o $@
 

@@ -218,11 +218,19 @@ jobs:
             -o "$test_bin" tests/pci-mem-window-test.c
           "$test_bin"
 
-      - name: Build SeaBIOS
-        run: WHP_ROM_SIZE_REPORT=1 make -j2
+      - name: Verify large ROM early shadow bootstrap
+        run: python3 scripts/test-early-shadow.py
+
+      - name: Build explicit 256 KiB SeaBIOS
+        run: |
+          make olddefconfig
+          sed -i 's/^CONFIG_ROM_SIZE=.*/CONFIG_ROM_SIZE=256/' .config
+          make olddefconfig
+          grep -Fx 'CONFIG_ROM_SIZE=256' .config
+          WHP_ROM_SIZE_REPORT=1 make -j2
 
       - name: Verify BIOS image
-        run: test -s out/bios.bin
+        run: test "$(wc -c < out/bios.bin)" -eq 262144
 
       - name: Verify DOS real-mode interrupt stack preservation (no VGA)
         run: python3 scripts/test-dos-stack.py --bios out/bios.bin

@@ -287,3 +287,22 @@ custom font load must not change the character height (INT 10h AX=1110h).
 The INT 10h text probe now also compares the loaded letter A in plane 2
 with the ROM font returned by AX=1130h/BH=06h (stage G).
 This distinguishes glyph storage errors from text-cell addressing errors.
+
+256 KiB cold POST mapping
+------------------------
+
+QEMU maps the entire system ROM below 4 GiB but initially aliases only
+its last 128 KiB at E0000-FFFFF. A linked payload that starts below E0000
+requires shadow RAM before any C POST helpers can reference that region.
+On the normal cold reset path, the protected-mode assembly trampoline
+checks the high alias and supported Intel host bridge, enables the
+necessary C/D-segment PAM pairs, and copies the lower linked payload.
+The regular C shadow routine then handles the rest of the BIOS and POST.
+The linker exports the actual payload start, not the padded file size.
+Explicit 128 KiB builds retain their original entry path. Other chipsets
+and missing high aliases retain the existing C entry path; they are not
+claimed to support large payloads by this change.
+
+The synthetic early-shadow test forces a payload below E0000, and smoke
+CI builds a fixed 256 KiB ROM rather than silently accepting an auto-sized
+128 KiB image. Compare both ROMs with the same compiler, VGA ROM and machine.

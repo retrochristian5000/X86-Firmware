@@ -597,7 +597,19 @@ entry_18:
 entry_post:
         cmpl $0, %cs:HaveRunPost                // Check for resume/reboot
         jnz entry_resume
+#if CONFIG_QEMU && (CONFIG_ROM_SIZE == 0 || CONFIG_ROM_SIZE > 128)
+        ENTRY_INTO32 (BUILD_BIOS_ADDR+early_shadow_post)
+#else
         ENTRY_INTO32 _cfunc32flat_handle_post   // Normal entry point
+#endif
+
+#if CONFIG_QEMU && (CONFIG_ROM_SIZE == 0 || CONFIG_ROM_SIZE > 128)
+        DECLFUNC early_shadow_post
+        .code32
+early_shadow_post:
+#include "early-shadow.S"
+        .code16
+#endif
 
         ORG 0xe2c3
         .global entry_02

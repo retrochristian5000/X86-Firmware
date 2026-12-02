@@ -668,6 +668,11 @@ PHDRS
     outfile.write(out)
     outfile.close()
 
+    # The 16-bit object contains the protected-mode cold-POST trampoline.
+    # Export the exact payload start, including relocations and alignment.
+    with open(out16, 'a') as outfile:
+        outfile.write("_early_shadow_start = 0x%x ;\n" % sec32all_start)
+
 
 ######################################################################
 # Detection of unused sections and init sections
