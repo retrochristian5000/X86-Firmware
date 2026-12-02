@@ -77,6 +77,9 @@ jobs:
       - name: Verify SeaBIOS boot-menu F9 scancode and prompt
         run: python3 scripts/test-boot-menu-f9.py
 
+      - name: Verify bounded boot-menu timeout without IRQ0
+        run: python3 scripts/test-boot-menu-timeout.py
+
       - name: Verify legacy disk bootloader handoff
         run: python3 scripts/test-boot-handoff.py
 
@@ -213,5 +216,11 @@ jobs:
       - name: Verify BIOS image
         run: test -s out/bios.bin
 
-      - name: Verify DOS real-mode interrupt stack preservation
+      - name: Verify DOS real-mode interrupt stack preservation (no VGA)
         run: python3 scripts/test-dos-stack.py --bios out/bios.bin
+
+      - name: Verify boot and interrupt stack with standard VGA
+        run: python3 scripts/test-dos-stack.py --bios out/bios.bin --vga std
+
+      - name: Verify boot and interrupt stack with Cirrus VGA
+        run: python3 scripts/test-dos-stack.py --bios out/bios.bin --vga cirrus

@@ -196,3 +196,36 @@ If debugging the 32bit SeaBIOS initialization code with gdb, note that
 SeaBIOS does self relocation by default. This relocation will alter
 the location of initialization code symbols. Disable
 CONFIG_RELOCATE_INIT to prevent SeaBIOS from doing this.
+
+WHP differential boot diagnosis
+================================
+
+Record the QEMU commit, firmware gitlink and built BIOS/option ROM hashes,
+compiler and linker versions, firmware configuration, CPU and machine type,
+and complete launch arguments before changing code. Compare upstream QEMU
+and SeaBIOS with each fork independently, keeping the other inputs fixed.
+Do not assume a successful build or a mocked handoff proves a boot.
+
+The existing real-mode probe creates temporary synthetic media and verifies
+floppy and IDE boot plus BIOS interrupt behavior. Run it with no VGA first,
+then with standard VGA and Cirrus VGA, using the same QEMU and BIOS:
+
+```
+python3 scripts/test-dos-stack.py --qemu qemu-system-i386 --bios out/bios.bin
+python3 scripts/test-dos-stack.py --qemu qemu-system-i386 --bios out/bios.bin --vga std
+python3 scripts/test-dos-stack.py --qemu qemu-system-i386 --bios out/bios.bin --vga cirrus
+```
+
+By default the VGA-enabled tests use the ROM selected by QEMU. To isolate
+an independently built matching VGA ROM, pass `--vgabios PATH` with
+`--vga std` or `--vga cirrus`. The `--data-dir` option selects QEMU data
+files when needed. Keep the display headless: `-display none` does not
+remove the VGA device. On failure the probe prints the device mode,
+boot medium, exit/timeout information and final 8 KiB of firmware debug
+output. The probe does not modify existing guest disks.
+
+For a reproducible failure, capture a complete firmware log and compare
+CPU state, ROM bytes and memory mappings at the earliest divergent stage:
+reset, POST, shadowing, option ROM, INT 19h or boot entry. Do not change
+compiler flags, ROM layout and emulated hardware simultaneously. A passing
+probe covers only its tested configuration, not every guest OS or device.
