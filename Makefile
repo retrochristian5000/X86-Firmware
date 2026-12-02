@@ -17,6 +17,9 @@ export LC_ALL             := C
 CROSS_PREFIX=
 ifneq ($(CROSS_PREFIX),)
 CC=$(CROSS_PREFIX)gcc
+else ifneq ($(filter default undefined,$(origin CC)),)
+# Use GCC, not Make's built-in cc, for a native GNU firmware build.
+CC=gcc
 endif
 AS=$(CROSS_PREFIX)as
 NASM?=nasm
@@ -37,7 +40,7 @@ OBJCOPY=$(CROSS_PREFIX)objcopy
 OBJDUMP=$(CROSS_PREFIX)objdump
 STRIP=$(CROSS_PREFIX)strip
 PYTHON?=python3
-CPP=cpp
+CPP=$(CROSS_PREFIX)cpp
 LD32BIT_FLAG:=-melf_i386
 # The firmware and its intermediate ELF objects never execute code on a stack.
 # Preserve the fixed ROM load layout; this only controls ELF stack metadata.
@@ -223,6 +226,10 @@ $(OUT)bios-cpu.profile: FORCE
 			$(call profile-quote,BIOS_CPU=$(BIOS_CPU)) \
 			$(call profile-quote,BIOS_CPU_CFLAGS=$(BIOS_CPU_CFLAGS)) \
 			$(call profile-quote,CC=$(CC)) \
+			$(call profile-quote,CPP=$(CPP)) \
+			$(call profile-quote,OBJCOPY=$(OBJCOPY)) \
+			$(call profile-quote,OBJDUMP=$(OBJDUMP)) \
+			$(call profile-quote,STRIP=$(STRIP)) \
 			$(call profile-quote,AS=$(AS)) \
 			$(call profile-quote,LD=$(LD)) \
 			$(call profile-quote,BIOS_IRQ_ASM=$(BIOS_IRQ_ASM)) \
