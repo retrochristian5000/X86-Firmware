@@ -77,10 +77,14 @@ def main():
     out = []
     for line in infile:
         sline = line.strip()
+        # Clang -m16 uses .code16 and explicit long mnemonics, whereas
+        # GCC .code16gcc uses implicit long call/return encodings.
+        # Ignore assembler comments when matching exact return mnemonics.
+        instruction = sline.split('#', 1)[0].rstrip()
         m_call = re_call.match(sline)
-        if sline == 'ret':
+        if instruction in ('ret', 'retl'):
             out.append('retw $2\n')
-        elif sline == 'leave':
+        elif instruction in ('leave', 'leavel'):
             out.append('movl %ebp, %esp ; popl %ebp\n')
         elif m_call is not None:
             out.append('pushw %ax ; callw ' + m_call.group('target') + '\n')

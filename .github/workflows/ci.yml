@@ -119,6 +119,8 @@ jobs:
 
       - name: Verify incremental firmware linking workflow
         run: python3 scripts/test-link-workflow.py
+      - name: Verify 16-bit VGA call and return fixups
+        run: python3 scripts/test-vgafixup-call.py
 
       - name: Verify CSM ABI packing boundaries
         run: cc -std=c11 -Wall -Wextra -Werror -Isrc -fsyntax-only scripts/test-legacybios-pack.c

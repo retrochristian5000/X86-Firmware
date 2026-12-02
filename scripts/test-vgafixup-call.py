@@ -13,11 +13,25 @@ source = '''\
 calll foo
 calll *%eax
 call bar
+ret
+retl
+retl # Clang comment
+leave
+leavel
+retw
+lretw
 '''
 expected = '''\
 pushw %ax ; callw foo
 pushw %ax ; callw *%eax
 pushw %ax ; callw bar
+retw $2
+retw $2
+retw $2
+movl %ebp, %esp ; popl %ebp
+movl %ebp, %esp ; popl %ebp
+retw
+lretw
 '''
 
 with tempfile.TemporaryDirectory(prefix='vgafixup-call-') as tmp:
@@ -31,4 +45,4 @@ with tempfile.TemporaryDirectory(prefix='vgafixup-call-') as tmp:
 assert got == expected, f'unexpected call rewrite:\n{got}'
 assert 'callwl' not in got, 'vgafixup generated invalid callwl mnemonic'
 
-print('VGA call fixup: verified')
+print('VGA call/return fixup: verified for GCC and Clang spellings')
