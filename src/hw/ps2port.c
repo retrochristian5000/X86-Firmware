@@ -58,14 +58,24 @@ static int
 i8042_flush(void)
 {
     dprintf(7, "i8042_flush\n");
-    int i;
-    for (i=0; i<I8042_BUFFER_SIZE; i++) {
+    int quiet = 0;
+    int count = 0;
+    // The controller can delay the next queued byte after a data read.
+    // Require 2 ms of quiet, but bound both the drain time and byte count.
+    for (int i = 0; i < I8042_CTL_TIMEOUT; i++) {
         u8 status = inb(PORT_PS2_STATUS);
-        if (! (status & I8042_STR_OBF))
+        if (status == 0xff)
+            return -1;
+        if (status & I8042_STR_OBF) {
+            u8 data = inb(PORT_PS2_DATA);
+            dprintf(7, "i8042 flushed %x (status=%x)\n", data, status);
+            quiet = 0;
+            if (++count == I8042_BUFFER_SIZE * 4)
+                break;
+        } else if (++quiet == 40) {
             return 0;
+        }
         udelay(50);
-        u8 data = inb(PORT_PS2_DATA);
-        dprintf(7, "i8042 flushed %x (status=%x)\n", data, status);
     }
 
     warn_timeout();
@@ -131,6 +141,24 @@ i8042_aux_write(u8 c)
     return i8042_command(I8042_CMD_AUX_SEND, &c);
 }
 
+// CMOS shutdown 05h requests a keyboard flush, not device reset.
+void
+i8042_resume_flush(void)
+{
+    if (!CONFIG_PS2PORT)
+        return;
+
+    // Only discard already available keyboard bytes. Preserve mouse data,
+    // the controller command byte, and the resume caller's device state.
+    for (int i = 0; i < I8042_BUFFER_SIZE; i++) {
+        u8 status = inb(PORT_PS2_STATUS);
+        if (status == 0xff || !(status & I8042_STR_OBF)
+            || (status & I8042_STR_AUXDATA))
+            break;
+        inb(PORT_PS2_DATA);
+    }
+}
+
 void
 i8042_reboot(void)
 {
@@ -138,7 +166,8 @@ i8042_reboot(void)
        return;
     int i;
     for (i=0; i<10; i++) {
-        i8042_wait_write();
+        if (i8042_wait_write())
+            return;
         udelay(50);
         outb(0xfe, PORT_PS2_STATUS); /* pulse reset low */
         udelay(50);
@@ -450,13 +479,10 @@ ps2_check_event(void)
 static void
 ps2_keyboard_setup(void *data)
 {
-    // flush incoming keys (also verifies port is likely present)
-    int ret = i8042_flush();
-    if (ret)
+    // Inhibit both ports before draining stale restart data.
+    if (inb(PORT_PS2_STATUS) == 0xff)
         return;
-
-    // Disable keyboard / mouse and drain any input they may have sent
-    ret = i8042_command(I8042_CMD_KBD_DISABLE, NULL);
+    int ret = i8042_command(I8042_CMD_KBD_DISABLE, NULL);
     if (ret)
         return;
     ret = i8042_command(I8042_CMD_AUX_DISABLE, NULL);

@@ -59,6 +59,7 @@
 
 // ps2port.c
 void i8042_reboot(void);
+void i8042_resume_flush(void);
 int ps2_kbd_command(int command, u8 *param);
 int ps2_mouse_command(int command, u8 *param);
 void ps2_check_event(void);

@@ -36,7 +36,8 @@ handle_resume(void)
         panic("Unimplemented shutdown status: %02x\n", status);
 
     case 0x05:
-        // flush keyboard (issue EOI) and jump via 40h:0067h
+        // Flush stale keyboard bytes, then acknowledge the interrupt.
+        i8042_resume_flush();
         pic_eoi2();
         // NO BREAK
     case 0x0a:
