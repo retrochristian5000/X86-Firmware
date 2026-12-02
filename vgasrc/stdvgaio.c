@@ -106,14 +106,24 @@ stdvga_crtc_mask(u16 crtc_addr, u8 index, u8 off, u8 on)
 }
 
 
+/* Input Status 1 resets the attribute index/data flip-flop only at
+ * the currently selected VGA I/O range (Misc Output bit 0).
+ */
+static void
+stdvga_attr_reset(void)
+{
+    inb((stdvga_misc_read() & 1) ? VGAREG_VGA_WRITE_FEATURE_CTL
+                               : VGAREG_MDA_WRITE_FEATURE_CTL);
+}
+
 u8
 stdvga_attr_read(u8 index)
 {
-    inb(VGAREG_ACTL_RESET);
+    stdvga_attr_reset();
     u8 orig = inb(VGAREG_ACTL_ADDRESS);
     outb(index, VGAREG_ACTL_ADDRESS);
     u8 v = inb(VGAREG_ACTL_READ_DATA);
-    inb(VGAREG_ACTL_RESET);
+    stdvga_attr_reset();
     outb(orig, VGAREG_ACTL_ADDRESS);
     return v;
 }
@@ -121,7 +131,7 @@ stdvga_attr_read(u8 index)
 void
 stdvga_attr_write(u8 index, u8 value)
 {
-    inb(VGAREG_ACTL_RESET);
+    stdvga_attr_reset();
     u8 orig = inb(VGAREG_ACTL_ADDRESS);
     outb(index, VGAREG_ACTL_ADDRESS);
     outb(value, VGAREG_ACTL_WRITE_DATA);
@@ -131,7 +141,7 @@ stdvga_attr_write(u8 index, u8 value)
 void
 stdvga_attr_mask(u8 index, u8 off, u8 on)
 {
-    inb(VGAREG_ACTL_RESET);
+    stdvga_attr_reset();
     u8 orig = inb(VGAREG_ACTL_ADDRESS);
     outb(index, VGAREG_ACTL_ADDRESS);
     u8 v = inb(VGAREG_ACTL_READ_DATA);
@@ -142,14 +152,14 @@ stdvga_attr_mask(u8 index, u8 off, u8 on)
 u8
 stdvga_attrindex_read(void)
 {
-    inb(VGAREG_ACTL_RESET);
+    stdvga_attr_reset();
     return inb(VGAREG_ACTL_ADDRESS);
 }
 
 void
 stdvga_attrindex_write(u8 value)
 {
-    inb(VGAREG_ACTL_RESET);
+    stdvga_attr_reset();
     outb(value, VGAREG_ACTL_ADDRESS);
 }
 
