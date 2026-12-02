@@ -26,8 +26,11 @@ def reference_source():
         pieces.append(re.search(r'(?m)^\s*\.macro ' + name +
                                 r'\b.*?^\s*\.endm', macros, re.S | re.M)[0])
     for name in NAMES:
+        # __farcall16 contains an intermediate IRET into the target;
+        # its true end is the 32-bit near return after register restoration.
+        terminator = 'retl' if name == '__farcall16' else 'iretw'
         block = re.search(r'(?m)^\s*DECLFUNC ' + name +
-                          r'\n' + name + r':.*?^\s*(?:retl|iretw)\s*$',
+                          r'\n' + name + r':.*?^\s*' + terminator + r'\s*$',
                           layout, re.S | re.M)[0]
         pieces.append(block)
     return re.sub(r'//[^\n]*', '', '\n'.join(pieces) + '\n')
