@@ -25,15 +25,21 @@ piix_pirq_options(unsigned long long reported, unsigned int legacy)
     return candidates & ~piix_reserved_irqs(reported, legacy);
 }
 
-// Keep the existing boot preference for IRQ10/11. IRQ5 is a possible
-// OS-selected route but is not a new automatic firmware fallback.
+// Prefer IRQ10/11, then IRQ5 if a complete boot-time ISA reservation
+// snapshot confirms that it is free. Older firmware interfaces retain
+// their conservative IRQ10/11-only policy.
 static inline unsigned int
-piix_pirq_select(unsigned int preferred, unsigned int reserved)
+piix_pirq_select(unsigned int preferred, unsigned int reserved,
+                 int complete_snapshot)
 {
     if (!(reserved & (1U << preferred)))
         return preferred;
     unsigned int alternate = preferred == 10 ? 11 : 10;
-    return reserved & (1U << alternate) ? 0x80 : alternate;
+    if (!(reserved & (1U << alternate)))
+        return alternate;
+    if (complete_snapshot && !(reserved & (1U << 5)))
+        return 5;
+    return 0x80;
 }
 
 #endif

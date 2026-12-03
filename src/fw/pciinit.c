@@ -562,9 +562,12 @@ static void i440fx_mem_addr_setup(struct pci_device *dev, void *arg)
     u16 legacy = romfile_loadint(ISA_IRQ_LEGACY_FILE, 0);
     u16 reserved = piix_reserved_irqs(reported, legacy);
     for (int i = 0; i < 4; i++)
-        piix_pci_irqs[i] = piix_pirq_select(pci_irqs[i], reserved);
+        piix_pci_irqs[i] = piix_pirq_select(pci_irqs[i], reserved,
+                                           reported <= 0xffffU);
     if (piix_pci_irqs[0] == 0x80)
-        dprintf(1, "PCI IRQ10/11 reserved by ISA devices; PIIX routing disabled\n");
+        dprintf(1, "No safe boot PCI IRQ available; PIIX routing disabled\n");
+    else if (piix_pci_irqs[0] == 5)
+        dprintf(1, "PCI IRQ10/11 reserved; using available IRQ5\n");
 
     pci_slot_get_irq = piix_pci_slot_get_irq;
 }

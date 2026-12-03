@@ -13,15 +13,18 @@ int main(void)
         unsigned int options = piix_pirq_options(mask, 0);
         assert(options == (PIIX_PIRQ_MANAGED_BITMAP & ~mask));
         for (unsigned int preferred = 10; preferred <= 11; preferred++) {
-            unsigned int route = piix_pirq_select(preferred, mask);
-            if (route == 0x80)
-                assert((mask & 0xc00U) == 0xc00U);
-            else {
-                assert(route == 10 || route == 11);
+            unsigned int alternate = preferred == 10 ? 11 : 10;
+            unsigned int expected = !(mask & (1U << preferred)) ? preferred
+                : !(mask & (1U << alternate)) ? alternate
+                : !(mask & (1U << 5)) ? 5 : 0x80;
+            unsigned int route = piix_pirq_select(preferred, mask, 1);
+            assert(route == expected);
+            assert((route == 0x80) == !options);
+            if (route != 0x80)
                 assert(options & (1U << route));
-                if (!(mask & (1U << preferred)))
-                    assert(route == preferred);
-            }
+            // Old QEMU cannot reliably report IRQ5 ownership.
+            unsigned int old = piix_pirq_select(preferred, mask, 0);
+            assert(old == (expected == 5 ? 0x80 : expected));
         }
     }
     return 0;
