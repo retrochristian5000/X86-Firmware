@@ -30,6 +30,41 @@ static void test_unsupported_frames(void)
     }
 }
 
+static void test_windows_probe(void)
+{
+    static const uint8_t identity[] =
+        "COPYRIGHT (C) CREATIVE TECHNOLOGY LTD, 1992.";
+    static const uint8_t probes[] = { 0x0e, 0x0f, 0x37, 0xe1 };
+    static const uint8_t replies[] = { 0xff, 0x07, 0x38, 0x00 };
+    CT1741Command state;
+    uint8_t value;
+
+    ct1741_reset(&state);
+    expect(&state, 0xaa);
+    assert(ct1741_accept(&state, 0xe3));
+    for (unsigned int i = 0; i < sizeof(identity); i++) {
+        assert(!ct1741_accept(&state, 0xe1));
+        expect(&state, identity[i]);
+    }
+    assert(!ct1741_take(&state, &value));
+    for (unsigned int i = 0; i < sizeof(probes); i++) {
+        assert(ct1741_accept(&state, 0xf9));
+        assert(!ct1741_take(&state, &value));
+        assert(ct1741_accept(&state, probes[i]));
+        expect(&state, replies[i]);
+        assert(!ct1741_take(&state, &value));
+        assert(!ct1741_take_action(&state));
+    }
+    assert(ct1741_accept(&state, 0xe3));
+    expect(&state, 'C');
+    ct1741_reset(&state);
+    expect(&state, 0xaa);
+    assert(!ct1741_take(&state, &value));
+    assert(ct1741_accept(&state, 0xe1));
+    expect(&state, 4);
+    expect(&state, 5);
+}
+
 int main(void)
 {
     CT1741Command state;
@@ -261,5 +296,6 @@ int main(void)
     expect(&state, 0xaa);
     assert(!state.midi_poll);
     test_unsupported_frames();
+    test_windows_probe();
     return 0;
 }

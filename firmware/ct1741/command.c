@@ -4,6 +4,14 @@
 #define DSP_MAJOR 4
 #define DSP_MINOR 5
 
+/* Keep the long identification reply in ROM, not the 8052 data RAM. */
+#ifdef __SDCC
+static const __code uint8_t copyright_reply[] =
+#else
+static const uint8_t copyright_reply[] =
+#endif
+    "COPYRIGHT (C) CREATIVE TECHNOLOGY LTD, 1992.";
+
 static void reply(CT1741Command *state, uint8_t value)
 {
     state->response[0] = value;
@@ -60,6 +68,15 @@ static void complete(CT1741Command *state)
                                       (state->dma_id_mask << 6));
         state->args[0] = state->dma_id_value;
         state->action = CT1741_ACTION_DMA_ID;
+        break;
+    case 0xf9:
+        /* Undocumented Windows 98 compatibility probe. */
+        switch (a) {
+        case 0x0e: reply(state, 0xff); break;
+        case 0x0f: reply(state, 0x07); break;
+        case 0x37: reply(state, 0x38); break;
+        default: reply(state, 0x00); break;
+        }
         break;
     case 0xe4:
         state->test_register = a;
@@ -166,6 +183,10 @@ uint8_t ct1741_accept(CT1741Command *state, uint8_t value)
         state->response[1] = DSP_MINOR;
         state->response_count = 2;
         break;
+    case 0xe3:
+        state->response_index = 0;
+        state->response_count = sizeof(copyright_reply);
+        break;
     case 0xe8:
         reply(state, state->test_register);
         break;
@@ -211,6 +232,9 @@ uint8_t ct1741_take(CT1741Command *state, uint8_t *value)
     if (state->response_index == state->response_count)
         return 0;
 
-    *value = state->response[state->response_index++];
+    if (state->response_count == sizeof(copyright_reply))
+        *value = copyright_reply[state->response_index++];
+    else
+        *value = state->response[state->response_index++];
     return 1;
 }

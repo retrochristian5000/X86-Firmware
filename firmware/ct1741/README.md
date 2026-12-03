@@ -49,6 +49,15 @@ above are internal to the DSP, not PC ISA I/O ports.
 
 ## Implemented command subset
 
+E3h streams the CT1740 compatibility identification string, including its
+terminating NUL, directly from program ROM. F9h consumes one parameter and
+returns FFh, 07h or 38h for 0Eh, 0Fh or 37h respectively, and 00h otherwise.
+These replies match QEMU's existing compatibility DSP. Bochs documents
+E3h and F9h as Windows driver compatibility probes; this is not a claim
+that the original CT1741 hardware behavior has been measured.
+Reference: https://github.com/bochs-emu/Bochs/blob/master/bochs/iodev/sound/sb16.cc
+
+
 Reset returns AAh; E0h returns the complement of its parameter; E1h
 reports the provisional compatibility version 4.05 in major/minor order;
 E4h stores a test byte and E8h reads it back. The version is not a claim
