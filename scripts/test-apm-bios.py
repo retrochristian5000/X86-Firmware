@@ -78,6 +78,52 @@ def make_boot_sector():
     return code.ljust(510, b"\x00") + b"\x55\xaa", checks
 
 
+def make_poweroff_sector(acpi):
+    # Connect via real mode, then request system power-off. If it returns,
+    # the ACPI-backed case failed. Without a PM1a port, expect AH=60h/CF.
+    code = bytearray.fromhex(
+        "fa 31 c0 8e d0 bc 00 7c 8e d8 fb"
+        " b8 01 53 31 db cd 15 73 05 b0 20 e6 f4 f4"
+        " b8 07 53 bb 01 00 b9 03 00 cd 15"
+    )
+    if not acpi:
+        code.extend(bytes.fromhex(
+            "72 05 b0 21 e6 f4 f4"
+            " 80 fc 60 74 05 b0 22 e6 f4 f4"
+            " b0 10 e6 f4 f4"
+        ))
+    else:
+        code.extend(bytes.fromhex("b0 23 e6 f4 f4"))
+    code.extend(bytes.fromhex("eb fe"))
+    return code.ljust(510, b"\\x00") + b"\\x55\\xaa"
+
+
+def test_poweroff(args):
+    for acpi in (True, False):
+        with tempfile.TemporaryDirectory(prefix="apm-poweroff-test-") as tmp:
+            disk = Path(tmp) / "test.img"
+            with disk.open("wb") as f:
+                f.write(make_poweroff_sector(acpi))
+                f.truncate(1440 * 1024)
+            # Do not use -no-reboot: an erroneous reset must not be
+            # mistaken for a successful power-off exit.
+            result = subprocess.run(
+                [str(args.qemu.resolve()), "-M",
+                 "pc,acpi=" + ("on" if acpi else "off"),
+                 "-accel", "tcg", "-bios", str(args.bios.resolve()),
+                 "-display", "none", "-serial", "none", "-monitor", "none",
+                 "-drive", f"if=floppy,format=raw,readonly=on,file={disk}",
+                 "-boot", "a", "-device",
+                 "isa-debug-exit,iobase=0xf4,iosize=1"],
+                timeout=60, check=False,
+            )
+        expected = 0 if acpi else 0x21
+        if result.returncode != expected:
+            raise SystemExit(f"APM power-off test failed (ACPI {acpi}): "
+                             f"exit {result.returncode}, expected {expected}")
+        print(f"APM power-off test passed (ACPI {acpi})")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--qemu", required=True, type=Path)
@@ -99,6 +145,7 @@ def main():
         )
     if result.returncode == 0x21:
         print("APM real-mode regression passed")
+        test_poweroff(args)
         return 0
     index = (result.returncode - 1) // 2 - 0x20
     if result.returncode > 0 and result.returncode % 2 and 0 <= index < len(checks):

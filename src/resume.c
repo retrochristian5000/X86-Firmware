@@ -16,6 +16,7 @@
 #include "std/bda.h" // struct bios_data_area_s
 #include "string.h" // memset
 #include "util.h" // dma_setup
+#include "x86.h" // descloc_s
 #include "tcgbios.h" // tpm_s3_resume
 #include "fw/romfile_loader.h" // romfile_fw_cfg_resume
 
@@ -138,8 +139,11 @@ tryReboot(void)
     // Try PCI 0xcf9 reboot
     pci_reboot();
 
-    // Try triple fault
-    asm volatile("int3");
+    // Make the last-resort triple fault independent of the current IDT.
+    // No interrupt or exception gate can be reached with a zero limit.
+    struct descloc_s no_idt = { 0 };
+    irq_disable();
+    asm volatile("lidtl %0 ; int3" : : "m"(no_idt) : "memory");
 
     panic("Could not reboot");
 }
