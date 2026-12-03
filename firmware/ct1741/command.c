@@ -142,9 +142,11 @@ uint8_t ct1741_accept(CT1741Command *state, uint8_t value)
     case 0x16: case 0x17: case 0x24:
         state->arg_count = 2;
         break;
+    case 0x34:
     case 0x36:
-        state->midi_uart = 1;
-        state->action = CT1741_ACTION_MIDI_TIMESTAMP;
+        state->midi_uart = value;
+        state->action = value == 0x36 ? CT1741_ACTION_MIDI_TIMESTAMP :
+                                       CT1741_ACTION_MIDI_UART;
         break;
     case 0x30:
         state->midi_poll = 1;
