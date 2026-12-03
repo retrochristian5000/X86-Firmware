@@ -17,21 +17,23 @@ def main():
     args = parser.parse_args()
     base = Path(__file__).resolve().parent
 
-    for acpi, name, extra in (
-        ("off", "test-isa-pnp.S", []),
-        ("on", "test-pnp-acpi.S", []),
+    for acpi, name, extra, aliases in (
+        ("off", "test-isa-pnp.S", [], False),
+        ("off", "test-isa-pnp.S", [], True),
+        ("on", "test-pnp-acpi.S", [], False),
         ("off", "test-configmg.S",
-         ["-device", "gd5446b-pci,addr=0a,pci-legacy-decode=on"]),
+         ["-device", "gd5446b-pci,addr=0a,pci-legacy-decode=on"], False),
     ):
-        run_case(args, base / name, acpi, extra)
+        run_case(args, base / name, acpi, extra, aliases)
     return 0
 
 
-def run_case(args, source, acpi, extra):
+def run_case(args, source, acpi, extra, aliases):
     with tempfile.TemporaryDirectory(prefix="isa-pnp-test-") as tmp:
         obj = Path(tmp) / "test.o"
         disk = Path(tmp) / "test.img"
-        subprocess.run([args.assembler, "--32", "-o", str(obj), str(source)],
+        defines = ["--defsym", "PIC_ALIASES=1"] if aliases else []
+        subprocess.run([args.assembler, "--32", *defines, "-o", str(obj), str(source)],
                        check=True, timeout=30)
         subprocess.run([args.linker, "-m", "elf_i386", "-Ttext", "0x7c00",
                         "--oformat", "binary", "-o", str(disk), str(obj)],
@@ -43,7 +45,7 @@ def run_case(args, source, acpi, extra):
             image.truncate(1440 * 1024)
 
         result = subprocess.run(
-            [str(args.qemu.resolve()), "-M", f"pc,acpi={acpi}", "-accel", "tcg",
+            [str(args.qemu.resolve()), "-M", f"pc,acpi={acpi},chipset-controllers={'on' if aliases else 'off'}", "-accel", "tcg",
              "-nodefaults", "-vga", "none", *extra,
              "-bios", str(args.bios.resolve()), "-display", "none",
              "-serial", "none", "-monitor", "none", "-no-reboot",
@@ -52,7 +54,7 @@ def run_case(args, source, acpi, extra):
             check=False, timeout=60,
         )
     if result.returncode == 0x21:
-        print(f"{source.name} passed (ACPI {acpi})")
+        print(f"{source.name} passed (ACPI {acpi}, PIC aliases {aliases})")
         return
     raise SystemExit(f"{source.name} failed (ACPI {acpi}): "
                      f"{result.returncode}")

@@ -40,7 +40,7 @@ _start:
     movw %es:27(%di), %ax
     movw %ax, bios_ds
 
-    /* Function 00h: six nodes, largest DMA node (69 bytes). */
+    /* Function 00h: six nodes, largest node depends on PIC decode. */
     pushw bios_ds
     pushw $0
     pushw $0x602
@@ -53,7 +53,11 @@ _start:
     jne fail
     cmpb $6, 0x600
     jne fail
+    .ifdef PIC_ALIASES
+    cmpw $157, 0x602
+    .else
     cmpw $69, 0x602
+    .endif
     jne fail
 
     /* Function 01h: enumerate all nodes, current and boot configs. */
@@ -180,6 +184,11 @@ bios_ds:
 control:
     .word 0
 core_nodes:
-    .word 45, 0x0000, 69, 0x0002, 29, 0x0001, 29, 0x000b
+    .ifdef PIC_ALIASES
+    .word 157, 0x0000
+    .else
+    .word 45, 0x0000
+    .endif
+    .word 69, 0x0002, 29, 0x0001, 29, 0x000b
 .org 510
 .word 0xaa55
