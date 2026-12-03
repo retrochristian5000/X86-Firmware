@@ -20,7 +20,13 @@ def main():
                        help="test the published $PIR table and offset wrap")
     tests.add_argument("--vga-identity", action="store_true",
                        help="test PCI and resident VGA identity")
+    parser.add_argument("--vga-model", choices=("gd5446-pci", "gd5446a-pci",
+                                                "gd5446b-pci"),
+                        help="select the PCI VGA identity test profile")
     args = parser.parse_args()
+    if args.vga_model and not args.vga_identity:
+        parser.error("--vga-model requires --vga-identity")
+    vga_model = args.vga_model or "gd5446-pci"
     source = Path(__file__).with_name(
         "test-vga-identity.S" if args.vga_identity else
         "test-pir-table.S" if args.pir_table else "test-pci-routing.S"
@@ -43,7 +49,8 @@ def main():
         result = subprocess.run(
             [str(args.qemu.resolve()), "-M", "pc", "-accel", "tcg",
              "-nodefaults", "-vga", "none",
-             "-device", ("gd5446-pci,addr=0a" if args.vga_identity else
+             "-device", (f"{vga_model},addr=0a,pci-legacy-decode=on"
+                         if args.vga_identity else
                          "cirrus-vga-generic,addr=0a"),
              "-bios", str(args.bios.resolve()), "-display", "none",
              "-serial", "none", "-monitor", "none", "-no-reboot",
