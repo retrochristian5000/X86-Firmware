@@ -71,7 +71,13 @@ the original state. Other route registers and ELCR bits are preserved.
 The caller is responsible for resource conflicts and updating Interrupt
 Line registers of all affected PCI functions; the routing is not
 persisted across boots. Secondary-bus routing and other routers are
-not implemented by this service. Unsupported platforms return AH=81h;
+not implemented by this service. Root device 1 denotes the onboard
+PIIX (slot zero); other device numbers retain the virtual board's
+existing expansion-slot convention, not a claim about a physical PC.
+The boot allocator and $PIR generator share the same PIRQ link
+calculation. B10Eh rejects far-offset wrap in both caller modes.
+The boot regression checks the managed IRQ bitmap, table checksum,
+router identity, and byte-for-byte agreement with the published table. Unsupported platforms return AH=81h;
 unavailable routes return AH=88h, both with carry set.
 
 B106h explicitly returns AH=81h with carry set: the QEMU PCI host

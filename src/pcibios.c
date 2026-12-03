@@ -16,6 +16,7 @@
 #include "util.h" // handle_1ab1
 #include "x86.h" // inb
 #include "pci-irq-route.h" // pci_piix_route_apply
+#include "pir-link.h" // pir_offset_fits
 
 // romlayout.S
 extern void entry_bios32(void);
@@ -196,6 +197,12 @@ handle_1ab10e(struct bregs *regs)
         u16 buf_seg;
     } PACKED;
     u32 param_off = MODE16 ? regs->di : regs->edi;
+    u32 last = MODE16 ? 0xffffU : 0xffffffffU;
+    if (!pir_offset_fits(param_off, MODE16 ? sizeof(struct param16_s)
+                                         : sizeof(struct param32_s), last)) {
+        set_code_invalid(regs, RET_BUFFER_TOO_SMALL);
+        return;
+    }
     u16 *size_far = (void*)param_off;
 
     u16 bufsize = GET_FARVAR(regs->es, *size_far);
@@ -208,14 +215,24 @@ handle_1ab10e(struct bregs *regs)
 
     if (MODE16) {
         struct param16_s *param = (void*)param_off;
-        void *buf_far = (void*)(u32)GET_FARVAR(regs->es, param->buf_off);
+        u32 buf_off = GET_FARVAR(regs->es, param->buf_off);
         u16 buf_seg = GET_FARVAR(regs->es, param->buf_seg);
+        if (!pir_offset_fits(buf_off, pirsize, last)) {
+            set_code_invalid(regs, RET_BUFFER_TOO_SMALL);
+            return;
+        }
+        void *buf_far = (void*)buf_off;
         memcpy_far(buf_seg, buf_far, get_global_seg(),
                    (void*)pirtable_g->slots + get_global_offset(), pirsize);
     } else {
         struct param32_s *param = (void*)param_off;
-        u8 *buf_far = (void*)GET_FARVAR(regs->es, param->buf_off);
+        u32 buf_off = GET_FARVAR(regs->es, param->buf_off);
         u16 buf_seg = GET_FARVAR(regs->es, param->buf_seg);
+        if (!pir_offset_fits(buf_off, pirsize, last)) {
+            set_code_invalid(regs, RET_BUFFER_TOO_SMALL);
+            return;
+        }
+        u8 *buf_far = (void*)buf_off;
         u8 *slots = (void*)pirtable_g->slots;
 
         // memcpy_far uses SI/DI; do not truncate a protected-mode offset.

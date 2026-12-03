@@ -15,6 +15,7 @@
 #include "string.h" // checksum
 #include "romfile.h" // romfile_loadint
 #include "isa-irq.h" // piix_pirq_options
+#include "../pir-link.h" // piix_pir_link
 #include "util.h" // PirAddr
 
 // QEMU i440fx has 32 root-bus device numbers; slot zero is the host
@@ -36,10 +37,10 @@ pir_add_slot(struct pir_table *table, int dev, u16 irq_bitmap)
     slot->dev = dev << 3;
     // QEMU pc_pci_slot_get_pirq(): rotate INTA-D by device number minus one.
     for (int pin = 0; pin < 4; pin++) {
-        slot->links[pin].link = 0x60 + ((dev - 1 + pin) & 3);
+        slot->links[pin].link = piix_pir_link(dev, pin);
         slot->links[pin].bitmap = irq_bitmap;
     }
-    slot->slot_nr = dev - 1;
+    slot->slot_nr = piix_pir_root_slot(dev);
     table->pir.size += sizeof(*slot);
 }
 

@@ -22,6 +22,7 @@
 #include "paravirt.h" // RamSize
 #include "romfile.h" // romfile_loadint
 #include "isa-irq.h" // piix_reserved_irqs
+#include "../pir-link.h" // piix_pir_link
 #include "i440fx-dram.h" // i440fx_decode_dram
 #include "pci-bar-probe.h" // pci_bar_probe_mask
 #include "pci-mem-window.h" // pci_mem32_window
@@ -131,8 +132,9 @@ static int piix_pci_slot_get_irq(struct pci_device *pci, int pin)
         slot_addend += pci_bdf_to_dev(pci->bdf);
         pci = pci->parent;
     }
-    slot_addend += pci_bdf_to_dev(pci->bdf) - 1;
-    u8 irq = piix_pci_irqs[(pin - 1 + slot_addend) & 3];
+    unsigned link = piix_pir_link(pci_bdf_to_dev(pci->bdf),
+                                  pin - 1 + slot_addend);
+    u8 irq = piix_pci_irqs[link - 0x60];
     return irq == 0x80 ? 0xff : irq;
 }
 
