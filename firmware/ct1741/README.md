@@ -124,8 +124,7 @@ Command 38h consumes exactly one raw MIDI byte and commits mailbox action
 12 with that byte in argument 0. It neither changes MPU-401 UART mode nor
 produces a DSP response or PCM interrupt. QEMU must implement the action,
 serial transmission and write-buffer backpressure. Reset discards partial
-commands and unconsumed actions. Interrupt-driven MIDI input 31h and DSP UART modes
-37h remains unsupported. This extends the private v1 ABI; older QEMU
+commands and unconsumed actions. Timestamped interrupt-driven UART mode 37h remains unsupported. This extends the private v1 ABI; older QEMU
 hosts cannot deliver action 12. See Creative's Hardware Programming Guide,
 chapter 6, command 38h (p. 6-14):
 https://pdos.csail.mit.edu/6.1810/2017/readings/hardware/SoundBlaster.pdf
@@ -141,7 +140,7 @@ is empty and no command or response is pending. The host supplies serial
 timing and input routing. Repeating 30h is idempotent; DSP reset disables
 polling. The guide does not specify how to arbitrate simultaneous MPU
 and SB-MIDI input; see the QEMU integration policy. No MIDI IRQ or
-UART command reinterpretation is introduced. Commands 31h and 37h remain unsupported. Reference: Creative Sound Blaster Series Hardware
+UART command reinterpretation is introduced. Command 37h remains unsupported. Reference: Creative Sound Blaster Series Hardware
 Programming Guide, pp. 5-4 and 6-11:
 https://www.scs.stanford.edu/05au-cs240c/lab/hardware/SoundBlaster.pdf
 
@@ -159,7 +158,7 @@ The host supplies a wrapping 24-bit millisecond timestamp measured from
 mode entry at serial-frame completion; the epoch is a provisional choice.
 No MIDI interrupt is generated. See Creative Hardware Programming Guide,
 pp. 5-3–5-4 and 6-12–6-13. This requires a host supporting action 14 and
-the additional mailbox addresses. 31h and 37h remain unsupported.
+the additional mailbox addresses. 37h remains unsupported.
 
 ### Polled UART MIDI I/O (34h)
 
@@ -185,3 +184,19 @@ the existing warm-reset handshake and discards pending MIDI data and its
 interrupt, preserving the saved DSP parameters. See Creative Sound Blaster
 Series Hardware Programming Guide, pp. 2-5, 5-4 and 6-12:
 https://www.scs.stanford.edu/05au-cs240c/lab/hardware/SoundBlaster.pdf
+
+### Interrupt mode MIDI input (31h)
+
+Command 31h toggles non-UART receive interrupts. Action 17 carries one
+argument: 1 enables input and 0 disables it. Unlike UART mode, writes
+remain DSP commands and parameters, including 38h output. The MCU
+publishes completed input at XDATA 0110h, rather than the normal reply
+address, so DSP command responses never raise a MIDI interrupt. P1 bit 2
+identifies an unread 31h MIDI byte; the MCU may still accept a command
+when that byte occupies the output latch, provided no command response
+is pending. The host must clear this latch and its IRQ when disabling
+31h or switching receive mode. The prior receive mode is retained on
+warm UART exit. A full DSP reset disables input. As an emulation policy,
+30h replaces 31h and 31h replaces 30h; a second 31h disables reception
+rather than restoring polling. See Creative's Hardware Programming
+Guide, pp. 2-5, 5-4 and 6-12.

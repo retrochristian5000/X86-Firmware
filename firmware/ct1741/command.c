@@ -151,8 +151,13 @@ uint8_t ct1741_accept(CT1741Command *state, uint8_t value)
                                         CT1741_ACTION_MIDI_UART;
         break;
     case 0x30:
-        state->midi_poll = 1;
+        state->midi_poll = 0x30;
         state->action = CT1741_ACTION_MIDI_POLL;
+        break;
+    case 0x31:
+        state->midi_poll = state->midi_poll == 0x31 ? 0 : 0x31;
+        state->args[0] = state->midi_poll != 0;
+        state->action = CT1741_ACTION_MIDI_INPUT_IRQ;
         break;
     case 0xe1:
         reply(state, DSP_MAJOR);

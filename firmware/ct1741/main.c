@@ -34,7 +34,11 @@ __xdata __at (0x010d) volatile uint8_t ct1741_packet1;
 __xdata __at (0x010e) volatile uint8_t ct1741_packet2;
 __xdata __at (0x010f) volatile uint8_t ct1741_packet3;
 
+/* Non-UART MIDI publication is distinct from an ordinary DSP reply. */
+__xdata __at (0x0110) volatile uint8_t ct1741_midi_irq_data;
+
 #define HOST_OUTPUT_FULL 0x01
+#define HOST_MIDI_OUTPUT 0x04
 #define HOST_INPUT_READY 0x02
 
 static CT1741Command command;
@@ -57,7 +61,10 @@ void main(void)
         }
 
         if ((status & HOST_OUTPUT_FULL) &&
-            !(command.midi_uart && (status & HOST_INPUT_READY)))
+            !((status & HOST_INPUT_READY) &&
+              (command.midi_uart ||
+               (command.midi_poll == 0x31 && (status & HOST_MIDI_OUTPUT) &&
+                command.response_index == command.response_count))))
             continue;
 
         if (!(status & HOST_OUTPUT_FULL) &&
@@ -85,6 +92,8 @@ void main(void)
                 ct1741_packet1 = ct1741_midi_time1;
                 ct1741_packet2 = ct1741_midi_time2;
                 ct1741_packet3 = ct1741_midi_data;
+            } else if (!command.midi_uart && command.midi_poll == 0x31) {
+                ct1741_midi_irq_data = ct1741_midi_data;
             } else {
                 ct1741_data = ct1741_midi_data;
             }

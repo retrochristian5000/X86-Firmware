@@ -229,6 +229,36 @@ int main(void)
     ct1741_reset(&state);
     expect(&state, 0xaa);
     assert(!state.midi_uart && !state.midi_poll);
+    /* 31h toggles interrupt input without changing command decoding. */
+    assert(ct1741_accept(&state, 0x31));
+    assert(ct1741_take_action(&state) == CT1741_ACTION_MIDI_INPUT_IRQ);
+    assert(state.args[0] == 1 && state.midi_poll == 0x31);
+    assert(!state.midi_uart && !ct1741_take(&state, &value));
+    assert(ct1741_accept(&state, 0xe1));
+    expect(&state, 4);
+    expect(&state, 5);
+    assert(ct1741_accept(&state, 0x38));
+    assert(ct1741_accept(&state, 0x31)); /* Parameter, not toggle. */
+    assert(ct1741_take_action(&state) == CT1741_ACTION_MIDI_OUT);
+    assert(state.args[0] == 0x31 && state.midi_poll == 0x31);
+    assert(ct1741_accept(&state, 0x34));
+    assert(ct1741_take_action(&state) == CT1741_ACTION_MIDI_UART);
+    ct1741_uart_exit(&state);
+    expect(&state, 0xaa);
+    assert(!state.midi_uart && state.midi_poll == 0x31);
+    assert(ct1741_accept(&state, 0x31));
+    assert(ct1741_take_action(&state) == CT1741_ACTION_MIDI_INPUT_IRQ);
+    assert(!state.args[0] && !state.midi_poll);
+    assert(!ct1741_take(&state, &value));
+    assert(ct1741_accept(&state, 0x31));
+    assert(ct1741_take_action(&state) == CT1741_ACTION_MIDI_INPUT_IRQ);
+    assert(state.args[0] == 1);
+    assert(ct1741_accept(&state, 0x30));
+    assert(ct1741_take_action(&state) == CT1741_ACTION_MIDI_POLL);
+    assert(state.midi_poll == 0x30);
+    ct1741_reset(&state);
+    expect(&state, 0xaa);
+    assert(!state.midi_poll);
     test_unsupported_frames();
     return 0;
 }
