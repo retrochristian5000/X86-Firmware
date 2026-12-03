@@ -19,8 +19,7 @@
  * Low level i8042 commands.
  ****************************************************************/
 
-// Timeout value.
-#define I8042_CTL_TIMEOUT       10000
+#include "hw/ps2-poll.h"
 
 #define I8042_BUFFER_SIZE       16
 
@@ -28,13 +27,8 @@ static int
 i8042_wait_read(void)
 {
     dprintf(7, "i8042_wait_read\n");
-    int i;
-    for (i=0; i<I8042_CTL_TIMEOUT; i++) {
-        u8 status = inb(PORT_PS2_STATUS);
-        if (status & I8042_STR_OBF)
-            return 0;
-        udelay(50);
-    }
+    if (!i8042_poll_ready(1))
+        return 0;
     warn_timeout();
     return -1;
 }
@@ -43,13 +37,8 @@ static int
 i8042_wait_write(void)
 {
     dprintf(7, "i8042_wait_write\n");
-    int i;
-    for (i=0; i<I8042_CTL_TIMEOUT; i++) {
-        u8 status = inb(PORT_PS2_STATUS);
-        if (! (status & I8042_STR_IBF))
-            return 0;
-        udelay(50);
-    }
+    if (!i8042_poll_ready(0))
+        return 0;
     warn_timeout();
     return -1;
 }
@@ -189,6 +178,8 @@ ps2_recvbyte(int aux, int needack, int timeout)
     u32 end = timer_calc(timeout);
     for (;;) {
         u8 status = inb(PORT_PS2_STATUS);
+        if (status == 0xff)
+            return -1;
         if (status & I8042_STR_OBF) {
             u8 data = inb(PORT_PS2_DATA);
             dprintf(7, "ps2 read %x\n", data);
