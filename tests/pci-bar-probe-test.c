@@ -101,6 +101,23 @@ int main(void)
     CHECK(pci_bar_probe_mask(0x20, offset, (u32)PCI_ROM_ADDRESS_MASK, 0)
           == low_mask);
     CHECK(low == 0xc0000001 && command == flags && writes == 2);
+    // PIIX3 BMIBA: 16-bit I/O base, 16-byte region.
+    offset = PCI_BASE_ADDRESS_4;
+    low = 1;
+    low_mask = 0x0000fff1;
+    command = PCI_COMMAND_IO | flags;
+    writes = 0;
+    CHECK(pci_bar_probe_mask(0x20, offset, ~0U, 0) == low_mask);
+    CHECK(low == 1 && command == (PCI_COMMAND_IO | flags));
+    CHECK(writes == 4);
+    CHECK(pci_bar_size(low_mask, PCI_BASE_ADDRESS_IO_MASK, 0) == 16);
+    CHECK(pci_bar_size(0xfffffff1U, PCI_BASE_ADDRESS_IO_MASK, 0) == 16);
+    probing = 0;
+    writes = 0;
+    pci_bar_assign(0x20, offset, 0xc100, 0);
+    CHECK(low == 0xc100 && command == (PCI_COMMAND_IO | flags));
+    CHECK(writes == 3);
+
     // Mask widths, including both Cirrus aperture sizes.
     CHECK(pci_bar_size(0xff000008U, PCI_BASE_ADDRESS_MEM_MASK, 0)
           == 0x01000000);

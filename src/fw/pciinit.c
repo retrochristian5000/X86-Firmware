@@ -241,6 +241,15 @@ static void piix_ide_setup(struct pci_device *pci, void *arg)
     u16 bdf = pci->bdf;
     pci_config_writew(bdf, 0x40, 0x8000); // enable IDE0
     pci_config_writew(bdf, 0x42, 0x8000); // enable IDE1
+
+    // BAR4 has already been assigned by the PCI resource allocator.
+    u32 bmiba = pci_config_readl(bdf, PCI_BASE_ADDRESS_4);
+    if ((bmiba & 0xffff000fU) != 1 || !(bmiba & 0xfff0))
+        dprintf(1, "PIIX IDE %pP: invalid or unassigned BMIBA %08x\n"
+                , pci, bmiba);
+    else
+        dprintf(1, "PIIX IDE %pP: BMIBA %04x, 16 bytes\n"
+                , pci, bmiba & 0xfff0);
 }
 
 static void pic_ibm_setup(struct pci_device *pci, void *arg)
