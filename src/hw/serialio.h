@@ -28,6 +28,7 @@
 #define SER_IIR_NONE   0x01
 #define SER_IIR_THRE   0x02
 #define SER_IER_THRE   0x02
+#define SER_MCR_OUT2   0x08
 #define SER_LSR_DR     0x01
 #define SER_LSR_THRE   0x20
 #define SER_LSR_TEMT   0x40

@@ -54,6 +54,16 @@ detect_serial(u16 port, u8 timeout, u8 count)
     u8 ier = inb(port+SEROFF_IER);
     outb(0x00, port+SEROFF_IER);
     u8 disabled = inb(port+SEROFF_IER);
+    if (disabled != 0) {
+        outb(ier, port+SEROFF_IER);
+        serial_restore_lcr(port, lcr);
+        return 0;
+    }
+
+    // AN-491: close the PC IRQ gate while testing internal THRE status.
+    // Preserve DTR/RTS and the caller's other modem control bits.
+    u8 mcr = inb(port+SEROFF_MCR);
+    outb(mcr & ~SER_MCR_OUT2, port+SEROFF_MCR);
     outb(SER_IER_THRE, port+SEROFF_IER);
     u8 enabled = inb(port+SEROFF_IER);
 
@@ -67,6 +77,7 @@ detect_serial(u16 port, u8 timeout, u8 count)
     // Leave detected ports with UART interrupts disabled, as before.
     // Restore the original interrupt state if detection failed.
     outb(found ? 0x00 : ier, port+SEROFF_IER);
+    outb(mcr, port+SEROFF_MCR);
     serial_restore_lcr(port, lcr);
     if (!found)
         return 0;
