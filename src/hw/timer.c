@@ -9,6 +9,7 @@
 #include "output.h" // dprintf
 #include "romfile.h" // romfile_loadint
 #include "hw/timer-shift.h" // timer_tsc_low32
+#include "hw/timer-pit.h" // timer_pit_scale
 #include "stacks.h" // yield
 #include "util.h" // timer_setup
 #include "x86.h" // cpuid
@@ -301,16 +302,16 @@ void msleep(u32 count) {
 u32
 ticks_to_ms(u32 ticks)
 {
-    u32 t = PIT_TICK_INTERVAL * 1000 * PMTIMER_TO_PIT * ticks;
-    return DIV_ROUND_UP(t, PMTIMER_HZ);
+    return timer_pit_scale(ticks, PIT_TICK_INTERVAL * 1000 * PMTIMER_TO_PIT,
+                           PMTIMER_HZ);
 }
 
 // Return the number of timer irqs in 'ms' number of milliseconds.
 u32
 ticks_from_ms(u32 ms)
 {
-    u32 t = DIV_ROUND_UP((u64)ms * PMTIMER_HZ, PIT_TICK_INTERVAL);
-    return DIV_ROUND_UP(t, 1000 * PMTIMER_TO_PIT);
+    return timer_pit_scale(ms, PMTIMER_HZ,
+                           PIT_TICK_INTERVAL * 1000 * PMTIMER_TO_PIT);
 }
 
 void
