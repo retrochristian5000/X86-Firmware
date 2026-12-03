@@ -15,8 +15,12 @@ def main():
                         help="GNU-compatible assembler for i386")
     parser.add_argument("--linker", default="ld",
                         help="GNU-compatible ELF linker for i386")
+    parser.add_argument("--pir-table", action="store_true",
+                        help="test the published $PIR table and offset wrap")
     args = parser.parse_args()
-    source = Path(__file__).with_suffix(".S").resolve()
+    source = Path(__file__).with_name(
+        "test-pir-table.S" if args.pir_table else "test-pci-routing.S"
+    ).resolve()
 
     with tempfile.TemporaryDirectory(prefix="pci-routing-test-") as tmp:
         obj = Path(tmp) / "test.o"
@@ -43,7 +47,8 @@ def main():
             check=False, timeout=60,
         )
     if result.returncode == 0x21:
-        print("PCI BIOS real-mode and protected-mode routing tests passed")
+        print("Published $PIR table test passed" if args.pir_table else
+              "PCI BIOS real-mode and protected-mode routing tests passed")
         return 0
     failures = {0x41: "real-mode routing or BIOS32 discovery",
                 0x43: "32-bit routing"}
