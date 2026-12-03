@@ -17,13 +17,17 @@ def main():
     args = parser.parse_args()
     base = Path(__file__).resolve().parent
 
-    for acpi, name in (("off", "test-isa-pnp.S"),
-                       ("on", "test-pnp-acpi.S")):
-        run_case(args, base / name, acpi)
+    for acpi, name, extra in (
+        ("off", "test-isa-pnp.S", []),
+        ("on", "test-pnp-acpi.S", []),
+        ("off", "test-configmg.S",
+         ["-device", "gd5446b-pci,addr=0a,pci-legacy-decode=on"]),
+    ):
+        run_case(args, base / name, acpi, extra)
     return 0
 
 
-def run_case(args, source, acpi):
+def run_case(args, source, acpi, extra):
     with tempfile.TemporaryDirectory(prefix="isa-pnp-test-") as tmp:
         obj = Path(tmp) / "test.o"
         disk = Path(tmp) / "test.img"
@@ -40,7 +44,7 @@ def run_case(args, source, acpi):
 
         result = subprocess.run(
             [str(args.qemu.resolve()), "-M", f"pc,acpi={acpi}", "-accel", "tcg",
-             "-nodefaults", "-vga", "none",
+             "-nodefaults", "-vga", "none", *extra,
              "-bios", str(args.bios.resolve()), "-display", "none",
              "-serial", "none", "-monitor", "none", "-no-reboot",
              "-drive", f"if=floppy,format=raw,readonly=on,file={disk}",
@@ -48,9 +52,9 @@ def run_case(args, source, acpi):
             check=False, timeout=60,
         )
     if result.returncode == 0x21:
-        print(f"ISA PnP real-mode BIOS tests passed (ACPI {acpi})")
+        print(f"{source.name} passed (ACPI {acpi})")
         return
-    raise SystemExit(f"ISA PnP BIOS test failed (ACPI {acpi}): "
+    raise SystemExit(f"{source.name} failed (ACPI {acpi}): "
                      f"{result.returncode}")
 
 
