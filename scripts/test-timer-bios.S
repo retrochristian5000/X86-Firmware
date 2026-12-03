@@ -14,6 +14,29 @@ start:
     movw $0x7c00, %sp
     cld
 
+    /* BIOS must initialize counter 1 in binary mode 2, LSB/MSB. */
+    movb $0xe4, %al
+    outb %al, $0x43
+    inb $0x41, %al
+    andb $0x7f, %al
+    cmpb $0x34, %al
+    jne fail
+
+    /* Check that the chipset reports a refresh transition. */
+    inb $0x61, %al
+    andb $0x10, %al
+    movb %al, %bl
+    movl $0x100000, %ecx
+refresh_poll:
+    inb $0x61, %al
+    andb $0x10, %al
+    cmpb %bl, %al
+    jne refresh_ok
+    decl %ecx
+    jnz refresh_poll
+    jmp fail
+refresh_ok:
+
     /* Count hardware IRQ8 deliveries and chain to the original BIOS ISR. */
     movl 0x1c0, %eax
     movl %eax, old70

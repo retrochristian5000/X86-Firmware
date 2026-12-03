@@ -39,7 +39,7 @@ def main():
         )
     if result.returncode != 0x21:
         raise SystemExit(f"BIOS timer regression failed: exit {result.returncode}")
-    print("BIOS RTC wait and time/date regression passed")
+    print("BIOS PIT refresh, RTC wait and time/date regression passed")
     return 0
 
 

@@ -325,6 +325,11 @@ pit_setup(void)
     outb(0x0, PORT_PIT_COUNTER0);
     outb(0x0, PORT_PIT_COUNTER0);
 
+    // Intel 290550-002, p. 94: counter 1 requests refresh about every 15 us.
+    outb(PM_SEL_TIMER1|PM_ACCESS_WORD|PM_MODE2|PM_CNT_BINARY, PORT_PIT_MODE);
+    outb(18, PORT_PIT_COUNTER1);
+    outb(0, PORT_PIT_COUNTER1);
+
     // Leave a muted, stopped speaker with a defined periodic mode.
     // Preserve NMI control bits, but never write back read-only status.
     outb(inb(PORT_PS2_CTRLB) & (PPCB_WRITABLE &
