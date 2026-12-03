@@ -90,6 +90,33 @@ start:
     cmpb $0x20, %al
     jne fail
 
+    /* Negotiate the original IntelliMouse through INT 15h. */
+    sti
+    movw $0xc202, %ax
+    movw $0x0600, %bx
+    int $0x15
+    jc fail
+    movw $0xc202, %ax
+    movw $0x0500, %bx
+    int $0x15
+    jc fail
+    movw $0xc202, %ax
+    movw $0x0400, %bx
+    int $0x15
+    jc fail
+    movw $0xc204, %ax
+    int $0x15
+    jc fail
+    cmpb $3, %bh
+    jne fail
+
+    /* Restore three-byte reporting before returning control to a BIOS user. */
+    movw $0xc201, %ax
+    int $0x15
+    jc fail
+    cmpw $0x00aa, %bx
+    jne fail
+
     movb $0x10, %al
     outb %al, $0xf4
     hlt
