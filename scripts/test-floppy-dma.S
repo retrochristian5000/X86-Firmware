@@ -35,6 +35,34 @@ read_again:
     call check_masks
     decb attempts
     jnz read_again
+    /* Controller reset invalidates cached position. With implied seek
+     * disabled, the BIOS must explicitly seek to the requested cylinder.
+     */
+    xorw %ax, %ax
+    xorw %dx, %dx
+    movb drive, %dl
+    int $0x13
+    jc fail
+    movw $0x8000, %bx
+    movw $0x0201, %ax
+    movw $0x0101, %cx       /* cylinder 1, sector 1 */
+    xorw %dx, %dx
+    movb drive, %dl
+    int $0x13
+    jc fail
+    cmpw $0x5aa5, 0x8000
+    jne fail
+    call check_masks
+    movw $0x8000, %bx
+    movw $0x0201, %ax
+    movw $2, %cx           /* cylinder 0, sector 2 */
+    xorw %dx, %dx
+    movb drive, %dl
+    int $0x13
+    jc fail
+    cmpw $0xa55a, 0x8000
+    jne fail
+    call check_masks
     /* Read-only image: write must fail, but DMA must be cleaned up. */
     movw $0x8000, %bx
     movw $0x0301, %ax

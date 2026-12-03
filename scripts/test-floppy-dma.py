@@ -30,6 +30,9 @@ def main():
         with disk.open("r+b") as image:
             image.seek(512)
             image.write(b"\x5a\xa5")
+            # 1.44 MiB: 18 sectors per track, two heads.
+            image.seek(36 * 512)
+            image.write(b"\xa5\x5a")
             image.truncate(1440 * 1024)
 
         result = subprocess.run(
@@ -43,7 +46,7 @@ def main():
         )
     if result.returncode != 0x21:
         raise SystemExit(f"Floppy DMA BIOS test failed: {result.returncode}")
-    print("Floppy DMA BIOS cleanup tests passed")
+    print("Floppy DMA BIOS cleanup, reset and explicit seek tests passed")
     return 0
 
 
