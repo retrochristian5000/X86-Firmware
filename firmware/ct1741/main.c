@@ -87,7 +87,7 @@ void main(void)
             ct1741_completion = 0;
         } else if ((command.midi_uart || command.midi_poll) &&
                    !command.parameter && ct1741_midi_status == 0xa5) {
-            if (command.midi_uart == 0x36) {
+            if (command.midi_uart == 0x36 || command.midi_uart == 0x37) {
                 ct1741_packet0 = ct1741_midi_time0;
                 ct1741_packet1 = ct1741_midi_time1;
                 ct1741_packet2 = ct1741_midi_time2;

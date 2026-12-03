@@ -48,6 +48,7 @@ uint8_t ct1741_take(CT1741Command *state, uint8_t *value);
 #define CT1741_ACTION_MIDI_UART 15
 #define CT1741_ACTION_MIDI_UART_IRQ 16
 #define CT1741_ACTION_MIDI_INPUT_IRQ 17
+#define CT1741_ACTION_MIDI_TIMESTAMP_IRQ 18
 
 uint8_t ct1741_take_action(CT1741Command *state);
 

@@ -124,7 +124,7 @@ Command 38h consumes exactly one raw MIDI byte and commits mailbox action
 12 with that byte in argument 0. It neither changes MPU-401 UART mode nor
 produces a DSP response or PCM interrupt. QEMU must implement the action,
 serial transmission and write-buffer backpressure. Reset discards partial
-commands and unconsumed actions. Timestamped interrupt-driven UART mode 37h remains unsupported. This extends the private v1 ABI; older QEMU
+commands and unconsumed actions. This extends the private v1 ABI; older QEMU
 hosts cannot deliver action 12. See Creative's Hardware Programming Guide,
 chapter 6, command 38h (p. 6-14):
 https://pdos.csail.mit.edu/6.1810/2017/readings/hardware/SoundBlaster.pdf
@@ -140,7 +140,7 @@ is empty and no command or response is pending. The host supplies serial
 timing and input routing. Repeating 30h is idempotent; DSP reset disables
 polling. The guide does not specify how to arbitrate simultaneous MPU
 and SB-MIDI input; see the QEMU integration policy. No MIDI IRQ or
-UART command reinterpretation is introduced. Command 37h remains unsupported. Reference: Creative Sound Blaster Series Hardware
+UART command reinterpretation is introduced. Reference: Creative Sound Blaster Series Hardware
 Programming Guide, pp. 5-4 and 6-11:
 https://www.scs.stanford.edu/05au-cs240c/lab/hardware/SoundBlaster.pdf
 
@@ -158,7 +158,7 @@ The host supplies a wrapping 24-bit millisecond timestamp measured from
 mode entry at serial-frame completion; the epoch is a provisional choice.
 No MIDI interrupt is generated. See Creative Hardware Programming Guide,
 pp. 5-3–5-4 and 6-12–6-13. This requires a host supporting action 14 and
-the additional mailbox addresses. 37h remains unsupported.
+the additional mailbox addresses.
 
 ### Polled UART MIDI I/O (34h)
 
@@ -200,3 +200,18 @@ warm UART exit. A full DSP reset disables input. As an emulation policy,
 30h replaces 31h and 31h replaces 30h; a second 31h disables reception
 rather than restoring polling. See Creative's Hardware Programming
 Guide, pp. 2-5, 5-4 and 6-12.
+
+### Timestamped interrupt-driven UART MIDI I/O (37h)
+
+Command 37h commits action 18 and combines the 36h four-byte receive
+record with the 35h receive interrupt. There is no new mailbox address:
+010Ch–010Fh publish the timestamp (low, middle, high) and raw MIDI byte.
+The host asserts the DSP interrupt only on a complete packet commit, not
+on individual timestamp writes. The DSP data port drains the four bytes;
+the normal base+0Eh acknowledgement clears the shared 8-bit IRQ latch.
+UART writes remain raw MIDI, and warm UART exit restores the saved mode
+and parameters while discarding pending UART data. The 24-bit timestamp
+origin and scheduling policy are inherited from 36h. Interrupt coalescing
+when the guest fails to acknowledge is not a claim of cycle accuracy.
+Reference: Creative Hardware Programming Guide, p. 6-13:
+https://pdos.csail.mit.edu/6.828/2018/readings/hardware/SoundBlaster.pdf

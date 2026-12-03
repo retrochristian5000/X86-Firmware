@@ -204,12 +204,13 @@ int main(void)
     assert(ct1741_accept(&state, 0x30));
     assert(ct1741_take_action(&state) == CT1741_ACTION_MIDI_POLL);
     /* All supported UART variants consume raw output, including opcodes. */
-    for (unsigned int mode = 0x34; mode <= 0x36; mode++) {
+    for (unsigned int mode = 0x34; mode <= 0x37; mode++) {
         assert(ct1741_accept(&state, (uint8_t)mode));
         assert(ct1741_take_action(&state) ==
                (mode == 0x34 ? CT1741_ACTION_MIDI_UART :
                 mode == 0x35 ? CT1741_ACTION_MIDI_UART_IRQ :
-                               CT1741_ACTION_MIDI_TIMESTAMP));
+                mode == 0x36 ? CT1741_ACTION_MIDI_TIMESTAMP :
+                               CT1741_ACTION_MIDI_TIMESTAMP_IRQ));
         assert(state.midi_uart == mode && state.midi_poll);
         assert(!ct1741_take(&state, &value));
         for (unsigned int i = 0; i < 256; i++) {
