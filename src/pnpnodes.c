@@ -74,6 +74,11 @@ pnp_nodes_setup(int acpi_present)
     u64 reported = file && file->size == 1
         ? romfile_loadint(PNP_CORE_FILE, 0xff) : 0xff;
     PnpNodeMask = pnp_core_node_mask(reported);
+    file = romfile_find(PNP_PIC_ALIAS_FILE);
+    if (router->device == PCI_DEVICE_ID_INTEL_82371SB_0 &&
+        file && file->size == 1)
+        PnpNodeMask = pnp_pic_alias_mask(PnpNodeMask,
+                                        romfile_loadint(PNP_PIC_ALIAS_FILE, 0));
     return 1;
 #else
     return 0;
@@ -98,7 +103,7 @@ pnp_get_node_count(u16 *args)
         if (!(mask & (1U << node)))
             continue;
         count++;
-        u16 size = pnp_core_node_size(node);
+        u16 size = pnp_core_node_size(node, mask);
         if (size > largest)
             largest = size;
     }
@@ -128,13 +133,14 @@ pnp_get_node(u16 *args)
     switch (node) {
     case 0: data = PnpPciNode; break;
     case 1: data = PnpIsaNode; break;
-    case 2: data = PnpPicNode; break;
+    case 2: data = mask & PNP_PIC_ALIAS_FLAG ? PnpPicAliasNode : PnpPicNode;
+        break;
     case 3: data = PnpDmaNode; break;
     case 4: data = PnpPitNode; break;
     case 5: data = PnpRtcNode; break;
     default: return PNP_INVALID_HANDLE;
     }
-    u16 size = pnp_core_node_size(node);
+    u16 size = pnp_core_node_size(node, mask);
     if ((u32)args[3] + size > 0x10000)
         return PNP_BUFFER_TOO_SMALL;
 

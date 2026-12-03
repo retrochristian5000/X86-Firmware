@@ -5,6 +5,8 @@
 // fw_cfg: one byte, bits 0-3 correspond to handles 2-5.
 #define PNP_CORE_FILE "etc/isa-pnp-core-v1"
 #define PNP_CORE_BITS 0x0f
+#define PNP_PIC_ALIAS_FILE "etc/piix3-pic-aliases-v1"
+#define PNP_PIC_ALIAS_FLAG 0x40
 #define PNP_HANDLE_LIMIT 6
 
 #define PNP_IO(base, len) \
@@ -22,6 +24,25 @@ u8 PnpPicNode[] PNP_NODE_STORAGE = {
     PNP_IO(0x20, 2), PNP_IO(0xa0, 2), PNP_IO(0x4d0, 2),
     PNP_IRQ(2), PNP_END_BLOCKS,
 };
+
+// PIIX3 Table 5: eight two-byte pairs per PIC, no A1-set holes.
+u8 PnpPicAliasNode[] PNP_NODE_STORAGE = {
+    PNP_SYSTEM_NODE(157, 2, 0x00, 0x00, 0x00),
+    PNP_IO(0x20, 2), PNP_IO(0x24, 2), PNP_IO(0x28, 2),
+    PNP_IO(0x2c, 2), PNP_IO(0x30, 2), PNP_IO(0x34, 2),
+    PNP_IO(0x38, 2), PNP_IO(0x3c, 2),
+    PNP_IO(0xa0, 2), PNP_IO(0xa4, 2), PNP_IO(0xa8, 2),
+    PNP_IO(0xac, 2), PNP_IO(0xb0, 2), PNP_IO(0xb4, 2),
+    PNP_IO(0xb8, 2), PNP_IO(0xbc, 2), PNP_IO(0x4d0, 2),
+    PNP_IRQ(2), PNP_END_BLOCKS,
+};
+
+static inline unsigned int
+pnp_pic_alias_mask(unsigned int mask, unsigned long long reported)
+{
+    return mask | ((mask & (1U << 2)) && reported == 1
+                   ? PNP_PIC_ALIAS_FLAG : 0);
+}
 
 // PNP0200: PC/AT DMA controllers and the seven page registers.
 // DMA channel 4 is the cascade; peripheral channels are not reserved.
@@ -58,12 +79,13 @@ pnp_next_node(unsigned int mask, unsigned int handle)
 }
 
 static inline unsigned int
-pnp_core_node_size(unsigned int handle)
+pnp_core_node_size(unsigned int handle, unsigned int mask)
 {
     switch (handle) {
     case 0: return 26;
     case 1: return 18;
-    case 2: return sizeof(PnpPicNode);
+    case 2: return mask & PNP_PIC_ALIAS_FLAG ? sizeof(PnpPicAliasNode)
+                                            : sizeof(PnpPicNode);
     case 3: return sizeof(PnpDmaNode);
     case 4: return sizeof(PnpPitNode);
     case 5: return sizeof(PnpRtcNode);

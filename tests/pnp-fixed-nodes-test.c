@@ -28,6 +28,27 @@ static void check_node(const u8 *node, unsigned int size, unsigned int handle)
 int main(void)
 {
     check_node(PnpPicNode, sizeof(PnpPicNode), 2);
+    check_node(PnpPicAliasNode, sizeof(PnpPicAliasNode), 2);
+    assert(pnp_core_node_size(2, 4) == 45);
+    assert(pnp_core_node_size(2, 4 | PNP_PIC_ALIAS_FLAG) == 157);
+    for (unsigned int i = 0; i < 17; i++) {
+        unsigned int pos = 12 + 8 * i;
+        unsigned int base = i < 8 ? 0x20 + 4 * i :
+            i < 16 ? 0xa0 + 4 * (i - 8) : 0x4d0;
+        assert(PnpPicAliasNode[pos] == 0x47);
+        assert(PnpPicAliasNode[pos + 1] == 1);
+        assert((PnpPicAliasNode[pos + 2] |
+                (PnpPicAliasNode[pos + 3] << 8)) == base);
+        assert(PnpPicAliasNode[pos + 2] == PnpPicAliasNode[pos + 4]);
+        assert(PnpPicAliasNode[pos + 3] == PnpPicAliasNode[pos + 5]);
+        assert(PnpPicAliasNode[pos + 7] == 2);
+    }
+    for (unsigned int mask = 0; mask < 64; mask++) {
+        for (unsigned int report = 0; report < 256; report++) {
+            assert(pnp_pic_alias_mask(mask, report) ==
+                   (mask | ((mask & 4) && report == 1 ? 64 : 0)));
+        }
+    }
     check_node(PnpDmaNode, sizeof(PnpDmaNode), 3);
     check_node(PnpPitNode, sizeof(PnpPitNode), 4);
     check_node(PnpRtcNode, sizeof(PnpRtcNode), 5);
