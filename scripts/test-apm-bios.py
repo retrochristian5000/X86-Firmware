@@ -95,7 +95,7 @@ def make_poweroff_sector(acpi):
     else:
         code.extend(bytes.fromhex("b0 23 e6 f4 f4"))
     code.extend(bytes.fromhex("eb fe"))
-    return code.ljust(510, b"\\x00") + b"\\x55\\xaa"
+    return code.ljust(510, b"\x00") + b"\x55\xaa"
 
 
 def test_poweroff(args):
