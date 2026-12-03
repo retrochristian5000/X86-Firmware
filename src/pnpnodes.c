@@ -8,6 +8,7 @@
 #include "hw/pci_ids.h"
 #include "pnpnodes.h"
 #include "romfile.h"
+#include "pir-link.h"
 #include "std/pnpbios.h"
 #include "string.h"
 
@@ -63,7 +64,11 @@ pnp_nodes_setup(int acpi_present)
     if (!router)
         router = pci_find_device(PCI_VENDOR_ID_INTEL,
                                  PCI_DEVICE_ID_INTEL_82371AB_0);
-    if (!router || router->bdf != pci_to_bdf(0, 1, 0))
+    struct romfile_s *layout = romfile_find(VS440FX_LAYOUT_FILE);
+    int vs440fx = layout && layout->size == 1
+        && romfile_loadint(VS440FX_LAYOUT_FILE, 0) == 1;
+    if (!router || !piix_layout_router(router->bdf, vs440fx)
+        || (vs440fx && router->device != PCI_DEVICE_ID_INTEL_82371SB_0))
         return 0;
     struct romfile_s *file = romfile_find(PNP_CORE_FILE);
     u64 reported = file && file->size == 1

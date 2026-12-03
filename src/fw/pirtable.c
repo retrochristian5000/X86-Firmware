@@ -30,7 +30,7 @@ struct pir_table {
 } PACKED;
 
 static void
-pir_add_slot(struct pir_table *table, int dev, u16 irq_bitmap)
+pir_add_slot(struct pir_table *table, int dev, int slot_nr, u16 irq_bitmap)
 {
     struct pir_slot *slot = &table->slots[
         (table->pir.size - sizeof(table->pir)) / sizeof(*slot)];
@@ -40,7 +40,7 @@ pir_add_slot(struct pir_table *table, int dev, u16 irq_bitmap)
         slot->links[pin].link = piix_pir_link(dev, pin);
         slot->links[pin].bitmap = irq_bitmap;
     }
-    slot->slot_nr = piix_pir_root_slot(dev);
+    slot->slot_nr = slot_nr;
     table->pir.size += sizeof(*slot);
 }
 
@@ -57,7 +57,11 @@ pirtable_setup(void)
     if (!router)
         router = pci_find_device(PCI_VENDOR_ID_INTEL,
                                  PCI_DEVICE_ID_INTEL_82371AB_0);
-    if (!router || router->bdf != pci_to_bdf(0, 1, 0))
+    struct romfile_s *layout = romfile_find(VS440FX_LAYOUT_FILE);
+    int vs440fx = layout && layout->size == 1
+        && romfile_loadint(VS440FX_LAYOUT_FILE, 0) == 1;
+    if (!router || !piix_layout_router(router->bdf, vs440fx)
+        || (vs440fx && router->device != PCI_DEVICE_ID_INTEL_82371SB_0))
         return;
 
     dprintf(3, "init PIIX PIR table\n");
@@ -83,8 +87,13 @@ pirtable_setup(void)
     u16 legacy = romfile_loadint(ISA_IRQ_LEGACY_FILE, 0);
     u16 irq_bitmap = piix_pirq_options(reported, legacy);
     for (int dev = 1; dev <= PIR_ROOT_SLOTS; dev++) {
-        if (dev <= PIR_LEGACY_SLOTS || (occupied & (1U << dev)))
-            pir_add_slot(&table, dev, irq_bitmap);
+        if (vs440fx) {
+            int slot = vs440fx_pir_slot(dev);
+            if (slot >= 0)
+                pir_add_slot(&table, dev, slot, irq_bitmap);
+        } else if (dev <= PIR_LEGACY_SLOTS || (occupied & (1U << dev))) {
+            pir_add_slot(&table, dev, piix_pir_root_slot(dev), irq_bitmap);
+        }
     }
 
     table.pir.checksum = -checksum(&table, table.pir.size);
