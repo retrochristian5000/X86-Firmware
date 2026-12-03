@@ -606,16 +606,17 @@ vgarom_setup(void)
     if (!have_vga)
         try_setup_display_other();
 
-    // Find and deploy CBFS vga-style roms not associated with a device.
-    u32 file_start = rom_get_last();
-    run_file_roms("vgaroms/", 1, NULL);
-    rom_reserve(0);
-
-    if (!VgaROM && rom_get_last() != file_start) {
-        // Preserve the legacy file-ROM fallback, but not a failed PCI ROM.
-        VgaROM = (void*)file_start;
-        VgaROMBDF = 0;
+    // Unassociated VGA ROMs are a fallback, not a second adapter.
+    // Even a failed PCI INIT may have installed live interrupt hooks.
+    if (!have_vga && !VgaROM) {
+        u32 file_start = rom_get_last();
+        run_file_roms("vgaroms/", 1, NULL);
+        if (rom_get_last() != file_start) {
+            VgaROM = (void*)file_start;
+            VgaROMBDF = 0;
+        }
     }
+    rom_reserve(0);
     if (VgaROM)
         dprintf(1, "VGA resident ROM %p, BDF %04x\n", VgaROM, VgaROMBDF);
 }

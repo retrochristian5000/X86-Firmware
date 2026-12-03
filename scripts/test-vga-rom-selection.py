@@ -19,7 +19,8 @@ typedef uint32_t u32;
 struct pci_device { u16 bdf, vendor, device; };
 struct rom_header { unsigned char size; };
 static struct pci_device cards[] = {{0x18,0x1013,0xb8},{0x28,0x1013,0xb8}};
-static unsigned calls, fallback, resumed;
+static unsigned calls, fallback, resumed, file_calls;
+static int file_has_rom, pci_init_failed;
 static int first_has_rom, second_has_rom;
 static unsigned char area[2048];
 static struct rom_header *VgaROM;
@@ -44,6 +45,8 @@ static int init_pcirom(struct pci_device *p, int vga, void *sources)
     calls++;
     if (!(p == cards ? first_has_rom : second_has_rom))
         return 0;
+    if (pci_init_failed)
+        return 1;
     VgaROM = (void*)area;
     VgaROM->size = 1;
     VgaROMBDF = p->bdf;
@@ -52,17 +55,27 @@ static int init_pcirom(struct pci_device *p, int vga, void *sources)
 }
 static void try_setup_display_other(void) { fallback++; }
 static void run_file_roms(const char *prefix, int vga, void *sources)
-{ (void)prefix; (void)vga; (void)sources; }
+{
+    assert(!strcmp(prefix, "vgaroms/") && vga && !sources);
+    file_calls++;
+    if (file_has_rom) {
+        ((struct rom_header *)area)->size = 1;
+        end_address += 512;
+    }
+}
 static int is_valid_rom(struct rom_header *rom, uintptr_t size)
 { (void)size; return rom && rom->size; }
 static void callrom(struct rom_header *rom, u16 bdf)
 { assert(rom == VgaROM); resumed = bdf; }
 """
 checks = r"""
-static void check(int first, int second, unsigned expected, unsigned bdf)
+static void check(int first, int second, int failed, int file,
+                  unsigned expected, unsigned bdf)
 {
-    calls = fallback = resumed = 0;
-    end_address = 0x1000;
+    calls = fallback = resumed = file_calls = 0;
+    end_address = (uintptr_t)area;
+    pci_init_failed = failed;
+    file_has_rom = file;
     VgaROM = NULL;
     VgaROMBDF = 0;
     first_has_rom = first;
@@ -70,14 +83,19 @@ static void check(int first, int second, unsigned expected, unsigned bdf)
     vgarom_setup();
     assert(calls == expected);
     assert(fallback == (!first && !second));
+    assert(file_calls == (!first && !second));
+    assert(!!VgaROM == ((!failed && (first || second)) ||
+                        (!first && !second && file)));
     s3_resume_vga();
     assert(resumed == bdf);
 }
 int main(void)
 {
-    check(1,1,1,0x18);
-    check(0,1,2,0x28);
-    check(0,0,2,0);
+    check(1,1,0,1,1,0x18);
+    check(0,1,0,1,2,0x28);
+    check(1,1,1,1,1,0);
+    check(0,0,0,1,2,0);
+    check(0,0,0,0,2,0);
     return 0;
 }
 """
