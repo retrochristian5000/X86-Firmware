@@ -37,6 +37,29 @@ refresh_poll:
     jmp fail
 refresh_ok:
 
+    /* MC146818A: PF must latch even while PIE and IRQF remain clear. */
+    movb $0x8b, %al
+    outb %al, $0x70
+    inb $0x71, %al
+    testb $0x40, %al
+    jnz fail
+    movb $0x8c, %al
+    outb %al, $0x70
+    inb $0x71, %al
+    movl $0x100000, %ecx
+pf_poll:
+    movb $0x8c, %al
+    outb %al, $0x70
+    inb $0x71, %al
+    testb $0x80, %al
+    jnz fail
+    testb $0x40, %al
+    jnz pf_ok
+    decl %ecx
+    jnz pf_poll
+    jmp fail
+pf_ok:
+
     /* Count hardware IRQ8 deliveries and chain to the original BIOS ISR. */
     movl 0x1c0, %eax
     movl %eax, old70
