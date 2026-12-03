@@ -15,10 +15,14 @@ def main():
                         help="GNU-compatible assembler for i386")
     parser.add_argument("--linker", default="ld",
                         help="GNU-compatible ELF linker for i386")
-    parser.add_argument("--pir-table", action="store_true",
-                        help="test the published $PIR table and offset wrap")
+    tests = parser.add_mutually_exclusive_group()
+    tests.add_argument("--pir-table", action="store_true",
+                       help="test the published $PIR table and offset wrap")
+    tests.add_argument("--vga-identity", action="store_true",
+                       help="test PCI and resident VGA identity")
     args = parser.parse_args()
     source = Path(__file__).with_name(
+        "test-vga-identity.S" if args.vga_identity else
         "test-pir-table.S" if args.pir_table else "test-pci-routing.S"
     ).resolve()
 
@@ -39,7 +43,8 @@ def main():
         result = subprocess.run(
             [str(args.qemu.resolve()), "-M", "pc", "-accel", "tcg",
              "-nodefaults", "-vga", "none",
-             "-device", "cirrus-vga-generic,addr=0a",
+             "-device", ("gd5446-pci,addr=0a" if args.vga_identity else
+                         "cirrus-vga-generic,addr=0a"),
              "-bios", str(args.bios.resolve()), "-display", "none",
              "-serial", "none", "-monitor", "none", "-no-reboot",
              "-drive", f"if=floppy,format=raw,readonly=on,file={disk}",
@@ -47,7 +52,8 @@ def main():
             check=False, timeout=60,
         )
     if result.returncode == 0x21:
-        print("Published $PIR table test passed" if args.pir_table else
+        print("PCI VGA identity test passed" if args.vga_identity else
+              "Published $PIR table test passed" if args.pir_table else
               "PCI BIOS real-mode and protected-mode routing tests passed")
         return 0
     failures = {0x41: "real-mode routing or BIOS32 discovery",

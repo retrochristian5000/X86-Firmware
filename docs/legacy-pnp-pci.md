@@ -155,3 +155,19 @@ The real-mode test runner now runs two independent cold boots with
 ACPI off and on. The ACPI-off case exercises the six-node inventory;
 the ACPI-on case requires a valid RSDP and rejects any discoverable
 aligned runtime PnP installation structure. BBS remains separate.
+
+### PCI Cirrus display identity
+
+The built-in PnP BIOS inventory does not expose a display node. The
+Cirrus PCI option ROM must identify the same PCI vendor, device and
+class as its owning function. Named Cirrus VGA firmware-file overrides
+with missing or inconsistent PCIR data are rejected before INIT; if
+allowed by the existing execution policy, the PCI ROM BAR is tried
+instead. Other vendors and unassociated legacy ROMs retain their
+existing policy. This does not suppress legacy VGA register access or
+remove persisted Windows ROOT device records.
+
+Run `scripts/test-pci-routing.py --qemu QEMU --bios BIOS --vga-identity`
+against the matching built ROMs. The boot test checks PCI BIOS device
+and class searches, the absence of a second match, the INT 10h vector's
+resident PCI ROM identity, and the lack of a separate PnP ROM header.

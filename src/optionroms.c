@@ -160,6 +160,27 @@ get_pci_rom(struct rom_header *rom, u32 available)
     return pd;
 }
 
+/*
+ * A PCI Cirrus VGA override must describe the same PCI function as
+ * its filename. Do not run a mismatched image over the legacy VGA
+ * registers and then publish it as the selected PCI adapter.
+ */
+static int
+cirrus_pci_rom_matches(struct rom_header *rom, u32 available,
+                       struct pci_device *pci)
+{
+    u32 len = rom_image_size(rom, available);
+    if (!len)
+        return 0;
+    struct pci_data *pd = get_pci_rom(rom, len);
+    return pd && pd->vendor == pci->vendor && pd->device == pci->device
+        && pd->class_hi == pci->class && pd->class_lo == pci->prog_if
+        && pd->type == PCIROM_CODETYPE_X86
+        && pd->dlen >= sizeof(*pd)
+        && rom_has_range(len, rom->pcioffset, pd->dlen)
+        && pd->ilen * 512u >= len && pd->ilen * 512u <= available;
+}
+
 // Run rom init code and note rom size.
 static int
 init_optionrom(struct rom_header *rom, u16 bdf, int isvga)
@@ -421,7 +442,18 @@ init_pcirom(struct pci_device *pci, int isvga, u64 *sources)
             dprintf(1, "VGA ROM: loading fw_cfg image %s size=%u\n",
                     fname, file->size);
         rom = deploy_romfile(file);
-    } else if (RunPCIroms > 1 || (RunPCIroms == 1 && isvga)) {
+        if (rom && isvga && pci->vendor == PCI_VENDOR_ID_CIRRUS
+            && pci->class == PCI_CLASS_DISPLAY_VGA
+            && !cirrus_pci_rom_matches(rom, file->size, pci)) {
+            warn_printf("PCI Cirrus VGA %pP: rejecting mismatched ROM override\n",
+                        pci);
+            memset(rom, 0, file->size);
+            rom = NULL;
+        }
+    }
+    if (!rom && (!file || (isvga && pci->vendor == PCI_VENDOR_ID_CIRRUS
+                           && pci->class == PCI_CLASS_DISPLAY_VGA))
+        && (RunPCIroms > 1 || (RunPCIroms == 1 && isvga))) {
         if (isvga)
             dprintf(1, "VGA ROM: loading PCI expansion ROM BAR\n");
         rom = map_pcirom(pci);
