@@ -14,6 +14,35 @@ _start:
     movw %ax, %es
     cld
 
+    /* Intel 82441FX host bridge, PCI configuration mechanism #1. */
+    movw $0xb10a, %ax
+    xorw %bx, %bx
+    xorw %di, %di
+    int $0x1a
+    jc fail16
+    cmpl $0x12378086, %ecx
+    jne fail16
+
+    /* POST may enable SERR/PERR; fixed command bits must remain 0006h. */
+    movw $0xb109, %ax
+    xorw %bx, %bx
+    movw $4, %di
+    int $0x1a
+    jc fail16
+    andw $0xfebf, %cx
+    cmpw $6, %cx
+    jne fail16
+
+    /* Medium DEVSEL and fast back-to-back capability are hardwired. */
+    movw $0xb109, %ax
+    xorw %bx, %bx
+    movw $6, %di
+    int $0x1a
+    jc fail16
+    andw $0x06ff, %cx
+    cmpw $0x0280, %cx
+    jne fail16
+
     /* Real-mode query: one extra slot (device 10), seven total. */
     movw $0, 0x600
     movw $0x700, 0x602
