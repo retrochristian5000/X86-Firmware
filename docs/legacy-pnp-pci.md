@@ -196,3 +196,13 @@ prove Windows uses these BIOS calls during the color fault.
 Reference: CL-GD5446 Technical Reference Manual (November 1996),
 sections 4.9-4.13, 8.9 and 8.37:
 https://bitsavers.org/components/cirrusLogic/_dataSheets/385446-002_CL-GD5446_Technical_Reference_199611.pdf
+
+The normal-LUT guard is also shared by INT 10h AH=10h RGB single/block
+read/write, grayscale and pixel-mask services, and VBE 4F09h palette
+transfers. It restores only SR12[1], preserving the other cursor controls.
+A GD5446 DAC-state read cancels the pending HDR sequence in the current
+QEMU model before a pixel-mask service. VBE validates its operation before
+selecting the LUT; zero-count VBE transfers do not touch the DAC. The
+DAC-state boot test now also checks distinct RGB components through INT
+10h and VBE's BGR buffer format while the cursor LUT is selected. These
+are firmware service guards, not changes to direct guest port access.

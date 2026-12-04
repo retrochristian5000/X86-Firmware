@@ -36,6 +36,8 @@ int clext_get_linelength(struct vgamode_s *curmode_g);
 int clext_set_linelength(struct vgamode_s *curmode_g, int val);
 int clext_get_displaystart(struct vgamode_s *curmode_g);
 int clext_set_displaystart(struct vgamode_s *curmode_g, int val);
+int clext_dac_begin(void);
+void clext_dac_end(int saved);
 int clext_save_restore(int cmd, u16 seg, void *data);
 int clext_set_mode(struct vgamode_s *vmode_g, int flags);
 struct bregs;

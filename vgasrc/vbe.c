@@ -413,6 +413,9 @@ vbe_104f09(struct bregs *regs)
         goto fail;
     u16 seg = regs->es;
     struct vbe_palette_entry *data_far = (void*)(regs->di+0);
+    if (regs->bl != 0x80 && regs->bl != 0x00 && regs->bl != 0x01)
+        goto fail;
+    int saved = CONFIG_VGA_CIRRUS && count ? clext_dac_begin() : 0;
     int i;
     switch (regs->bl) {
     case 0x80:
@@ -428,9 +431,9 @@ vbe_104f09(struct bregs *regs)
             SET_FARVAR(seg, data_far[i], rgb);
         }
         break;
-    default:
-        goto fail;
     }
+    if (CONFIG_VGA_CIRRUS && count)
+        clext_dac_end(saved);
     regs->ax = 0x004f;
     return;
 fail:

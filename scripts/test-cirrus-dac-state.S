@@ -94,6 +94,57 @@ _start:
     call read_rgb
     testb %bl, %bl
     jne fail
+
+    /* INT 10h palette services must also address the normal LUT. */
+    movw $0x3c4, %dx
+    movw $0x0212, %ax
+    outw %ax, %dx
+    movw $0x1010, %ax
+    movw $15, %bx
+    movw $0x1234, %cx
+    movw $0x1600, %dx
+    int $0x10
+    call check_cursor_selected
+    movw $0x1015, %ax
+    movw $15, %bx
+    int $0x10
+    cmpb $0x12, %ch
+    jne fail
+    cmpb $0x34, %cl
+    jne fail
+    cmpb $0x16, %dh
+    jne fail
+    call check_cursor_selected
+    call read_rgb
+    cmpb $0x3f, %bl
+    jne fail
+
+    /* VBE uses B,G,R,reserved byte order, not port RGB order. */
+    movl $0x0027190b, 0x920
+    movw $0x4f09, %ax
+    xorw %bx, %bx
+    movw $1, %cx
+    movw $15, %dx
+    movw $0x920, %di
+    int $0x10
+    cmpw $0x004f, %ax
+    jne fail
+    call check_cursor_selected
+    movl $0, 0x920
+    movw $0x4f09, %ax
+    movw $1, %bx
+    movw $1, %cx
+    movw $15, %dx
+    movw $0x920, %di
+    int $0x10
+    cmpw $0x004f, %ax
+    jne fail
+    cmpl $0x0027190b, 0x920
+    jne fail
+    call check_cursor_selected
+    call read_rgb
+    cmpb $0x3f, %bl
+    jne fail
     movb $0x10, %al
     jmp exit_test
 

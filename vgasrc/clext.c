@@ -390,16 +390,11 @@ clext_set_displaystart(struct vgamode_s *curmode_g, int val)
     return 0;
 }
 
+// Select the normal VGA LUT for BIOS palette services.  Return only
+// the old selector bit: unrelated cursor controls must not be changed.
 int
-clext_save_restore(int cmd, u16 seg, void *data)
+clext_dac_begin(void)
 {
-    if (cmd & SR_REGISTERS)
-        return -1;
-    if (!(cmd & SR_DAC) || !(cmd & (SR_SAVE | SR_RESTORE)))
-        return stdvga_save_restore(cmd, seg, data);
-
-    // TRM 8.9: SR12[1] redirects DAC accesses to the cursor LUT.
-    // A VGA DAC state buffer describes the ordinary 256-color LUT.
     u8 seqindex = inb(VGAREG_SEQU_ADDRESS);
     u16 crtc = stdvga_get_crtc();
     u8 crindex = inb(crtc);
@@ -407,23 +402,42 @@ clext_save_restore(int cmd, u16 seg, void *data)
     stdvga_sequ_write(0x06, 0x12);
     int gd5446 = (stdvga_crtc_read(crtc, 0x27) & 0xfc) == 0xb8;
     outb(crindex, crtc);
-    u8 cursor = 0;
+    int saved = 0;
     if (gd5446) {
-        cursor = stdvga_sequ_read(0x12);
-        stdvga_sequ_write(0x12, cursor & ~2);
+        saved = stdvga_sequ_read(0x12) & 2;
+        if (saved)
+            stdvga_sequ_mask(0x12, 2, 0);
+        // On GD5446, DAC state access cancels pending HDR access.
+        inb(VGAREG_DAC_STATE);
     }
     stdvga_sequ_write(0x06, lock);
     outb(seqindex, VGAREG_SEQU_ADDRESS);
+    return saved;
+}
 
+void
+clext_dac_end(int saved)
+{
+    if (!saved)
+        return;
+    u8 seqindex = inb(VGAREG_SEQU_ADDRESS);
+    u8 lock = stdvga_sequ_read(0x06);
+    stdvga_sequ_write(0x06, 0x12);
+    stdvga_sequ_mask(0x12, 2, saved);
+    stdvga_sequ_write(0x06, lock);
+    outb(seqindex, VGAREG_SEQU_ADDRESS);
+}
+
+int
+clext_save_restore(int cmd, u16 seg, void *data)
+{
+    if (cmd & SR_REGISTERS)
+        return -1;
+    if (!(cmd & SR_DAC) || !(cmd & (SR_SAVE | SR_RESTORE)))
+        return stdvga_save_restore(cmd, seg, data);
+    int saved = clext_dac_begin();
     int ret = stdvga_save_restore(cmd, seg, data);
-    if (gd5446) {
-        // A combined hardware restore may have selected a different index.
-        seqindex = inb(VGAREG_SEQU_ADDRESS);
-        stdvga_sequ_write(0x06, 0x12);
-        stdvga_sequ_write(0x12, cursor);
-        stdvga_sequ_write(0x06, lock);
-        outb(seqindex, VGAREG_SEQU_ADDRESS);
-    }
+    clext_dac_end(saved);
     return ret;
 }
 

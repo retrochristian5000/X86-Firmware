@@ -656,6 +656,11 @@ handle_1010(struct bregs *regs)
         handle_1010XX(regs);
         return;
     }
+    // Only DAC services need the normal Cirrus LUT and HDR guard.
+    int dac = regs->al == 0x10 || regs->al == 0x12 ||
+        regs->al == 0x15 || regs->al == 0x17 || regs->al == 0x18 ||
+        regs->al == 0x19 || regs->al == 0x1b;
+    int saved = CONFIG_VGA_CIRRUS && dac ? clext_dac_begin() : 0;
     switch (regs->al) {
     case 0x00: handle_101000(regs); break;
     case 0x01: handle_101001(regs); break;
@@ -675,6 +680,8 @@ handle_1010(struct bregs *regs)
     case 0x1b: handle_10101b(regs); break;
     default:   handle_1010XX(regs); break;
     }
+    if (CONFIG_VGA_CIRRUS && dac)
+        clext_dac_end(saved);
 }
 
 
