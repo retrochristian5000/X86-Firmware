@@ -14,15 +14,25 @@ def main():
     parser.add_argument("--bios", required=True, type=Path)
     parser.add_argument("--assembler", default="as")
     parser.add_argument("--linker", default="ld")
+    parser.add_argument("--dos-high", action="store_true",
+                        help="execute a real-mode HMA routine across BIOS calls")
+    parser.add_argument("--expect-boot-a20-off", action="store_true",
+                        help="require a BIOS built with DISABLE_A20")
     args = parser.parse_args()
-    source = Path(__file__).with_suffix(".S").resolve()
+    if args.expect_boot_a20_off and not args.dos_high:
+        parser.error("--expect-boot-a20-off requires --dos-high")
+    source = Path(__file__).with_name(
+        "test-dos-high.S" if args.dos_high else "test-a20-hma.S").resolve()
     qemu = args.qemu.resolve(strict=True)
     bios = args.bios.resolve(strict=True)
 
     with tempfile.TemporaryDirectory(prefix="a20-hma-test-") as tmp:
         obj = Path(tmp) / "test.o"
         disk = Path(tmp) / "test.img"
-        subprocess.run([args.assembler, "--32", "-o", str(obj), str(source)],
+        asm_args = [args.assembler, "--32", "--fatal-warnings"]
+        if args.expect_boot_a20_off:
+            asm_args += ["--defsym", "EXPECT_BOOT_A20_OFF=1"]
+        subprocess.run(asm_args + ["-o", str(obj), str(source)],
                        check=True, timeout=30)
         subprocess.run([args.linker, "-m", "elf_i386", "-Ttext", "0x7c00",
                         "--oformat", "binary", "-o", str(disk), str(obj)],
@@ -45,7 +55,10 @@ def main():
         )
     if result.returncode != 0x21:
         raise SystemExit(f"A20/HMA BIOS test failed: {result.returncode}")
-    print("BIOS A20/HMA and extended-memory block move checks passed")
+    if args.dos_high:
+        print("DOS-style HMA execution and BIOS return checks passed")
+    else:
+        print("BIOS A20/HMA and extended-memory block move checks passed")
     return 0
 
 

@@ -8,6 +8,7 @@
 #include "bregs.h" // CR0_PE
 #include "fw/paravirt.h" // PORT_SMI_CMD
 #include "hw/rtc.h" // rtc_use
+#include "hw/ps2port.h" // i8042_disable_a20
 #include "list.h" // hlist_node
 #include "malloc.h" // free
 #include "output.h" // dprintf
@@ -27,6 +28,7 @@ struct {
     u8 method;
     u8 cmosindex;
     u8 a20;
+    u8 boot_disable_a20;
     u16 ss, fs, gs;
     u32 cr0;
     struct descloc_s gdt;
@@ -76,6 +78,17 @@ call32_prep(u8 method)
     return 0;
 }
 
+// Apply an explicit boot policy once; ordinary returns preserve the fast latch.
+static void
+call32_restore_a20(void)
+{
+    u8 boot_disable = GET_LOW(Call16Data.boot_disable_a20);
+    SET_LOW(Call16Data.boot_disable_a20, 0);
+    if (CONFIG_QEMU && boot_disable)
+        i8042_disable_a20();
+    set_a20(GET_LOW(Call16Data.a20));
+}
+
 // Restore state backed up during call32
 static u8
 call32_post(void)
@@ -85,9 +98,7 @@ call32_post(void)
     SET_LOW(Call16Data.ss, 0);
 
     if (!CONFIG_CALL32_SMM || method != C16_SMM) {
-        // Restore a20
-        // Restore either saved latch state, not only the disabled case.
-        set_a20(GET_LOW(Call16Data.a20));
+        call32_restore_a20();
 
         // Restore gdt and fs/gs
         struct descloc_s gdt;
@@ -125,6 +136,7 @@ call16_override(int big)
         Call16Data.a20 = 1;
     } else {
         Call16Data.a20 = !CONFIG_DISABLE_A20;
+        Call16Data.boot_disable_a20 = CONFIG_DISABLE_A20;
     }
 }
 
