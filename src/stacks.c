@@ -462,6 +462,11 @@ void
 reset(void)
 {
     extern void reset_vector(void) __noreturn;
+    // A firmware-requested reboot is not a CMOS-directed CPU resume.
+    irq_disable();
+    rtc_write(CMOS_RESET_CODE, 0);
+    SET_BDA(jump, SEGOFF(0, 0));
+    SET_BDA(soft_reset_flag, BDA_WARM_BOOT);
     if (!MODE16)
         call16(0, 0, reset_vector);
     reset_vector();

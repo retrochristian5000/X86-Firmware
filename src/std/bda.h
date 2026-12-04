@@ -97,6 +97,9 @@ struct bios_data_area_s {
     u8 other_b0[5*16];
 } PACKED;
 
+// POST reset flag at 40:72.
+#define BDA_WARM_BOOT 0x1234
+
 // BDA floppy_recalibration_status bitdefs
 #define FRS_IRQ (1<<7)
 

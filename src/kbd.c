@@ -529,7 +529,6 @@ __process_key(u8 scancode)
         if ((GET_BDA(kbd_flag0) & (KF0_CTRLACTIVE|KF0_ALTACTIVE))
             == (KF0_CTRLACTIVE|KF0_ALTACTIVE) && !key_release) {
             // Ctrl+alt+del - reset machine.
-            SET_BDA(soft_reset_flag, 0x1234);
             reset();
         }
         break;

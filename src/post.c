@@ -83,6 +83,9 @@ bda_init(void)
     dprintf(3, "init bda\n");
 
     struct bios_data_area_s *bda = MAKE_FLATPTR(SEG_BDA, 0);
+    if (bda->soft_reset_flag == BDA_WARM_BOOT)
+        dprintf(1, "POST: BDA warm-boot request\n");
+    // Consume the flag and rebuild BIOS state even on warm boot.
     memset(bda, 0, sizeof(*bda));
 
     int esize = EBDA_SIZE_START;
