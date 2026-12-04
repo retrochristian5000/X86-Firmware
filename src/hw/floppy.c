@@ -207,6 +207,10 @@ floppy_dor_write(u8 val)
 {
     outb(val, PORT_FD_DOR);
     SET_LOW(FloppyDOR, val);
+    // BDA bits 0-3 mirror the motor outputs; bits 4-5 select the drive.
+    SET_BDA(floppy_motor_status, (GET_BDA(floppy_motor_status) & 0xc0)
+            | ((val & FLOPPY_DOR_MOTOR_MASK) >> 4)
+            | ((val & FLOPPY_DOR_DSEL_MASK) << 4));
 }
 
 static inline void
@@ -364,15 +368,16 @@ floppy_enable_controller(void)
 static int
 floppy_drive_select(u8 floppyid)
 {
+    // Keep the timer from stopping a motor during controller setup.
+    SET_BDA(floppy_motor_counter, 255);
     // Enable controller if it isn't running.
     if (!(floppy_dor_read() & FLOPPY_DOR_RESET)) {
         int ret = floppy_enable_controller();
-        if (ret)
+        if (ret) {
+            SET_BDA(floppy_motor_counter, FLOPPY_MOTOR_TICKS);
             return ret;
+        }
     }
-
-    // set the disk motor timeout value of INT 08 to the highest value
-    SET_BDA(floppy_motor_counter, 255);
 
     // Check if the motor is already running
     u8 motor_mask = FLOPPY_DOR_MOTOR_A << floppyid;
@@ -652,6 +657,8 @@ floppy_dma_cmd(struct disk_op_s *op, int count, int command, u8 *param)
 {
     // Setup DMA controller
     int isWrite = command != FC_READ;
+    SET_BDA(floppy_motor_status, (GET_BDA(floppy_motor_status) & 0x7f)
+            | (isWrite ? 0x80 : 0));
     int ret = dma_floppy((u32)op->buf_fl, count, isWrite);
     if (ret)
         return DISK_RET_EBOUNDARY;
