@@ -71,6 +71,7 @@ kbd_init(void)
 {
     dprintf(3, "init keyboard\n");
     SET_BDA(kbd_flag1, KF1_101KBD);
+    SET_BDA(break_flag, 0);
     kbd_ring_default();
     for (unsigned int i = 0; i < FIELD_SIZEOF(struct bios_data_area_s, kbd_buf); i++)
         SET_BDA(kbd_buf[i], 0);
@@ -440,10 +441,8 @@ kbd_set_flag(int key_release, u16 set_bit0, u8 set_bit1, u16 toggle_bit)
 }
 
 static void
-kbd_ctrl_break(int key_release)
+kbd_ctrl_break(void)
 {
-    if (!key_release)
-        return;
     // Clear keyboard buffer and place 0x0000 in buffer
     struct kbd_ring ring;
     kbd_ring_load(&ring);
@@ -451,12 +450,38 @@ kbd_ctrl_break(int key_release)
     SET_BDA(kbd_buf_head, ring.start);
     SET_BDA(kbd_buf_tail, kbd_ring_next(&ring, ring.start));
     // Set break flag
-    SET_BDA(break_flag, 0x80);
+    SET_BDA(break_flag, GET_BDA(break_flag) | BDA_BREAK_PENDING);
     // Generate int 0x1b
     struct bregs br;
     memset(&br, 0, sizeof(br));
     br.flags = F_IF;
     call16_int(0x1b, &br);
+}
+
+// Extended Ctrl+Pause emits E0 46/E0 C6; older keyboards use Ctrl+46.
+static void
+kbd_scroll_lock(int key_release, int extended)
+{
+    if (extended) {
+        if (!key_release)
+            kbd_ctrl_break();
+        return;
+    }
+
+    u16 flags = GET_BDA(kbd_flag0);
+    if (key_release) {
+        kbd_set_flag(1, KF0_SCROLL, 0, 0);
+        return;
+    }
+    // Ignore repeated make codes until the physical key is released.
+    if (flags & KF0_SCROLL)
+        return;
+    if (flags & KF0_CTRLACTIVE) {
+        kbd_set_flag(0, KF0_SCROLL, 0, 0);
+        kbd_ctrl_break();
+    } else {
+        kbd_set_flag(0, KF0_SCROLL, 0, KF0_SCROLLACTIVE);
+    }
 }
 
 static void
@@ -541,11 +566,7 @@ __process_key(u8 scancode)
         kbd_set_flag(key_release, KF0_NUM, 0, KF0_NUMACTIVE);
         return;
     case 0x46: /* Scroll Lock */
-        if (flags1 & KF1_LAST_E0) {
-            kbd_ctrl_break(key_release);
-            return;
-        }
-        kbd_set_flag(key_release, KF0_SCROLL, 0, KF0_SCROLLACTIVE);
+        kbd_scroll_lock(key_release, flags1 & KF1_LAST_E0);
         return;
 
     case 0x37: /* * */

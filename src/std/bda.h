@@ -97,6 +97,9 @@ struct bios_data_area_s {
     u8 other_b0[5*16];
 } PACKED;
 
+// BIOS keyboard break status at 40:71.
+#define BDA_BREAK_PENDING 0x80
+
 // POST reset flag at 40:72.
 #define BDA_WARM_BOOT 0x1234
 

@@ -9,7 +9,11 @@ import tempfile
 root = Path(__file__).resolve().parents[1]
 kbd = (root / "src/kbd.c").read_text()
 ring = kbd[kbd.index("#define KBD_BUF_START"):kbd.index("static int\nkbd_command")]
-ctrl = kbd[kbd.index("static void\nkbd_ctrl_break"):kbd.index("static void\nkbd_sysreq")]
+ctrl = kbd[kbd.index("static void\nkbd_set_flag"):kbd.index("static void\nkbd_sysreq")]
+bda = (root / "src/std/bda.h").read_text()
+defines = "\n".join(line for line in bda.splitlines()
+                    if line.startswith(("#define KF0_", "#define KF1_",
+                                        "#define BDA_BREAK_PENDING ")))
 stub = r"""
 #include <assert.h>
 #include <stddef.h>
@@ -18,14 +22,20 @@ stub = r"""
 typedef uint8_t u8;
 typedef uint16_t u16;
 struct bios_data_area_s {
-    u8 prefix[0x1a];
+    u8 prefix[0x17];
+    u16 kbd_flag0;
+    u8 alt_keypad;
     u16 kbd_buf_head, kbd_buf_tail;
     u8 kbd_buf[32];
-    u8 pad[0x80 - 0x3e];
+    u8 pad[0x71 - 0x3e], break_flag;
+    u16 soft_reset_flag;
+    u8 pad1[0x80 - 0x74];
     u16 kbd_buf_start_offset, kbd_buf_end_offset;
-    u8 pad2[0x96 - 0x84], kbd_flag1, break_flag;
-    u8 rest[0x100 - 0x98];
-};
+    u8 pad2[0x96 - 0x84], kbd_flag1;
+    u8 rest[0x100 - 0x97];
+} __attribute__((packed));
+_Static_assert(offsetof(struct bios_data_area_s, break_flag) == 0x71, "BDA");
+_Static_assert(offsetof(struct bios_data_area_s, kbd_buf_head) == 0x1a, "BDA");
 static union {
     struct bios_data_area_s bda;
     u16 words[32768];
@@ -35,7 +45,6 @@ static union {
 #define FIELD_SIZEOF(type, field) sizeof(((type *)0)->field)
 #define GET_FARVAR(seg, var) (memory.words[(uintptr_t)&(var) / 2])
 #define SET_FARVAR(seg, var, val) (GET_FARVAR(seg, var) = (val))
-#define KF1_101KBD 0x10
 #define F_ZF 0x40
 #define F_IF 0x200
 #define dprintf(...) ((void)0)
@@ -46,6 +55,9 @@ static int breaks;
 static void call16_int(int n, struct bregs *r)
 {
     assert(n == 0x1b && r->flags == F_IF);
+    assert(GET_BDA(break_flag) & BDA_BREAK_PENDING);
+    assert(GET_BDA(kbd_buf_head) != GET_BDA(kbd_buf_tail));
+    assert(memory.words[GET_BDA(kbd_buf_head) / 2] == 0);
     breaks++;
 }
 """
@@ -98,7 +110,7 @@ int main(void)
         dequeue_key(&r, 0, 1);
         assert(r.flags & F_ZF);
         geometry(bad[i][0], bad[i][1], bad[i][2], bad[i][3]);
-        kbd_ctrl_break(1);
+        kbd_ctrl_break();
         read_key(0);
     }
     geometry(0x200, 0x208, 0x206, 0x206);
@@ -109,9 +121,48 @@ int main(void)
     assert(enqueue_key(0x3062));
     assert(GET_BDA(kbd_buf_start_offset) == 0x200);
     read_key(0x3062);
-    kbd_ctrl_break(1);
+    kbd_ctrl_break();
     read_key(0);
     assert(breaks == 9);
+
+    // Warm initialization clears the sticky break status.
+    kbd_init();
+    assert(GET_BDA(break_flag) == 0);
+    SET_BDA(kbd_flag0, 0);
+    SET_BDA(soft_reset_flag, 0x1234);
+    assert(enqueue_key(0x1e61));
+    kbd_scroll_lock(0, 0);
+    kbd_scroll_lock(0, 0);
+    assert(GET_BDA(kbd_flag0) & KF0_SCROLLACTIVE);
+    kbd_scroll_lock(1, 0);
+    assert(breaks == 9 && GET_BDA(break_flag) == 0);
+    read_key(0x1e61);
+
+    // Extended make fires once; release does not flush new input.
+    SET_BDA(break_flag, 0x15);
+    assert(enqueue_key(0x3062));
+    kbd_scroll_lock(0, 1);
+    assert(breaks == 10 && GET_BDA(break_flag) == 0x95);
+    read_key(0);
+    assert(enqueue_key(0x2e63));
+    kbd_scroll_lock(1, 1);
+    assert(breaks == 10);
+    read_key(0x2e63);
+    assert(GET_BDA(break_flag) == 0x95);
+
+    // Legacy Ctrl+Scroll Lock is not a lock toggle or typematic break.
+    SET_BDA(kbd_flag0, KF0_CTRLACTIVE | KF0_SCROLLACTIVE);
+    kbd_scroll_lock(0, 0);
+    assert(breaks == 11);
+    kbd_scroll_lock(0, 0);
+    assert(breaks == 11);
+    read_key(0);
+    SET_BDA(kbd_flag0, GET_BDA(kbd_flag0) & ~KF0_CTRLACTIVE);
+    kbd_scroll_lock(1, 0);
+    assert(GET_BDA(kbd_flag0) == KF0_SCROLLACTIVE);
+    assert(GET_BDA(soft_reset_flag) == 0x1234);
+    kbd_init();
+    assert(GET_BDA(break_flag) == 0);
     return 0;
 }
 """
@@ -121,7 +172,7 @@ if not cc:
 with tempfile.TemporaryDirectory(prefix="seabios-kbd-ring-") as tmp:
     source = Path(tmp) / "test.c"
     binary = Path(tmp) / "test"
-    source.write_text(stub + ring + ctrl + checks)
+    source.write_text(defines + "\n" + stub + ring + ctrl + checks)
     # Firmware offsets are 16-bit integers; the host pointer is wider.
     subprocess.run([cc, "-std=gnu11", "-Wall", "-Wextra", "-Werror",
                     "-Wno-int-to-pointer-cast", str(source), "-o", str(binary)],
