@@ -80,6 +80,14 @@ fill:
     jne fail
     call check_a20_off
 
+    /* A short source limit and a read-only destination must fail safely. */
+    movw $0, gdt+16
+    call reject_move
+    movw $0xffff, gdt+16
+    movb $0x91, gdt+29
+    call reject_move
+    movb $0x93, gdt+29
+
     /* Detect accidental writes to the A20-masked alias. */
     movw $0x1000, %ax
     movw %ax, %es
@@ -124,6 +132,18 @@ finish:
     outb %al, %dx
     cli
     hlt
+
+reject_move:
+    xorw %ax, %ax
+    movw %ax, %es
+    movw $gdt, %si
+    movw $1, %cx
+    movw $0x8700, %ax
+    int $0x15
+    jnc fail
+    cmpb $2, %ah
+    jne fail
+    jmp check_a20_off
 
 copy_block:
     xorw %ax, %ax

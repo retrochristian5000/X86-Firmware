@@ -79,6 +79,24 @@ gdt_desc_base(u64 desc)
         | ((desc >> 32) & 0xff000000);
 }
 
+// Validate an ordinary, upward-growing data descriptor for a BIOS move.
+static int
+move_desc_valid(u64 desc, u32 bytes, int write)
+{
+    u8 access = desc >> 40;
+    // Present, code/data, data segment, not expand-down.
+    if ((access & 0x9c) != 0x90 || (write && !(access & 2)))
+        return 0;
+
+    u32 limit = (desc & 0xffff) | ((desc >> 32) & 0xf0000);
+    if (desc & GDT_G)
+        limit = (limit << 12) | 0xfff;
+
+    // Check the last byte without wrapping either the limit or base.
+    return bytes && bytes - 1 <= limit
+        && (u64)gdt_desc_base(desc) + bytes <= 0x100000000ull;
+}
+
 static void
 handle_1587(struct bregs *regs)
 {
@@ -87,13 +105,17 @@ handle_1587(struct bregs *regs)
         set_code_invalid_silent(regs, 0x02);
         return;
     }
-
-    // +++ should probably have descriptor checks
-    // +++ should have exception handlers
+    if (!regs->cx) {
+        set_code_success(regs);
+        return;
+    }
+    // The complete six-entry table must fit in the caller's segment.
+    if (regs->si > 0x10000u - 6 * sizeof(u64)) {
+        set_code_invalid_silent(regs, 0x02);
+        return;
+    }
 
     u8 prev_a20_enable = set_a20(1); // enable A20 line
-
-    // source == destination ???
 
     // ES:SI points to descriptor table
     // offset   use     initially  comments
@@ -104,8 +126,6 @@ handle_1587(struct bregs *regs)
     // 18..1f   dest    dddddddd   destination of data
     // 20..27   CS      zeros      filled in by BIOS
     // 28..2f   SS      zeros      filled in by BIOS
-
-// check for access rights of source & dest here
 
     u64 *gdt_far = (void*)(regs->si + 0);
     u16 gdt_seg = regs->es;
@@ -123,6 +143,15 @@ handle_1587(struct bregs *regs)
         dprintf(3, "Compaq ROM replacement control via int15/87\n");
         set_a20(prev_a20_enable);
         set_code_success(regs);
+        return;
+    }
+
+    u64 src_desc = GET_FARVAR(gdt_seg, gdt_far[2]);
+    u32 bytes = (u32)regs->cx * 2;
+    if (!move_desc_valid(src_desc, bytes, 0)
+        || !move_desc_valid(dst_desc, bytes, 1)) {
+        set_a20(prev_a20_enable);
+        set_code_invalid_silent(regs, 0x02);
         return;
     }
 
