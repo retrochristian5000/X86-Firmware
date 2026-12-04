@@ -45,7 +45,7 @@ def main():
         )
     if result.returncode != 0x21:
         raise SystemExit(f"A20/HMA BIOS test failed: {result.returncode}")
-    print("BIOS A20 status and HMA aliasing checks passed")
+    print("BIOS A20/HMA and extended-memory block move checks passed")
     return 0
 
 

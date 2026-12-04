@@ -55,6 +55,66 @@ start:
     jne fail
     cmpw $0x5678, 0x7000
     jne fail
+    /* Fill a 64 KiB source with distinct words. */
+    movw $0x2000, %ax
+    movw %ax, %es
+    xorw %di, %di
+    movw $0x8000, %cx
+    movw $0x1234, %ax
+fill:
+    stosw
+    incw %ax
+    loop fill
+
+    movw $0x2400, %ax
+    int $0x15
+    jc fail
+    xorw %ax, %ax
+    movw %ax, %es
+    movw $gdt, %si
+    movw $0x8001, %cx
+    movw $0x8700, %ax
+    int $0x15
+    jnc fail
+    cmpb $2, %ah
+    jne fail
+    call check_a20_off
+
+    /* Detect accidental writes to the A20-masked alias. */
+    movw $0x1000, %ax
+    movw %ax, %es
+    movw $0xdead, %es:0
+
+    /* Copy the maximum legal count above 1 MiB, then back. */
+    movw $0x8000, %cx
+    call copy_block
+    movw $0x1000, %ax
+    movw %ax, %es
+    cmpw $0xdead, %es:0
+    jne fail
+    movb $0x11, gdt+20
+    movb $0x03, gdt+28
+    movw $0x8000, %cx
+    call copy_block
+    movw $0x3000, %ax
+    movw %ax, %es
+    xorw %di, %di
+    movw $0x8000, %cx
+    movw $0x1234, %ax
+verify:
+    scasw
+    jne fail
+    incw %ax
+    loop verify
+
+    /* Exercise the odd-word copy path. */
+    movw $0, %es:0
+    movw $1, %cx
+    call copy_block
+    movw $0x3000, %ax
+    movw %ax, %es
+    cmpw $0x1234, %es:0
+    jne fail
     movb $0x10, %al
     jmp finish
 fail:
@@ -64,5 +124,28 @@ finish:
     outb %al, %dx
     cli
     hlt
+
+copy_block:
+    xorw %ax, %ax
+    movw %ax, %es
+    movw $gdt, %si
+    movw $0x8700, %ax
+    int $0x15
+    jc fail
+    testb %ah, %ah
+    jnz fail
+check_a20_off:
+    movw $0x2402, %ax
+    int $0x15
+    jc fail
+    testw %ax, %ax
+    jnz fail
+    ret
+
+.align 8
+gdt:
+    .quad 0, 0
+    .quad 0x000093020000ffff, 0x000093110000ffff
+    .quad 0, 0
 .org 510
 .word 0xaa55

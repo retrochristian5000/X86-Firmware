@@ -82,12 +82,17 @@ gdt_desc_base(u64 desc)
 static void
 handle_1587(struct bregs *regs)
 {
+    // INT 15h/87h accepts at most 64 KiB (8000h words).
+    if (regs->cx > 0x8000) {
+        set_code_invalid_silent(regs, 0x02);
+        return;
+    }
+
     // +++ should probably have descriptor checks
     // +++ should have exception handlers
 
     u8 prev_a20_enable = set_a20(1); // enable A20 line
 
-    // 128K max of transfer on 386+ ???
     // source == destination ???
 
     // ES:SI points to descriptor table
@@ -155,7 +160,8 @@ handle_1587(struct bregs *regs)
         "  movw $(3<<3), %%ax\n" // 3rd descriptor in table, TI=GDT, RPL=00
         "  movw %%ax, %%es\n"
 
-        // memcpy CX words using 32bit memcpy if applicable
+        // Copy forward using 32-bit transfers when possible.
+        "  cld\n"
         "  testw $1, %%cx\n"
         "  jnz 3f\n"
         "  shrw $1, %%cx\n"
@@ -184,9 +190,10 @@ handle_1587(struct bregs *regs)
         // Restore %ds (from %ss)
         "  movw %%ss, %%ax\n"
         "  movw %%ax, %%ds\n"
-        : "+a" (gdt_far), "+c"(count), "+m" (__segment_ES)
-        : "S" (si), "D" (di)
-        : "cc");
+        : "+a" (gdt_far), "+c"(count), "+m" (__segment_ES),
+          "+S" (si), "+D" (di)
+        :
+        : "cc", "memory");
 
     set_a20(prev_a20_enable);
 
