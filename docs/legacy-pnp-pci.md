@@ -171,3 +171,28 @@ Run `scripts/test-pci-routing.py --qemu QEMU --bios BIOS --vga-identity`
 against the matching built ROMs. The boot test checks PCI BIOS device
 and class searches, the absence of a second match, the INT 10h vector's
 resident PCI ROM identity, and the lack of a separate PnP ROM header.
+
+### Cirrus DAC state save/restore
+
+The VGA DAC state block contains the normal 256-entry RGB palette,
+not the separate cursor LUT. CL-GD5446 TRM section 8.9 defines SR12[1]
+as the cursor palette access selector. SeaVGABIOS now temporarily selects
+the normal LUT for INT 10h 1Ch/VBE 4F04h DAC save and restore and returns
+the selector, sequencer unlock state and index to their prior policy.
+Size-only queries do not touch the registers. The standard DAC restore
+writes the palette before the pixel mask, so pending hidden-DAC access
+cannot redirect the mask write on GD5446. The state block layout is
+unchanged. The read-address and partial RGB access phase remain outside
+this repair: the GD5446 read address is write-only and the current QEMU
+3C8h read reports the write index, so an exact read-mode resume cannot be
+inferred from the existing state block.
+
+Run scripts/test-cirrus-palette.py with --dac-state and the matching
+QEMU, system BIOS and Cirrus VGA ROM arguments. This independent boot
+sector checks normal blue and cursor magenta entries, mask restoration,
+SR12 selection and hidden DAC isolation. It does not reproduce AOL or
+prove Windows uses these BIOS calls during the color fault.
+
+Reference: CL-GD5446 Technical Reference Manual (November 1996),
+sections 4.9-4.13, 8.9 and 8.37:
+https://bitsavers.org/components/cirrusLogic/_dataSheets/385446-002_CL-GD5446_Technical_Reference_199611.pdf

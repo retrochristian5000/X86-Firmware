@@ -525,8 +525,10 @@ stdvga_save_dac_state(u16 seg, struct saveDACcolors *info)
 static void
 stdvga_restore_dac_state(u16 seg, struct saveDACcolors *info)
 {
-    stdvga_pelmask_write(GET_FARVAR(seg, info->pelmask));
+    // Address/data accesses cancel a pending Cirrus hidden-DAC unlock.
+    // Restore the mask only after the palette transaction.
     stdvga_dac_write_many(seg, info->dac, 0, 256);
+    stdvga_pelmask_write(GET_FARVAR(seg, info->pelmask));
     outb(GET_FARVAR(seg, info->peladdr), VGAREG_DAC_WRITE_ADDRESS);
 }
 

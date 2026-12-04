@@ -15,8 +15,11 @@ def main():
     parser.add_argument("--vgabios", required=True, type=Path)
     parser.add_argument("--assembler", default="as")
     parser.add_argument("--linker", default="ld")
+    parser.add_argument("--dac-state", action="store_true",
+                        help="test INT 10h DAC state save/restore instead")
     args = parser.parse_args()
-    source = Path(__file__).with_suffix(".S").resolve()
+    source = (Path(__file__).with_name("test-cirrus-dac-state.S")
+              if args.dac_state else Path(__file__).with_suffix(".S")).resolve()
 
     with tempfile.TemporaryDirectory(prefix="cirrus-palette-test-") as tmp:
         obj = Path(tmp) / "test.o"
@@ -44,11 +47,13 @@ def main():
             check=False, timeout=60,
         )
     if result.returncode == 0x21:
-        print("GD5446B palette, DDC2B and legacy VGA switchback tests passed")
+        print("GD5446B DAC state test passed" if args.dac_state else
+              "GD5446B palette, DDC2B and legacy VGA switchback tests passed")
         return 0
     failures = {0x41: "hidden DAC mode", 0x43: "palette preservation",
                 0x45: "grayscale summing", 0x47: "DDC2B EDID",
-                0x49: "legacy VGA MMIO switchback"}
+                0x49: "legacy VGA MMIO switchback",
+                0x4b: "DAC state save/restore or cursor LUT isolation"}
     raise SystemExit(f"Cirrus palette test failed: "
                      f"{failures.get(result.returncode, result.returncode)}")
 

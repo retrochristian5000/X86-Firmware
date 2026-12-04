@@ -395,7 +395,36 @@ clext_save_restore(int cmd, u16 seg, void *data)
 {
     if (cmd & SR_REGISTERS)
         return -1;
-    return stdvga_save_restore(cmd, seg, data);
+    if (!(cmd & SR_DAC) || !(cmd & (SR_SAVE | SR_RESTORE)))
+        return stdvga_save_restore(cmd, seg, data);
+
+    // TRM 8.9: SR12[1] redirects DAC accesses to the cursor LUT.
+    // A VGA DAC state buffer describes the ordinary 256-color LUT.
+    u8 seqindex = inb(VGAREG_SEQU_ADDRESS);
+    u16 crtc = stdvga_get_crtc();
+    u8 crindex = inb(crtc);
+    u8 lock = stdvga_sequ_read(0x06);
+    stdvga_sequ_write(0x06, 0x12);
+    int gd5446 = (stdvga_crtc_read(crtc, 0x27) & 0xfc) == 0xb8;
+    outb(crindex, crtc);
+    u8 cursor = 0;
+    if (gd5446) {
+        cursor = stdvga_sequ_read(0x12);
+        stdvga_sequ_write(0x12, cursor & ~2);
+    }
+    stdvga_sequ_write(0x06, lock);
+    outb(seqindex, VGAREG_SEQU_ADDRESS);
+
+    int ret = stdvga_save_restore(cmd, seg, data);
+    if (gd5446) {
+        // A combined hardware restore may have selected a different index.
+        seqindex = inb(VGAREG_SEQU_ADDRESS);
+        stdvga_sequ_write(0x06, 0x12);
+        stdvga_sequ_write(0x12, cursor);
+        stdvga_sequ_write(0x06, lock);
+        outb(seqindex, VGAREG_SEQU_ADDRESS);
+    }
+    return ret;
 }
 
 
