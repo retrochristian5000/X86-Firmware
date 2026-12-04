@@ -9,6 +9,7 @@
 #include "bregs.h" // struct bregs
 #include "e820map.h" // E820_RAM
 #include "hw/pic.h" // pic_reset
+#include "hw/ps2port.h" // i8042_disable_a20
 #include "legacy-memory.h" // legacy_88_kib
 #include "malloc.h" // LegacyExtendedRam
 #include "output.h" // debug_enter
@@ -16,10 +17,40 @@
 #include "util.h" // handle_1553
 #include "x86.h" // set_a20
 
+// Port 92 reflects only its own enable, not the combined CPU signal.
+static u8
+bios_a20_enabled(void)
+{
+    if (!CONFIG_QEMU)
+        return get_a20();
+
+    // Probe an HMA alias without writing to extended memory. Preserve the
+    // conventional-memory word and prevent interrupts during the probe.
+    u32 flags = save_flags();
+    irq_disable();
+    u16 *low = (void*)0x500;
+    u16 *high = (void*)0x510;
+    u16 saved = GET_FARVAR(0, *low);
+    u16 sample = GET_FARVAR(0xffff, *high);
+    SET_FARVAR(0, *low, (u16)~sample);
+    u16 result = GET_FARVAR(0xffff, *high);
+    SET_FARVAR(0, *low, saved);
+    restore_flags(flags);
+    return result == sample;
+}
+
 static void
 handle_152400(struct bregs *regs)
 {
     set_a20(0);
+    // The keyboard controller may still hold the combined gate open.
+    if (CONFIG_QEMU && bios_a20_enabled()) {
+        i8042_disable_a20();
+        if (bios_a20_enabled()) {
+            set_code_invalid_silent(regs, RET_EUNSUPPORTED);
+            return;
+        }
+    }
     set_code_success(regs);
 }
 
@@ -27,13 +58,17 @@ static void
 handle_152401(struct bregs *regs)
 {
     set_a20(1);
+    if (CONFIG_QEMU && !bios_a20_enabled()) {
+        set_code_invalid_silent(regs, RET_EUNSUPPORTED);
+        return;
+    }
     set_code_success(regs);
 }
 
 static void
 handle_152402(struct bregs *regs)
 {
-    regs->al = get_a20();
+    regs->al = bios_a20_enabled();
     set_code_success(regs);
 }
 

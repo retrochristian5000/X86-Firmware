@@ -114,6 +114,18 @@ i8042_command(int command, u8 *param)
     return ret;
 }
 
+// Direct A20 command has no response byte; do not drain keyboard data.
+void
+i8042_disable_a20(void)
+{
+    if (!CONFIG_PS2PORT)
+        return;
+    if (i8042_command(I8042_CMD_A20_DISABLE, NULL))
+        return;
+    // Wait for the controller to accept the command before probing A20.
+    i8042_wait_write();
+}
+
 static int
 i8042_kbd_write(u8 c)
 {

@@ -55,6 +55,24 @@ start:
     jne fail
     cmpw $0x5678, 0x7000
     jne fail
+
+    /* Fast latch low, keyboard latch high: BIOS must report actual A20. */
+    movb $0xdf, %al
+    outb %al, $0x64
+    inb $0x92, %al
+    andb $0xfc, %al
+    outb %al, $0x92
+    movw $0x2402, %ax
+    int $0x15
+    jc fail
+    cmpw $1, %ax
+    jne fail
+    movw $0x2400, %ax
+    int $0x15
+    jc fail
+    call check_a20_off
+    cmpw $0x5678, %es:0x7010
+    jne fail
     /* Fill a 64 KiB source with distinct words. */
     movw $0x2000, %ax
     movw %ax, %es

@@ -11,6 +11,7 @@
 #define I8042_CMD_CTL_RCTR      0x0120
 #define I8042_CMD_CTL_WCTR      0x1060
 #define I8042_CMD_CTL_TEST      0x01aa
+#define I8042_CMD_A20_DISABLE   0x00dd
 
 #define I8042_CMD_KBD_TEST      0x01ab
 #define I8042_CMD_KBD_DISABLE   0x00ad
@@ -59,6 +60,7 @@
 
 // ps2port.c
 void i8042_reboot(void);
+void i8042_disable_a20(void);
 void i8042_resume_flush(void);
 int ps2_kbd_command(int command, u8 *param);
 int ps2_mouse_command(int command, u8 *param);
