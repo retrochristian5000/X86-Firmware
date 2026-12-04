@@ -360,9 +360,9 @@ floppy_enable_controller(void)
     return DISK_RET_SUCCESS;
 }
 
-// Activate a drive and send a command to it.
+// Select the requested drive and start its motor before reading DIR.
 static int
-floppy_drive_pio(u8 floppyid, int command, u8 *param)
+floppy_drive_select(u8 floppyid)
 {
     // Enable controller if it isn't running.
     if (!(floppy_dor_read() & FLOPPY_DOR_RESET)) {
@@ -385,8 +385,17 @@ floppy_drive_pio(u8 floppyid, int command, u8 *param)
     if (!motor_already_running && !CONFIG_QEMU)
         msleep(FLOPPY_STARTUP_TIME * 125);
 
-    // Send command.
-    int ret = floppy_pio(command, param);
+    return DISK_RET_SUCCESS;
+}
+
+static int
+floppy_drive_pio(u8 floppyid, int command, u8 *param)
+{
+    int ret = floppy_drive_select(floppyid);
+    if (ret)
+        return ret;
+
+    ret = floppy_pio(command, param);
     SET_BDA(floppy_motor_counter, FLOPPY_MOTOR_TICKS); // reset motor timeout
     if (ret)
         return ret;
@@ -552,6 +561,20 @@ static int
 floppy_prep(struct drive_s *drive_gf, u8 cylinder)
 {
     u8 floppyid = GET_GLOBALFLAT(drive_gf->cntl_id);
+
+    // Do not trust cached media parameters across diskette swaps.
+    if (floppy_has_changeline(GET_GLOBALFLAT(drive_gf->floppy_type))) {
+        int ret = floppy_drive_select(floppyid);
+        if (ret)
+            return ret;
+        SET_BDA(floppy_motor_counter, FLOPPY_MOTOR_TICKS);
+        if (inb(PORT_FD_DIR) & FLOPPY_DIR_DSKCHG) {
+            SET_BDA(floppy_media_state[floppyid], 0);
+            SET_BDA(floppy_recalibration_status,
+                    GET_BDA(floppy_recalibration_status) & ~(1 << floppyid));
+        }
+    }
+
     if (!(GET_BDA(floppy_recalibration_status) & (1<<floppyid)) ||
         !(GET_BDA(floppy_media_state[floppyid]) & FMS_MEDIA_DRIVE_ESTABLISHED)) {
         // Recalibrate drive.
