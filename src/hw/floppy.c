@@ -729,8 +729,11 @@ floppy_read(struct disk_op_s *op)
     if (ret)
         return ret;
 
-    // send read-normal-data command to controller
+    // CCR is shared by all drives; restore this drive's sensed rate.
     u8 floppyid = GET_GLOBALFLAT(op->drive_fl->cntl_id);
+    outb(GET_BDA(floppy_media_state[floppyid]) >> 6, PORT_FD_DIR);
+
+    // send read-normal-data command to controller
     u8 param[8];
     param[0] = (chs.head << 2) | floppyid; // HD DR1 DR2
     param[1] = chs.cylinder;
