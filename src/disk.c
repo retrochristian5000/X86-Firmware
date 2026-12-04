@@ -378,8 +378,12 @@ disk_1315(struct bregs *regs, struct drive_s *drive_fl)
 {
     disk_ret(regs, DISK_RET_SUCCESS);
     if (regs->dl < EXTSTART_HD || regs->dl >= EXTSTART_CD) {
-        // Floppy or cdrom
+        // Only physical floppy drives can report the FDC change line.
         regs->ah = 1;
+        if (regs->dl < EXTSTART_HD
+            && GET_FLATPTR(drive_fl->type) == DTYPE_FLOPPY
+            && floppy_has_changeline(GET_FLATPTR(drive_fl->floppy_type)))
+            regs->ah = 2;
         return;
     }
     // Hard drive
@@ -403,7 +407,16 @@ disk_1316(struct bregs *regs, struct drive_s *drive_fl)
         disk_ret(regs, DISK_RET_EPARAM);
         return;
     }
-    disk_ret(regs, DISK_RET_ECHANGED);
+    if (GET_FLATPTR(drive_fl->type) != DTYPE_FLOPPY) {
+        disk_ret(regs, DISK_RET_ECHANGED);
+        return;
+    }
+
+    struct disk_op_s dop = { };
+    dop.drive_fl = drive_fl;
+    dop.command = CMD_MEDIACHANGE;
+    int status = send_disk_op(&dop);
+    disk_ret(regs, status);
 }
 
 // IBM/MS installation check

@@ -182,6 +182,7 @@ extern struct floppy_ext_dbt_s diskette_param_table2;
 void floppy_setup(void);
 struct drive_s *init_floppy(int floppyid, int ftype);
 int find_floppy_type(u32 size);
+int floppy_has_changeline(u8 ftype);
 int floppy_process_op(struct disk_op_s *op);
 void floppy_tick(void);
 

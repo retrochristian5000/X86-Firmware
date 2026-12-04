@@ -472,7 +472,7 @@ floppy_drive_readid(u8 floppyid, u8 data_rate, u8 head)
 // Only the 1.2MB 5.25" drive and the 3.5" drives have a disk change line.  On
 // the older 5.25" types the pin is not driven and reads back as a permanent
 // "changed".
-static int
+int
 floppy_has_changeline(u8 ftype)
 {
     return ftype >= 2 && ftype <= 5;
@@ -554,6 +554,36 @@ floppy_media_sense(struct drive_s *drive_gf)
     SET_BDA(floppy_media_state[floppyid], fms);
 
     return DISK_RET_SUCCESS;
+}
+
+// INT 13h/16h: report a change once, but leave the media cache invalid.
+static int
+floppy_media_change(struct disk_op_s *op)
+{
+    struct drive_s *drive_gf = op->drive_fl;
+    u8 floppyid = GET_GLOBALFLAT(drive_gf->cntl_id);
+    if (!floppy_has_changeline(GET_GLOBALFLAT(drive_gf->floppy_type)))
+        return DISK_RET_ECHANGED;
+
+    int ret = floppy_drive_select(floppyid);
+    if (ret)
+        return ret;
+    SET_BDA(floppy_motor_counter, FLOPPY_MOTOR_TICKS);
+    if (!(inb(PORT_FD_DIR) & FLOPPY_DIR_DSKCHG))
+        return DISK_RET_SUCCESS;
+
+    SET_BDA(floppy_media_state[floppyid], 0);
+    SET_BDA(floppy_recalibration_status,
+            GET_BDA(floppy_recalibration_status) & ~(1 << floppyid));
+
+    // A step with media present acknowledges the hardware change latch.
+    ret = floppy_drive_recal(floppyid);
+    if (!ret)
+        ret = floppy_check_media(drive_gf, floppyid);
+    // A later transfer must still re-sense the replacement medium.
+    SET_BDA(floppy_recalibration_status,
+            GET_BDA(floppy_recalibration_status) & ~(1 << floppyid));
+    return ret ? ret : DISK_RET_ECHANGED;
 }
 
 // Prepare a floppy for a data transfer.
@@ -778,6 +808,8 @@ floppy_process_op(struct disk_op_s *op)
     switch (op->command) {
     case CMD_RESET:
         return floppy_reset(op);
+    case CMD_MEDIACHANGE:
+        return floppy_media_change(op);
     case CMD_READ:
         return floppy_read(op);
     case CMD_WRITE:

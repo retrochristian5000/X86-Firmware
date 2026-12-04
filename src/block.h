@@ -31,6 +31,7 @@ struct disk_op_s {
 #define CMD_FORMAT  0x05
 #define CMD_SEEK    0x07
 #define CMD_ISREADY 0x10
+#define CMD_MEDIACHANGE 0x16
 #define CMD_SCSI    0x20
 
 
