@@ -15,39 +15,78 @@
 #include "string.h" // memset
 #include "util.h" // kbd_init
 
+#define KBD_BUF_START offsetof(struct bios_data_area_s, kbd_buf)
+#define KBD_BUF_END (KBD_BUF_START + FIELD_SIZEOF(struct bios_data_area_s, kbd_buf))
+
+struct kbd_ring {
+    u16 start, end, head, tail;
+};
+
+static void
+kbd_ring_default(void)
+{
+    SET_BDA(kbd_buf_start_offset, KBD_BUF_START);
+    SET_BDA(kbd_buf_end_offset, KBD_BUF_END);
+    SET_BDA(kbd_buf_head, KBD_BUF_START);
+    SET_BDA(kbd_buf_tail, KBD_BUF_START);
+}
+
+static void
+kbd_ring_load(struct kbd_ring *ring)
+{
+    ring->start = GET_BDA(kbd_buf_start_offset);
+    ring->end = GET_BDA(kbd_buf_end_offset);
+    ring->head = GET_BDA(kbd_buf_head);
+    ring->tail = GET_BDA(kbd_buf_tail);
+
+    // Allow relocated DOS buffers, but never overlap unrelated BDA fields.
+    if (((ring->start | ring->end) & 1)
+        || ring->start + 4 > ring->end
+        || !((ring->start >= KBD_BUF_START && ring->end <= KBD_BUF_END)
+             || ring->start >= sizeof(struct bios_data_area_s))) {
+        kbd_ring_default();
+        ring->start = ring->head = ring->tail = KBD_BUF_START;
+        ring->end = KBD_BUF_END;
+        return;
+    }
+
+    // Discard an invalid queue without discarding valid relocated bounds.
+    if (((ring->head | ring->tail) & 1)
+        || ring->head < ring->start || ring->head >= ring->end
+        || ring->tail < ring->start || ring->tail >= ring->end) {
+        ring->head = ring->tail = ring->start;
+        SET_BDA(kbd_buf_head, ring->head);
+        SET_BDA(kbd_buf_tail, ring->tail);
+    }
+}
+
+static u16
+kbd_ring_next(struct kbd_ring *ring, u16 offset)
+{
+    return offset + 2 >= ring->end ? ring->start : offset + 2;
+}
+
 void
 kbd_init(void)
 {
     dprintf(3, "init keyboard\n");
-    u16 x = offsetof(struct bios_data_area_s, kbd_buf);
     SET_BDA(kbd_flag1, KF1_101KBD);
-    SET_BDA(kbd_buf_head, x);
-    SET_BDA(kbd_buf_tail, x);
-    SET_BDA(kbd_buf_start_offset, x);
-
-    SET_BDA(kbd_buf_end_offset
-            , x + FIELD_SIZEOF(struct bios_data_area_s, kbd_buf));
+    kbd_ring_default();
+    for (unsigned int i = 0; i < FIELD_SIZEOF(struct bios_data_area_s, kbd_buf); i++)
+        SET_BDA(kbd_buf[i], 0);
 }
 
 u8
 enqueue_key(u16 keycode)
 {
-    u16 buffer_start = GET_BDA(kbd_buf_start_offset);
-    u16 buffer_end   = GET_BDA(kbd_buf_end_offset);
-
-    u16 buffer_head = GET_BDA(kbd_buf_head);
-    u16 buffer_tail = GET_BDA(kbd_buf_tail);
-
-    u16 temp_tail = buffer_tail;
-    buffer_tail += 2;
-    if (buffer_tail >= buffer_end)
-        buffer_tail = buffer_start;
-
-    if (buffer_tail == buffer_head)
+    struct kbd_ring ring;
+    kbd_ring_load(&ring);
+    u16 next = kbd_ring_next(&ring, ring.tail);
+    if (next == ring.head)
         return 0;
 
-    SET_FARVAR(SEG_BDA, *(u16*)(temp_tail+0), keycode);
-    SET_BDA(kbd_buf_tail, buffer_tail);
+    SET_FARVAR(SEG_BDA, *(u16*)(ring.tail+0), keycode);
+    SET_BDA(kbd_buf_tail, next);
     return 1;
 }
 
@@ -55,13 +94,11 @@ static void
 dequeue_key(struct bregs *regs, int incr, int extended)
 {
     yield();
-    u16 buffer_head;
-    u16 buffer_tail;
+    struct kbd_ring ring;
     for (;;) {
-        buffer_head = GET_BDA(kbd_buf_head);
-        buffer_tail = GET_BDA(kbd_buf_tail);
+        kbd_ring_load(&ring);
 
-        if (buffer_head != buffer_tail)
+        if (ring.head != ring.tail)
             break;
         if (!incr) {
             regs->flags |= F_ZF;
@@ -70,7 +107,7 @@ dequeue_key(struct bregs *regs, int incr, int extended)
         yield_toirq();
     }
 
-    u16 keycode = GET_FARVAR(SEG_BDA, *(u16*)(buffer_head+0));
+    u16 keycode = GET_FARVAR(SEG_BDA, *(u16*)(ring.head+0));
     u8 ascii = keycode & 0xff;
     if (!extended) {
         // Translate extended keys
@@ -95,13 +132,7 @@ dequeue_key(struct bregs *regs, int incr, int extended)
         regs->flags &= ~F_ZF;
         return;
     }
-    u16 buffer_start = GET_BDA(kbd_buf_start_offset);
-    u16 buffer_end   = GET_BDA(kbd_buf_end_offset);
-
-    buffer_head += 2;
-    if (buffer_head >= buffer_end)
-        buffer_head = buffer_start;
-    SET_BDA(kbd_buf_head, buffer_head);
+    SET_BDA(kbd_buf_head, kbd_ring_next(&ring, ring.head));
 }
 
 static int
@@ -414,10 +445,11 @@ kbd_ctrl_break(int key_release)
     if (!key_release)
         return;
     // Clear keyboard buffer and place 0x0000 in buffer
-    u16 buffer_start = GET_BDA(kbd_buf_start_offset);
-    SET_BDA(kbd_buf_head, buffer_start);
-    SET_BDA(kbd_buf_tail, buffer_start+2);
-    SET_FARVAR(SEG_BDA, *(u16*)(buffer_start+0), 0x0000);
+    struct kbd_ring ring;
+    kbd_ring_load(&ring);
+    SET_FARVAR(SEG_BDA, *(u16*)(ring.start+0), 0x0000);
+    SET_BDA(kbd_buf_head, ring.start);
+    SET_BDA(kbd_buf_tail, kbd_ring_next(&ring, ring.start));
     // Set break flag
     SET_BDA(break_flag, 0x80);
     // Generate int 0x1b
