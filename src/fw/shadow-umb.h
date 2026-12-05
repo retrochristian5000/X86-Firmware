@@ -27,6 +27,23 @@ shadow_copy_mask(const u8 *pam, u32 image_start, u32 image_end)
     return mask;
 }
 
+// At handoff the runtime marker should cover the entire writable PAM
+// block when possible. Move it only into free ROM space, and never
+// introduce a length that cannot be represented by the ROM size byte.
+// The allocation boundary itself does not move.
+static inline u32
+shadow_umb_marker_start(u32 rom_end, u32 runtime_start,
+                        u32 readonly_start, u32 bios_start)
+{
+    u32 block = runtime_start & ~(SHADOW_UMB_BLOCK - 1);
+
+    if (runtime_start < readonly_start && readonly_start <= bios_start &&
+        block >= SHADOW_WRITE_BASE && block >= rom_end &&
+        bios_start - block <= 255u * 512u)
+        return block;
+    return runtime_start;
+}
+
 // Each PAM nibble describes one 16 KiB segment. Preserve writable
 // runtime data even if a segment also contains immutable firmware;
 // the allocator's dummy option-ROM signature marks that shared area.

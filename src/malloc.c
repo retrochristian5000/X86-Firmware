@@ -7,6 +7,7 @@
 #include "biosvar.h" // GET_BDA
 #include "config.h" // BUILD_BIOS_ADDR
 #include "e820map.h" // struct e820entry
+#include "fw/shadow-umb.h" // shadow_umb_marker_start
 #include "legacy-memory.h" // legacy_contiguous_ram
 #include "list.h" // hlist_node
 #include "malloc.h" // _malloc
@@ -600,15 +601,20 @@ malloc_prepboot(void)
     if (base < RomEnd || base > BUILD_BIOS_ADDR)
         panic("Invalid option ROM range at boot handoff\n");
     memset((void*)RomEnd, 0, base-RomEnd);
+    u32 marker = base;
     if (CONFIG_MALLOC_UPPERMEMORY) {
+        if (CONFIG_QEMU)
+            marker = shadow_umb_marker_start(RomEnd, base,
+                                             SYMBOL(final_readonly_start),
+                                             BUILD_BIOS_ADDR);
         // Reserve runtime memory for legacy memory scanners. This is a
         // marker, not a device ROM: only OPROM_HEADER_RESERVE bytes belong
         // to it. A far return makes accidental INIT calls harmless.
         if (base < BUILD_BIOS_ADDR) {
-            struct rom_header *dummyrom = (void*)base;
+            struct rom_header *dummyrom = (void*)marker;
             memset(dummyrom, 0, OPROM_HEADER_RESERVE);
             dummyrom->signature = OPTION_ROM_SIGNATURE;
-            u32 size = (BUILD_BIOS_ADDR - base) / 512;
+            u32 size = (BUILD_BIOS_ADDR - marker) / 512;
             dummyrom->size = (size > 255) ? 255 : size;
             dummyrom->initVector[0] = 0xcb; // RETF
             // No image checksum: the described bytes include live data.
@@ -632,7 +638,10 @@ malloc_prepboot(void)
     }
     // F-segment space remains reserved BIOS memory, not DOS UMB space.
     dprintf(1, "Unused option ROM space: %x-%x (PAM policy applies)\n"
-            , RomEnd, base);
+            , RomEnd, marker);
+    if (marker != base)
+        dprintf(1, "Upper memory marker: %x (allocation boundary %x)\n",
+                marker, base);
 
     // Give back unused high ram.
     info = alloc_find_lowest(&ZoneHigh);

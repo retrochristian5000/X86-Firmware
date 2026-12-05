@@ -98,6 +98,34 @@ int main(void)
     CHECK(shadow_copy_mask(pam, 0xc1000, 0xc4000) == 1);
     CHECK(shadow_copy_mask(pam, 0xc4000, 0xc8000) == 2);
 
+    // Align the reservation marker with the first writable runtime PAM
+    // block without stealing resident ROM bytes or moving allocations.
+    CHECK(shadow_umb_marker_start(0xce000, 0xe5000, 0xec000,
+                                 0xf0000) == 0xe4000);
+    CHECK(shadow_umb_marker_start(0xe4800, 0xe5000, 0xec000,
+                                 0xf0000) == 0xe5000);
+    CHECK(shadow_umb_marker_start(0xce000, 0xe4000, 0xec000,
+                                 0xf0000) == 0xe4000);
+    CHECK(shadow_umb_marker_start(0xce000, 0xe5000, 0xe5000,
+                                 0xf0000) == 0xe5000);
+    // Moving to D0000 would overflow the one-byte sector count.
+    CHECK(shadow_umb_marker_start(0xc8000, 0xd0800, 0xec000,
+                                 0xf0000) == 0xd0800);
+    for (u32 base = 0xc0000; base < 0xec000; base += 2048) {
+        for (u32 used = 0xc0000; used <= base; used += 2048) {
+            u32 marker = shadow_umb_marker_start(used, base, 0xec000,
+                                                 0xf0000);
+            CHECK(used <= marker && marker <= base);
+            CHECK(!(marker & 2047));
+            if (marker != base) {
+                CHECK(!(marker & (SHADOW_UMB_BLOCK - 1)));
+                CHECK(0xf0000 - marker <= 255u * 512u);
+                CHECK(shadow_umb_attr(marker, used, base, 0xec000,
+                                      1, 0) == SHADOW_READWRITE);
+            }
+        }
+    }
+
     // Default: unused and ROM blocks read-only; live data writable.
     CHECK(shadow_umb_pam(0xc0000, 0xc6000, 0xe4000, 0xec000,
                          1, 0) == 0x11);
