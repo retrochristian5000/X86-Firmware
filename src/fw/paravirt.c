@@ -617,7 +617,7 @@ qemu_cfg_e820(void)
         int i;
         for (i = 0; i < count32; i++) {
             qemu_cfg_read(&entry, sizeof(entry));
-            e820_add(entry.address, entry.length, entry.type);
+            e820_add(entry.address, entry.length, e820_import_type(entry.type));
         }
     } else if (runningOnKVM()) {
         // Backwards compatibility - provide hard coded range.
@@ -804,30 +804,25 @@ static int qemu_early_e820(void)
     count = size/sizeof(table);
     for (i = 0, select = 0; i < count; i++) {
         qemu_cfg_read(&table, sizeof(table));
-        switch (table.type) {
-        case E820_RESERVED:
-            e820_add(table.address, table.length, table.type);
-            dprintf(1, "qemu/e820: addr 0x%016llx len 0x%016llx [reserved]\n",
-                    table.address, table.length);
-            break;
-        case E820_SOFT_RESERVED:
-            e820_add(table.address, table.length, table.type);
-            dprintf(1, "qemu/e820: addr 0x%016llx len 0x%016llx [soft-reserved]\n",
-                    table.address, table.length);
-            break;
-        case E820_RAM:
-            e820_add(table.address, table.length, table.type);
-            dprintf(1, "qemu/e820: addr 0x%016llx len 0x%016llx [RAM]\n",
-                    table.address, table.length);
-            if (table.address < 0x100000000LL) {
-                // below 4g
-                if (RamSize < table.address + table.length)
-                    RamSize = table.address + table.length;
-            } else {
-                // above 4g
-                if (RamSizeOver4G < table.address + table.length - 0x100000000LL)
-                    RamSizeOver4G = table.address + table.length - 0x100000000LL;
+        u32 type = e820_import_type(table.type);
+        if (!table.length)
+            continue;
+        if (table.length > ~(u64)0 - table.address)
+            panic("qemu/e820: address range overflow\n");
+        e820_add(table.address, table.length, type);
+        dprintf(1, "qemu/e820: addr 0x%016llx len 0x%016llx type=%x\n",
+                table.address, table.length, type);
+        if (type == E820_RAM) {
+            u64 end = table.address + table.length;
+            if (table.address < 0x100000000ull) {
+                // RamSize is 32-bit; never wrap at the 4 GiB boundary.
+                u32 lowend = end >= 0x100000000ull ? 0xffffffffu : end;
+                if (RamSize < lowend)
+                    RamSize = lowend;
             }
+            if (end > 0x100000000ull &&
+                RamSizeOver4G < end - 0x100000000ull)
+                RamSizeOver4G = end - 0x100000000ull;
         }
     }
 

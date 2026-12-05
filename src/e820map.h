@@ -10,6 +10,24 @@
 #define E820_UNUSABLE       5
 #define E820_SOFT_RESERVED  0xEFFFFFFF
 
+// Preserve the legacy ACPI classifications and QEMU's soft reservation.
+// Unknown external types are reserved, never internal hole sentinels.
+static inline u32
+e820_import_type(u32 type)
+{
+    switch (type) {
+    case E820_RAM:
+    case E820_RESERVED:
+    case E820_ACPI:
+    case E820_NVS:
+    case E820_UNUSABLE:
+    case E820_SOFT_RESERVED:
+        return type;
+    default:
+        return E820_RESERVED;
+    }
+}
+
 struct e820entry {
     u64 start;
     u64 size;

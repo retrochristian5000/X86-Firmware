@@ -47,6 +47,18 @@ int main(void)
                                LEGACY_16_MIB) == 0xff000000u);
     CHECK(legacy_e801_high_blocks(0xff000000u) == 65280);
 
+    // External E820 classifications must never silently become RAM or
+    // the internal removal sentinel.
+    for (u32 type = E820_RAM; type <= E820_UNUSABLE; type++)
+        CHECK(e820_import_type(type) == type);
+    CHECK(e820_import_type(E820_SOFT_RESERVED) == E820_SOFT_RESERVED);
+    CHECK(e820_import_type(0) == E820_RESERVED);
+    CHECK(e820_import_type(6) == E820_RESERVED);
+    CHECK(e820_import_type(7) == E820_RESERVED);
+    CHECK(e820_import_type(8) == E820_RESERVED);
+    CHECK(e820_import_type(0xffffffffu) == E820_RESERVED);
+    CHECK(e820_import_type(0xf0000000u) == E820_RESERVED);
+
     // Every real-mode offset: E820 (20 bytes) and AH=87h (48 bytes).
     for (u32 off = 0; off < 0x10000u; off++) {
         CHECK(legacy_buffer_fits(off, 20) == (off <= 0xffec));
