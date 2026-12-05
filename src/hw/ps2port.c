@@ -97,7 +97,13 @@ __i8042_command(int command, u8 *param)
         ret = i8042_wait_read();
         if (ret)
             return ret;
-        param[i] = inb(PORT_PS2_DATA);
+        u8 status = inb(PORT_PS2_STATUS);
+        if (status == 0xff || !(status & I8042_STR_OBF))
+            return -1;
+        u8 data = inb(PORT_PS2_DATA);
+        if (status & (I8042_STR_PARITY | I8042_STR_TIMEOUT))
+            return -1;
+        param[i] = data;
         dprintf(7, "i8042 param=%x\n", param[i]);
     }
 
@@ -197,6 +203,9 @@ ps2_recvbyte(int aux, int needack, int timeout)
             dprintf(7, "ps2 read %x\n", data);
 
             if (!!(status & I8042_STR_AUXDATA) == aux) {
+                // A corrupt byte is neither an ACK nor a valid response.
+                if (status & (I8042_STR_PARITY | I8042_STR_TIMEOUT))
+                    return -1;
                 if (!needack)
                     return data;
                 if (data == PS2_RET_ACK)

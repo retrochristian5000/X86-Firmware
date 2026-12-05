@@ -234,8 +234,12 @@ mouse_15c207(struct bregs *regs)
     if (! farptr.segoff) {
         /* remove handler */
         if ((mouse_flags_2 & 0x80) != 0) {
+            // Keep the callback installed if reporting could not be stopped.
+            if (mouse_command(PSMOUSE_CMD_DISABLE, NULL)) {
+                set_code_invalid(regs, RET_ENEEDRESEND);
+                return;
+            }
             mouse_flags_2 &= ~0x80;
-            mouse_command(PSMOUSE_CMD_DISABLE, NULL);
         }
     } else {
         /* install handler */
@@ -341,6 +345,10 @@ process_mouse(u8 data)
         mouse_flags_1 = 0;
         SET_EBDA(ebda_seg, mouse_flag1, 0);
     }
+    // Standard PS/2 packets have bit 3 set in their first byte.
+    // After a reset or interrupted packet, skip non-header bytes.
+    if (!index && !(data & 0x08))
+        return;
     SET_EBDA(ebda_seg, mouse_data[index], data);
 
     if ((index+1) < package_count) {
