@@ -7,6 +7,7 @@
 
 #include "biosvar.h" // GET_GLOBAL
 #include "clext-address.h" // cirrus_start_decode
+#include "clext-hdr.h" // cirrus_mode_hdr
 #include "clext-pci.h" // cirrus_pci_framebuffer
 #include "bregs.h" // struct bregs
 #include "hw/pci.h" // pci_config_readl
@@ -458,7 +459,7 @@ cirrus_switch_mode_setregs(u16 *data, u16 port)
     }
 }
 
-static void
+static int
 cirrus_switch_mode(struct cirrus_mode_s *table, int flags)
 {
     u8 hdr = GET_GLOBAL(table->hidden_dac);
@@ -481,9 +482,7 @@ cirrus_switch_mode(struct cirrus_mode_s *table, int flags)
     if (gd5446) {
         // TRM 8.9: select the normal LUT and disable cursor/overscan override.
         stdvga_sequ_mask(0x12, 0x83, 0);
-        // TRM 8.37: RGB555 must not interpret pixel bit 15 as a LUT select.
-        if (hdr == 0xf0)
-            hdr = 0xe0;
+        hdr = cirrus_mode_hdr(hdr, !!(flags & MF_LEGACY));
     }
     // Cancel pending HDR access without changing the palette write index.
     // GD5446 TRM 8.37: four successive mask reads select HDR.
@@ -508,6 +507,7 @@ cirrus_switch_mode(struct cirrus_mode_s *table, int flags)
         on = 0x01;
     stdvga_attr_mask(0x10, 0x01, on);
     // Leave the display disabled until the caller has loaded its palette.
+    return gd5446 && hdr == 0xf0;
 }
 
 static void
@@ -553,7 +553,7 @@ clext_set_mode(struct vgamode_s *vmode_g, int flags)
     // Extended Cirrus modes use the color CRTC and A000 graphics aperture.
     // Select the color I/O range even when returning from legacy mode 7.
     stdvga_misc_mask(0, 1);
-    cirrus_switch_mode(table_g, flags);
+    int mixed_rgb555 = cirrus_switch_mode(table_g, flags);
     if (GET_GLOBAL(vmode_g->memmodel) == MM_PACKED && !(flags & MF_NOPALETTE)) {
         stdvga_set_packed_palette();
         if (flags & MF_GRAYSUM)
@@ -562,8 +562,9 @@ clext_set_mode(struct vgamode_s *vmode_g, int flags)
     if (!(flags & MF_LINEARFB))
         cirrus_enable_16k_granularity();
     if (!(flags & MF_NOCLEARMEM))
-        // fill with 0xff to keep win 2K happy
-        cirrus_clear_vram(flags & MF_LEGACY ? 0xffff : 0x0000);
+        // Preserve legacy white fill without setting the mixed-mode tag.
+        cirrus_clear_vram(cirrus_mode_clear_word(!!(flags & MF_LEGACY),
+                                                mixed_rgb555));
     // Mode tables blank via SR01[5] while programming. Enable both
     // sequencer output and attribute-controller palette access at the end.
     stdvga_sequ_mask(0x01, 0x20, 0);
