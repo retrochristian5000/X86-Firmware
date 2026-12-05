@@ -584,6 +584,9 @@ clext_101280(struct bregs *regs)
     case 0x8c: // CL-GD5422
         regs->ax = 0x0013;
         break;
+    case 0x94: // CL-GD5424 (Alpine TRM, Appendix E1, 3.2.1)
+        regs->ax = 0x0014;
+        break;
     case 0x90: // CL-GD5426
         regs->ax = 0x0015;
         break;
