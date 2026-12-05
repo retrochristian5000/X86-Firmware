@@ -319,6 +319,14 @@ invoke_mouse_handler(void)
         : "edi", "esi", "cc", "memory");
 }
 
+// An interrupted report must not be completed using a later packet.
+void
+mouse_reset_packet(void)
+{
+    if (CONFIG_MOUSE)
+        SET_EBDA(get_ebda_seg(), mouse_flag1, 0);
+}
+
 void
 process_mouse(u8 data)
 {

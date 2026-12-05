@@ -238,6 +238,7 @@ void mathcp_setup(void);
 
 // mouse.c
 void mouse_init(void);
+void mouse_reset_packet(void);
 void process_mouse(u8 data);
 
 // optionroms.c

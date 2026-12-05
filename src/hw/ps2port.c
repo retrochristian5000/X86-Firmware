@@ -410,19 +410,26 @@ handle_74(void)
 
     debug_isr(DEBUG_ISR_74);
 
-    u8 v = inb(PORT_PS2_STATUS);
-    if ((v & (I8042_STR_OBF|I8042_STR_AUXDATA))
-        != (I8042_STR_OBF|I8042_STR_AUXDATA)) {
+    u8 status = inb(PORT_PS2_STATUS);
+    if (status == 0xff
+        || (status & (I8042_STR_OBF|I8042_STR_AUXDATA))
+           != (I8042_STR_OBF|I8042_STR_AUXDATA)) {
         dprintf(1, "ps2 mouse irq but no mouse data.\n");
         goto done;
     }
-    v = inb(PORT_PS2_DATA);
+    u8 data = inb(PORT_PS2_DATA);
 
-    if (!(GET_LOW(Ps2ctr) & I8042_CTR_AUXINT))
-        // Interrupts not enabled.
+    // Drain the bad byte before EOI, but never assemble it into a packet.
+    if (status & (I8042_STR_PARITY | I8042_STR_TIMEOUT)) {
+        mouse_reset_packet();
         goto done;
+    }
+    if (!(GET_LOW(Ps2ctr) & I8042_CTR_AUXINT)) {
+        mouse_reset_packet();
+        goto done;
+    }
 
-    process_mouse(v);
+    process_mouse(data);
 
 done:
     pic_eoi2();
@@ -470,11 +477,14 @@ ps2_check_event(void)
         return;
     for (;;) {
         u8 status = inb(PORT_PS2_STATUS);
-        if (!(status & I8042_STR_OBF))
+        if (status == 0xff || !(status & I8042_STR_OBF))
             break;
         u8 data = inb(PORT_PS2_DATA);
         if (status & I8042_STR_AUXDATA) {
-            if (!(ps2ctr & I8042_CTR_AUXDIS))
+            if ((status & (I8042_STR_PARITY | I8042_STR_TIMEOUT))
+                || (ps2ctr & I8042_CTR_AUXDIS))
+                mouse_reset_packet();
+            else
                 process_mouse(data);
         } else {
             if (!(ps2ctr & I8042_CTR_KBDDIS))

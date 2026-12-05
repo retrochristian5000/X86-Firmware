@@ -11,14 +11,18 @@ mouse = (root / "src/mouse.c").read_text()
 header = (root / "src/hw/ps2port.h").read_text()
 defines = "\n".join(line for line in header.splitlines()
                     if line.startswith(("#define I8042_STR_", "#define PORT_PS2_",
-                                        "#define PSMOUSE_CMD_DISABLE")))
+                                        "#define PSMOUSE_CMD_DISABLE", "#define I8042_CTR_")))
 recv = ps2[ps2.index("#define PS2_RET_ACK"):
            ps2.index("static int\nps2_sendbyte(")]
 ctl = ps2[ps2.index("static int\n__i8042_command("):
           ps2.index("static int\ni8042_command(")]
 remove = mouse[mouse.index("static void\nmouse_15c207("):
                mouse.index("static void\nmouse_15c2XX(")]
-parse = mouse[mouse.index("void\nprocess_mouse("):]
+parse = mouse[mouse.index("void\nmouse_reset_packet("):]
+irq = ps2[ps2.index("void VISIBLE16\nhandle_74("):
+          ps2.index("// INT09h")]
+poll = ps2[ps2.index("void\nps2_check_event("):
+           ps2.index("/****************************************************************\n * Setup")]
 stub = r"""
 #include <assert.h>
 #include <stdint.h>
@@ -28,6 +32,16 @@ typedef uint8_t u8;
 typedef uint16_t u16;
 typedef uint32_t u32;
 #define CONFIG_MOUSE 1
+#define CONFIG_PS2PORT 1
+#define CONFIG_HARDWARE_IRQ hardware_irq
+#define VISIBLE16
+#define debug_isr(...) ((void)0)
+#define GET_LOW(x) (x)
+static int hardware_irq = 1;
+static u8 Ps2ctr = I8042_CTR_AUXINT;
+static unsigned eois, eoi_pos, keyboard_events;
+static void pic_eoi2(void);
+static void process_key(u8 data) { (void)data; keyboard_events++; }
 #define RET_ENEEDRESEND 4
 #define dprintf(...) ((void)0)
 static u8 statuses[16], bytes[16];
@@ -67,6 +81,7 @@ static int mouse_command(int cmd, u8 *param)
 static void set_code_invalid(struct bregs *r, int code) { r->status = code; }
 static void set_code_success(struct bregs *r) { r->status = 0; }
 static void invoke_mouse_handler(void) { callbacks++; }
+static void pic_eoi2(void) { eois++; eoi_pos = pos; }
 """
 checks = r"""
 static void reply(u8 status, u8 data)
@@ -126,13 +141,62 @@ int main(void)
     ebda.mouse_flag1 = 7;
     process_mouse(0);
     assert(!ebda.mouse_flag1 && callbacks == 2);
+    /* Actual IRQ12 handler: do not steal keyboard data or read an absent
+     * controller. Every invocation acknowledges the cascaded PIC once. */
+    callbacks = eois = 0;
+    reply(0, 0x1e);
+    handle_74();
+    assert(pos == 0 && eois == 1 && !callbacks);
+    reply(0xff, 0xff);
+    handle_74();
+    assert(pos == 0 && eois == 2);
+    reply(I8042_STR_AUXDATA, 8);
+    handle_74();
+    assert(pos == 1 && eois == 3 && eoi_pos == 1 && ebda.mouse_flag1 == 1);
+    reply(I8042_STR_AUXDATA | I8042_STR_PARITY, 0xff);
+    handle_74();
+    assert(pos == 1 && eois == 4 && eoi_pos == 1 && !ebda.mouse_flag1);
+    assert(!callbacks);
+    reply(I8042_STR_AUXDATA, 0);
+    handle_74();
+    assert(!ebda.mouse_flag1 && !callbacks);
+    reply(I8042_STR_AUXDATA, 8);
+    handle_74();
+    reply(I8042_STR_AUXDATA, 1);
+    handle_74();
+    reply(I8042_STR_AUXDATA, 2);
+    handle_74();
+    assert(callbacks == 1 && !ebda.mouse_flag1 && eois == 8);
+    reply(I8042_STR_AUXDATA, 8);
+    handle_74();
+    reply(I8042_STR_AUXDATA | I8042_STR_TIMEOUT, 0xff);
+    handle_74();
+    assert(!ebda.mouse_flag1 && callbacks == 1 && eois == 10);
+    process_mouse(8);
+    Ps2ctr = 0;
+    reply(I8042_STR_AUXDATA, 0);
+    handle_74();
+    assert(!ebda.mouse_flag1 && callbacks == 1 && eois == 11);
+
+    /* Polled firmware uses the same packet recovery, without PIC EOI. */
+    hardware_irq = 0;
+    process_mouse(8);
+    reply(I8042_STR_AUXDATA | I8042_STR_PARITY, 0xff);
+    ps2_check_event();
+    assert(pos == 1 && !ebda.mouse_flag1 && callbacks == 1 && eois == 11);
+    reply(0xff, 0xff);
+    ps2_check_event();
+    assert(pos == 0 && eois == 11);
+    reply(0, 0x1e);
+    ps2_check_event();
+    assert(keyboard_events == 1);
     return 0;
 }
 """
 with tempfile.TemporaryDirectory(prefix="seabios-ps2-recovery-") as tmp:
     work = Path(tmp)
     (work / "test.c").write_text(defines + "\n" + stub + recv + ctl +
-                                 remove + parse + checks)
+                                 remove + parse + irq + poll + checks)
     subprocess.run(["cc", "-std=gnu11", "-Wall", "-Wextra", "-Werror",
                     str(work / "test.c"), "-o", str(work / "test")], check=True)
     subprocess.run([str(work / "test")], check=True)
