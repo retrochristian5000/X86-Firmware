@@ -7,15 +7,21 @@ import tempfile
 import shutil
 
 src = (Path(__file__).resolve().parents[1] / "src/system.c").read_text()
-body = src[src.index("static u32\ngdt_desc_base"):
+body = src[src.index("#define COMPAQ_ROM_REPLACEMENT_CTL"):
            src.index("static void\nhandle_1587")]
 stub = r"""
 #include <assert.h>
 #include <stdint.h>
 typedef uint8_t u8;
+typedef uint16_t u16;
 typedef uint32_t u32;
 typedef uint64_t u64;
 #define GDT_G (1ULL << 55)
+static int qemu = 1;
+#define CONFIG_QEMU qemu
+#define GET_GLOBAL(x) (x)
+static struct { u64 start, size; } e820_list[2];
+static int e820_count;
 
 static u64 descriptor(u32 base, u32 limit, u8 access, int gran)
 {
@@ -50,6 +56,27 @@ int main(void)
                             assert(gdt_desc_base(d) == bases[b]);
                             assert(move_desc_valid(d, counts[n], w) == valid);
                         }
+    u64 dst = descriptor(COMPAQ_ROM_REPLACEMENT_CTL, 1, 0x92, 0);
+    assert(compaq_shadow_probe(dst, 1));
+    assert(!compaq_shadow_probe(dst, 2));
+    assert(!compaq_shadow_probe(descriptor(0x100000, 1, 0x92, 0), 1));
+    qemu = 0;
+    assert(!compaq_shadow_probe(dst, 1));
+    qemu = 1;
+    e820_count = 1;
+    e820_list[0].start = COMPAQ_ROM_REPLACEMENT_CTL - 1;
+    e820_list[0].size = 1;
+    assert(compaq_shadow_probe(dst, 1));
+    e820_list[0].size = 2;
+    assert(!compaq_shadow_probe(dst, 1));
+    e820_list[0].start = COMPAQ_ROM_REPLACEMENT_CTL + 1;
+    e820_list[0].size = 1;
+    assert(!compaq_shadow_probe(dst, 1));
+    e820_list[0].start++;
+    assert(compaq_shadow_probe(dst, 1));
+    e820_list[0].start = 0x100000;
+    e820_list[0].size = 0x90000000;
+    assert(!compaq_shadow_probe(dst, 1));
     return 0;
 }
 """
@@ -63,4 +90,4 @@ with tempfile.TemporaryDirectory(prefix="seabios-int15-move-") as tmp:
     subprocess.run([cc, "-std=gnu11", "-Wall", "-Wextra", "-Werror",
                     str(source), "-o", str(binary)], check=True)
     subprocess.run([str(binary)], check=True)
-print("INT 15h/87h: 301056 descriptor cases passed")
+print("INT 15h/87h: 301056 descriptor cases and 8 shadow probe checks passed")

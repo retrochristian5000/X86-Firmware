@@ -132,6 +132,28 @@ move_desc_valid(u64 desc, u32 bytes, int write)
         && (u64)gdt_desc_base(desc) + bytes <= 0x100000000ull;
 }
 
+// Only consume the legacy Compaq probe on QEMU when neither byte
+// overlaps a region in the firmware memory map. A real RAM transfer (or
+// a reserved hardware range) must not be mistaken for shadow control.
+static int
+compaq_shadow_probe(u64 dst, u16 words)
+{
+    if (!CONFIG_QEMU || words != 1
+        || gdt_desc_base(dst) != COMPAQ_ROM_REPLACEMENT_CTL)
+        return 0;
+
+    int count = GET_GLOBAL(e820_count);
+    for (int i = 0; i < count; i++) {
+        u64 start = GET_GLOBAL(e820_list[i].start);
+        u64 size = GET_GLOBAL(e820_list[i].size);
+        if (size && start < (u64)COMPAQ_ROM_REPLACEMENT_CTL + 2
+            && (start >= COMPAQ_ROM_REPLACEMENT_CTL
+                || size > (u64)COMPAQ_ROM_REPLACEMENT_CTL - start))
+            return 0;
+    }
+    return 1;
+}
+
 static void
 handle_1587(struct bregs *regs)
 {
@@ -165,28 +187,26 @@ handle_1587(struct bregs *regs)
     u64 *gdt_far = (void*)(regs->si + 0);
     u16 gdt_seg = regs->es;
 
-    /*
-     * COMPAQ 386 systems route ROM-replacement control through INT 15h/87h.
-     * A one-word move to physical 80c00000h writes the memory-mapped control
-     * register that disables ROM replacement and exposes the high 128K RAM.
-     * QEMU RAM is already writable there, so consume the control write instead
-     * of treating 80c00000h as an ordinary physical-memory destination.
-     */
     u64 dst_desc = GET_FARVAR(gdt_seg, gdt_far[3]);
-    if (regs->cx == 1
-        && gdt_desc_base(dst_desc) == COMPAQ_ROM_REPLACEMENT_CTL) {
-        dprintf(3, "Compaq ROM replacement control via int15/87\n");
-        set_a20(prev_a20_enable);
-        set_code_success(regs);
-        return;
-    }
-
     u64 src_desc = GET_FARVAR(gdt_seg, gdt_far[2]);
     u32 bytes = (u32)regs->cx * 2;
     if (!move_desc_valid(src_desc, bytes, 0)
         || !move_desc_valid(dst_desc, bytes, 1)) {
         set_a20(prev_a20_enable);
         set_code_invalid_silent(regs, 0x02);
+        return;
+    }
+
+    /*
+     * Some HIMEM versions use INT 15h/87h to access a Compaq-specific
+     * ROM replacement register. QEMU does not reclaim extended memory
+     * through that register: retain the compatibility no-op for an
+     * unmapped target only, after validating both move descriptors.
+     */
+    if (compaq_shadow_probe(dst_desc, regs->cx)) {
+        dprintf(3, "Compaq ROM replacement probe ignored on QEMU\n");
+        set_a20(prev_a20_enable);
+        set_code_success(regs);
         return;
     }
 
