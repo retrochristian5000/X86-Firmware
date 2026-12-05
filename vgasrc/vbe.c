@@ -8,6 +8,7 @@
 
 #include "biosvar.h" // GET_GLOBAL
 #include "bregs.h" // struct bregs
+#include "clext-address.h" // cirrus_displaystart_fits
 #include "config.h" // CONFIG_*
 #include "output.h" // dprintf
 #include "std/vbe.h" // struct vbe_info
@@ -336,18 +337,26 @@ vbe_104f07(struct bregs *regs)
         // The hardware interface takes a signed byte offset.
         if (regs->dx > (0x7fffffffU - xoffset) / linelength)
             goto fail;
-        ret = vgahw_set_displaystart(
-            curmode_g, xoffset + (u32)linelength * regs->dx);
+        u32 start = xoffset + (u32)linelength * regs->dx;
+        if (CONFIG_VGA_CIRRUS && is_cirrus_mode(curmode_g)
+            && !cirrus_displaystart_fits(
+                start, xoffset, linelength,
+                vgahw_minimum_linelength(curmode_g),
+                GET_GLOBAL(curmode_g->height), GET_GLOBAL(VBE_total_memory)))
+            goto fail;
+        ret = vgahw_set_displaystart(curmode_g, start);
         if (ret)
             goto fail;
         break;
     }
     case 0x01:
         ret = vgahw_get_displaystart(curmode_g);
-        if (ret < 0)
+        if (ret < 0 || ret / linelength > 0xffff
+            || (ret % linelength) * 8 / bpp > 0xffff)
             goto fail;
         regs->dx = ret / linelength;
         regs->cx = (ret % linelength) * 8 / bpp;
+        regs->bh = 0;
         break;
     default:
         goto fail;

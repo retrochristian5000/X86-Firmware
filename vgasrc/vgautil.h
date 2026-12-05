@@ -28,6 +28,7 @@ int bochs_display_setup(void);
 int ramfb_setup(void);
 
 // clext.c
+int is_cirrus_mode(struct vgamode_s *vmode_g);
 struct vgamode_s *clext_find_mode(int mode);
 void clext_list_modes(u16 seg, u16 *dest, u16 *last);
 int clext_get_window(struct vgamode_s *curmode_g, int window);

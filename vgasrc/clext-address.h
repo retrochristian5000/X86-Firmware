@@ -41,4 +41,17 @@ cirrus_start_encode(int bytes, int ratio)
     return bytes * ratio / 4;
 }
 
+// VBE 4F07h: require a representable origin and a complete visible page.
+static inline int
+cirrus_displaystart_fits(unsigned int start, unsigned int x,
+                         unsigned int pitch, unsigned int visible,
+                         unsigned int height, unsigned int memory)
+{
+    if ((start & 3) || !pitch || !visible || !height || x >= pitch
+        || visible > pitch - x || start >= memory
+        || visible > memory - start)
+        return 0;
+    return height - 1 <= (memory - start - visible) / pitch;
+}
+
 #endif
