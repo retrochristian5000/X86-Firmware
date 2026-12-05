@@ -376,13 +376,12 @@ vbe_104f07(struct bregs *regs)
     int ret;
     switch (regs->bl) {
     case 0x02:
-        if (!latched)
-            goto unsupported;
-        // Fall through: both alternate forms use ECX in bytes.
     case 0x82:
     case 0x80:
     case 0x00: {
         u32 start, xoffset;
+        if (regs->bl == 0x02 && !latched)
+            goto unsupported;
         if (regs->bl == 0x02 || regs->bl == 0x82) {
             if (!cirrus)
                 goto unsupported;
