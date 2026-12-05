@@ -125,6 +125,41 @@ int main(void)
     handle_152401(&r);
     assert(r.cf && r.ah == RET_EUNSUPPORTED && writes == 1);
     assert(low_word == 0x1357 && high_word == 0x2468);
+
+    // Exercise temporary moves with both latches in every combined
+    // state; an existing owner must never be disturbed.
+    legacy = stuck = fast_stuck = reset_bit = 0;
+    u8 saved_fast, saved_enabled;
+    for (int f = 0; f < 2; f++)
+        for (int k = 0; k < 2; k++) {
+            fast = f; keyboard = k; writes = disables = 0;
+            assert(bios_a20_move_begin(&saved_fast, &saved_enabled));
+            assert(saved_fast == f && saved_enabled == (f || k));
+            assert(bios_a20_enabled());
+            assert(bios_a20_move_end(saved_fast, saved_enabled));
+            assert(fast == f && keyboard == k);
+            assert(bios_a20_enabled() == (f || k));
+            assert(writes == (f || k ? 0 : 2) && !disables);
+        }
+
+    // Legacy stale-high fast latch: restore the effective disabled state.
+    legacy = 1; fast = 1; keyboard = cpu_gate = 0; writes = disables = 0;
+    assert(bios_a20_move_begin(&saved_fast, &saved_enabled));
+    assert(saved_fast && !saved_enabled && cpu_gate);
+    assert(bios_a20_move_end(saved_fast, saved_enabled));
+    assert(fast && !cpu_gate && !keyboard && disables == 1);
+
+    // Failed activation is detected before the caller can copy memory.
+    fast = cpu_gate = 0; fast_stuck = 1;
+    assert(!bios_a20_move_begin(&saved_fast, &saved_enabled));
+    assert(bios_a20_move_end(saved_fast, saved_enabled));
+
+    // If restoration fails, the move must report an A20 error.
+    fast_stuck = 0;
+    assert(bios_a20_move_begin(&saved_fast, &saved_enabled));
+    fast_stuck = 1;
+    assert(!bios_a20_move_end(saved_fast, saved_enabled));
+    assert(low_word == 0x1357 && high_word == 0x2468);
     return 0;
 }
 """
@@ -138,4 +173,4 @@ with tempfile.TemporaryDirectory(prefix="seabios-a20-gate-") as tmp:
     subprocess.run([cc, "-std=gnu11", "-Wall", "-Wextra", "-Werror",
                     str(source), "-o", str(binary)], check=True)
     subprocess.run([str(binary)], check=True)
-print("A20 gate: 288 combinations, stuck controller and 3 stale-latch checks passed")
+print("A20 gate: 288 combinations, stuck controller, 3 stale-latch and 7 temporary-move checks passed")

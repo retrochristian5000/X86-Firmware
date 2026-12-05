@@ -60,8 +60,8 @@ handle_152400(struct bregs *regs)
     set_code_success(regs);
 }
 
-static void
-handle_152401(struct bregs *regs)
+static int
+bios_a20_enable(void)
 {
     set_a20(1);
     if (CONFIG_QEMU && !bios_a20_enabled()) {
@@ -69,10 +69,48 @@ handle_152401(struct bregs *regs)
         // latch. Reassert it even when set_a20() skipped the port write.
         // Never assert the reset bit on system control port A.
         outb((inb(PORT_A20) | A20_ENABLE_BIT) & ~A20_RESET_BIT, PORT_A20);
-        if (!bios_a20_enabled()) {
-            set_code_invalid_silent(regs, RET_EUNSUPPORTED);
-            return;
+        return bios_a20_enabled();
+    }
+    return 1;
+}
+
+// Temporary BIOS moves must not take ownership of an already open gate.
+// Save both the fast latch and the effective state, not just port 92.
+static int
+bios_a20_move_begin(u8 *fast, u8 *enabled)
+{
+    *fast = get_a20();
+    *enabled = bios_a20_enabled();
+    return *enabled || bios_a20_enable();
+}
+
+static int
+bios_a20_move_end(u8 fast, u8 enabled)
+{
+    if (enabled)
+        return !CONFIG_QEMU || bios_a20_enabled();
+
+    set_a20(fast);
+    if (CONFIG_QEMU && bios_a20_enabled()) {
+        if (fast) {
+            // The saved fast latch was high but the legacy CPU gate was
+            // low. Restore that state via the keyboard controller.
+            i8042_disable_a20();
+        } else {
+            // A stale low latch can also suppress the port write.
+            outb(inb(PORT_A20) & ~(A20_ENABLE_BIT | A20_RESET_BIT),
+                 PORT_A20);
         }
+    }
+    return !CONFIG_QEMU || (get_a20() == fast && !bios_a20_enabled());
+}
+
+static void
+handle_152401(struct bregs *regs)
+{
+    if (!bios_a20_enable()) {
+        set_code_invalid_silent(regs, RET_EUNSUPPORTED);
+        return;
     }
     set_code_success(regs);
 }
@@ -184,7 +222,12 @@ handle_1587(struct bregs *regs)
         return;
     }
 
-    u8 prev_a20_enable = set_a20(1); // enable A20 line
+    u8 saved_fast, saved_enabled;
+    if (!bios_a20_move_begin(&saved_fast, &saved_enabled)) {
+        bios_a20_move_end(saved_fast, saved_enabled);
+        set_code_invalid_silent(regs, 0x03); // A20 gate failure
+        return;
+    }
 
     // ES:SI points to descriptor table
     // offset   use     initially  comments
@@ -204,8 +247,8 @@ handle_1587(struct bregs *regs)
     u32 bytes = (u32)regs->cx * 2;
     if (!move_desc_valid(src_desc, bytes, 0)
         || !move_desc_valid(dst_desc, bytes, 1)) {
-        set_a20(prev_a20_enable);
-        set_code_invalid_silent(regs, 0x02);
+        int restored = bios_a20_move_end(saved_fast, saved_enabled);
+        set_code_invalid_silent(regs, restored ? 0x02 : 0x03);
         return;
     }
 
@@ -217,7 +260,10 @@ handle_1587(struct bregs *regs)
      */
     if (compaq_shadow_probe(dst_desc, regs->cx)) {
         dprintf(3, "Compaq ROM replacement probe ignored on QEMU\n");
-        set_a20(prev_a20_enable);
+        if (!bios_a20_move_end(saved_fast, saved_enabled)) {
+            set_code_invalid_silent(regs, 0x03);
+            return;
+        }
         set_code_success(regs);
         return;
     }
@@ -291,8 +337,10 @@ handle_1587(struct bregs *regs)
         :
         : "cc", "memory");
 
-    set_a20(prev_a20_enable);
-
+    if (!bios_a20_move_end(saved_fast, saved_enabled)) {
+        set_code_invalid_silent(regs, 0x03);
+        return;
+    }
     set_code_success(regs);
 }
 
