@@ -168,9 +168,12 @@ menu "VGA ROM"
     config VGA_VBE
         depends on BUILD_VGABIOS
         bool "Video BIOS Extensions (VBE)"
+        default n if VGA_STANDARD_VGA
         default y
         help
-            Support VBE.
+            Support VBE. Original IBM-style VGA does not provide VBE
+            by default; enable explicitly for a custom VGA BIOS.
+            SVGA and framebuffer ROM defaults are unchanged.
 
     config VGA_PCI
         depends on BUILD_VGABIOS && !VGA_COREBOOT
