@@ -96,6 +96,22 @@ make_bios_readonly_intel(u16 bdf, u32 pam0)
 
     // Write protect 0xf0000-0x100000
     pci_config_writeb(bdf, pam0, 0x10);
+
+    if (CONFIG_ROM_SIZE > 128) {
+        dprintf(1, "PAM handoff: ROM end=%x runtime boundary=%x readonly=%x "
+                "upperalloc=%d writable-unused=%d\n", romlast,
+                runtime_start, readonly_start, CONFIG_MALLOC_UPPERMEMORY,
+                CONFIG_WRITABLE_UPPERMEMORY);
+        dprintf(1, "PAM handoff: bdf=%04x offset=%02x PAM0-6="
+                "%02x %02x %02x %02x %02x %02x %02x\n", bdf, pam0,
+                pci_config_readb(bdf, pam0),
+                pci_config_readb(bdf, pam0 + 1),
+                pci_config_readb(bdf, pam0 + 2),
+                pci_config_readb(bdf, pam0 + 3),
+                pci_config_readb(bdf, pam0 + 4),
+                pci_config_readb(bdf, pam0 + 5),
+                pci_config_readb(bdf, pam0 + 6));
+    }
 }
 
 static int ShadowBDF = -1;

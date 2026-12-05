@@ -216,6 +216,9 @@ init_optionrom(struct rom_header *rom, u16 bdf, int isvga)
     // Clear the released image tail before another ROM uses the space.
     // Do not touch bytes beyond the original initialization image.
     memset((u8*)newrom + resident, 0, initial - resident);
+    if (CONFIG_ROM_SIZE > 128)
+        dprintf(1, "Option ROM resident at %05x: %u bytes (INIT %u)\n",
+                (u32)newrom, resident, initial);
     return 0;
 }
 
@@ -465,6 +468,9 @@ init_pcirom(struct pci_device *pci, int isvga, u64 *sources)
             dprintf(3, "PCI VGA %pP: option ROM execution disabled\n", pci);
         return 0;
     }
+    if (CONFIG_ROM_SIZE > 128)
+        dprintf(1, "PCI option ROM %pP %04x:%04x at %05x, image=%u bytes\n",
+                pci, pci->vendor, pci->device, (u32)rom, rom->size * 512u);
     int irq_was_captured = boot_irq_captured();
     int had_pnp = !!get_pnp_rom(rom);
     setRomSource(sources, rom, RS_PCIROM | (u32)pci);
