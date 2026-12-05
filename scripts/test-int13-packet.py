@@ -44,11 +44,11 @@ static u16 backend_count;
 static struct int13ext_s packet;
 /* Recover the field offset without dereferencing the synthetic far pointer. */
 #define GET_FARVAR(seg, field) ({ typeof(field) value; reads++; \
-    memcpy(&value, (char *)&packet + (uintptr_t)&(field) - packet_offset, \
+    memcpy(&value, (char *)&packet + ((uintptr_t)&(field) - packet_offset), \
            sizeof(value)); value; })
 #define SET_FARVAR(seg, field, value) do { writes++; \
     typeof(field) copy = (value); \
-    memcpy((char *)&packet + (uintptr_t)&(field) - packet_offset, \
+    memcpy((char *)&packet + ((uintptr_t)&(field) - packet_offset), \
            &copy, sizeof(field)); } while (0)
 #define GET_FLATPTR(x) (x)
 #define SEGOFF_TO_FLATPTR(x) ((void *)(uintptr_t)(x).segoff)
