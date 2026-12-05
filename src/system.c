@@ -32,9 +32,15 @@ bios_a20_enabled(void)
     u16 *high = (void*)0x510;
     u16 saved = GET_FARVAR(0, *low);
     u16 sample = GET_FARVAR(0xffff, *high);
+    // The two addresses can alias in hardware, although the compiler
+    // sees distinct segmented lvalues. Keep the probe accesses ordered.
+    barrier();
     SET_FARVAR(0, *low, (u16)~sample);
+    barrier();
     u16 result = GET_FARVAR(0xffff, *high);
+    barrier();
     SET_FARVAR(0, *low, saved);
+    barrier();
     restore_flags(flags);
     return result == sample;
 }
@@ -59,8 +65,14 @@ handle_152401(struct bregs *regs)
 {
     set_a20(1);
     if (CONFIG_QEMU && !bios_a20_enabled()) {
-        set_code_invalid_silent(regs, RET_EUNSUPPORTED);
-        return;
+        // Legacy last-writer-wins machines can have a stale fast-gate
+        // latch. Reassert it even when set_a20() skipped the port write.
+        // Never assert the reset bit on system control port A.
+        outb((inb(PORT_A20) | A20_ENABLE_BIT) & ~A20_RESET_BIT, PORT_A20);
+        if (!bios_a20_enabled()) {
+            set_code_invalid_silent(regs, RET_EUNSUPPORTED);
+            return;
+        }
     }
     set_code_success(regs);
 }
