@@ -16,6 +16,7 @@
 #include "vgabios.h" // get_current_mode
 #include "vgahw.h" // vgahw_set_mode
 #include "vgautil.h" // handle_104f
+#include "x86.h" // inb
 
 #define VBE_OEM_STRING "SeaBIOS VBE(C) 2011"
 #define VBE_VENDOR_STRING "SeaBIOS Developers"
@@ -318,31 +319,81 @@ fail:
     regs->ax = 0x014f;
 }
 
+// VBE 3.0, pp. 50-52: wait for a new vertical retrace, not a fixed delay.
+static int
+vbe_wait_display_retrace(void)
+{
+    u16 port = stdvga_get_crtc() + 6;
+    unsigned int remaining = 262144;
+    int active = 0;
+    while (remaining--) {
+        int retrace = inb(port) & 8;
+        if (!retrace)
+            active = 1;
+        else if (active)
+            return 0;
+    }
+    return -1;
+}
+
 static void
 vbe_104f07(struct bregs *regs)
 {
+    if (regs->bh)
+        goto fail;
+    switch (regs->bl) {
+    case 0x00:
+    case 0x01:
+    case 0x80:
+    case 0x82:
+        break;
+    case 0x02:
+    case 0x03:
+    case 0x04:
+    case 0x05:
+    case 0x06:
+    case 0x83:
+        // No asynchronous completion or stereoscopic backend.
+        goto unsupported;
+    default:
+        goto fail;
+    }
+
     struct vgamode_s *curmode_g = get_current_mode();
-    if (! curmode_g)
+    if (!curmode_g)
         goto fail;
     int bpp = vga_bpp(curmode_g);
     int linelength = vgahw_get_linelength(curmode_g);
     if (linelength <= 0 || bpp <= 0)
         goto fail;
 
+    int cirrus = CONFIG_VGA_CIRRUS && is_cirrus_mode(curmode_g);
     int ret;
     switch (regs->bl) {
+    case 0x82:
     case 0x80:
     case 0x00: {
-        u32 xoffset = DIV_ROUND_UP(regs->cx * bpp, 8);
-        // The hardware interface takes a signed byte offset.
-        if (regs->dx > (0x7fffffffU - xoffset) / linelength)
-            goto fail;
-        u32 start = xoffset + (u32)linelength * regs->dx;
-        if (CONFIG_VGA_CIRRUS && is_cirrus_mode(curmode_g)
-            && !cirrus_displaystart_fits(
+        u32 start, xoffset;
+        if (regs->bl == 0x82) {
+            if (!cirrus)
+                goto unsupported;
+            // Byte-addressed pages need not begin on a scanline boundary.
+            start = regs->ecx;
+            xoffset = 0;
+            if (start > 0x7fffffffU)
+                goto fail;
+        } else {
+            xoffset = DIV_ROUND_UP(regs->cx * bpp, 8);
+            if (regs->dx > (0x7fffffffU - xoffset) / linelength)
+                goto fail;
+            start = xoffset + (u32)linelength * regs->dx;
+        }
+        if (cirrus && !cirrus_displaystart_fits(
                 start, xoffset, linelength,
                 vgahw_minimum_linelength(curmode_g),
                 GET_GLOBAL(curmode_g->height), GET_GLOBAL(VBE_total_memory)))
+            goto fail;
+        if (regs->bl != 0x00 && cirrus && vbe_wait_display_retrace())
             goto fail;
         ret = vgahw_set_displaystart(curmode_g, start);
         if (ret)
@@ -362,6 +413,9 @@ vbe_104f07(struct bregs *regs)
         goto fail;
     }
     regs->ax = 0x004f;
+    return;
+unsupported:
+    regs->ax = 0x024f;
     return;
 fail:
     regs->ax = 0x014f;
