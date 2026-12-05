@@ -440,6 +440,33 @@ kbd_set_flag(int key_release, u16 set_bit0, u8 set_bit1, u16 toggle_bit)
     SET_BDA(kbd_flag1, flags1);
 }
 
+// The aggregate Ctrl/Alt bits reflect either physical modifier key.
+static void
+kbd_set_modifier(int key_release, int extended, u16 active,
+                 u16 left, u8 right)
+{
+    u16 flags0 = GET_BDA(kbd_flag0);
+    u8 flags1 = GET_BDA(kbd_flag1);
+
+    if (extended) {
+        if (key_release)
+            flags1 &= ~right;
+        else
+            flags1 |= right;
+    } else {
+        if (key_release)
+            flags0 &= ~left;
+        else
+            flags0 |= left;
+    }
+    if ((flags0 & left) || (flags1 & right))
+        flags0 |= active;
+    else
+        flags0 &= ~active;
+    SET_BDA(kbd_flag0, flags0);
+    SET_BDA(kbd_flag1, flags1);
+}
+
 static void
 kbd_ctrl_break(void)
 {
@@ -548,16 +575,12 @@ __process_key(u8 scancode)
         kbd_set_flag(key_release, KF0_RSHIFT, 0, 0);
         return;
     case 0x1d: /* Ctrl */
-        if (flags1 & KF1_LAST_E0)
-            kbd_set_flag(key_release, KF0_CTRLACTIVE, KF1_RCTRL, 0);
-        else
-            kbd_set_flag(key_release, KF0_CTRLACTIVE | KF0_LCTRL, 0, 0);
+        kbd_set_modifier(key_release, flags1 & KF1_LAST_E0,
+                         KF0_CTRLACTIVE, KF0_LCTRL, KF1_RCTRL);
         return;
     case 0x38: /* Alt */
-        if (flags1 & KF1_LAST_E0)
-            kbd_set_flag(key_release, KF0_ALTACTIVE, KF1_RALT, 0);
-        else
-            kbd_set_flag(key_release, KF0_ALTACTIVE | KF0_LALT, 0, 0);
+        kbd_set_modifier(key_release, flags1 & KF1_LAST_E0,
+                         KF0_ALTACTIVE, KF0_LALT, KF1_RALT);
         return;
     case 0x45: /* Num Lock */
         if (flags1 & KF1_LAST_E1)
