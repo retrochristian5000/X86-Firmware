@@ -6,6 +6,14 @@
 #include "hw/pci_regs.h"
 #include "hw/pci_ids.h"
 
+// GD5446 TRM 7.2, 8.36: PCI device ID 00B8h and CR27[7:2]
+// identify the same controller. Do not assign a different chip's BAR.
+static inline int
+cirrus_gd5446_identity_matches(u16 device, u8 cr27)
+{
+    return (device == PCI_DEVICE_ID_CIRRUS_5446) == ((cr27 & 0xfc) == 0xb8);
+}
+
 // PCI10 is a 32-bit memory aperture, not the installed VRAM size.
 // The 5446 TRM section 7.4 requires at least 16 MiB alignment;
 // revision B's hardware imposes the additional 32 MiB alignment.

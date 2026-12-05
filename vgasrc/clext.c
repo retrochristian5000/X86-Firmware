@@ -745,13 +745,17 @@ clext_setup(void)
     int bdf = GET_GLOBAL(VgaBDF);
     if (CONFIG_VGA_PCI && bdf >= 0) {
         // Read the assigned BAR without probing or changing PCI decoding.
-        lfb_addr = cirrus_pci_framebuffer(
-            pci_config_readw(bdf, PCI_VENDOR_ID),
-            pci_config_readw(bdf, PCI_DEVICE_ID),
-            pci_config_readw(bdf, PCI_CLASS_DEVICE),
-            pci_config_readb(bdf, PCI_HEADER_TYPE),
-            pci_config_readw(bdf, PCI_COMMAND),
-            pci_config_readl(bdf, PCI_BASE_ADDRESS_0));
+        u16 device = pci_config_readw(bdf, PCI_DEVICE_ID);
+        u8 chip = stdvga_crtc_read(stdvga_get_crtc(), 0x27);
+        if (cirrus_gd5446_identity_matches(device, chip))
+            lfb_addr = cirrus_pci_framebuffer(
+                pci_config_readw(bdf, PCI_VENDOR_ID), device,
+                pci_config_readw(bdf, PCI_CLASS_DEVICE),
+                pci_config_readb(bdf, PCI_HEADER_TYPE),
+                pci_config_readw(bdf, PCI_COMMAND),
+                pci_config_readl(bdf, PCI_BASE_ADDRESS_0));
+        else
+            warn_printf("Cirrus PCI: GD5446 identity mismatch\n");
         if (!lfb_addr)
             warn_printf("Cirrus PCI: framebuffer unavailable; using banked VGA\n");
     }
