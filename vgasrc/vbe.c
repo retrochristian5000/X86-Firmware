@@ -348,12 +348,15 @@ vbe_104f07(struct bregs *regs)
     case 0x82:
         break;
     case 0x02:
+        if (!CONFIG_VGA_CIRRUS_LATCHED_START)
+            goto unsupported;
+        break;
     case 0x03:
     case 0x04:
     case 0x05:
     case 0x06:
     case 0x83:
-        // No asynchronous completion or stereoscopic backend.
+        // No completion status or stereoscopic backend.
         goto unsupported;
     default:
         goto fail;
@@ -368,13 +371,19 @@ vbe_104f07(struct bregs *regs)
         goto fail;
 
     int cirrus = CONFIG_VGA_CIRRUS && is_cirrus_mode(curmode_g);
+    int latched = CONFIG_VGA_CIRRUS_LATCHED_START && cirrus
+        && (stdvga_crtc_read(stdvga_get_crtc(), 0x27) & 0xfc) == 0xb8;
     int ret;
     switch (regs->bl) {
+    case 0x02:
+        if (!latched)
+            goto unsupported;
+        // Fall through: both alternate forms use ECX in bytes.
     case 0x82:
     case 0x80:
     case 0x00: {
         u32 start, xoffset;
-        if (regs->bl == 0x82) {
+        if (regs->bl == 0x02 || regs->bl == 0x82) {
             if (!cirrus)
                 goto unsupported;
             // Byte-addressed pages need not begin on a scanline boundary.
@@ -393,10 +402,15 @@ vbe_104f07(struct bregs *regs)
                 vgahw_minimum_linelength(curmode_g),
                 GET_GLOBAL(curmode_g->height), GET_GLOBAL(VBE_total_memory)))
             goto fail;
-        if (regs->bl != 0x00 && cirrus && vbe_wait_display_retrace())
+        int wait = regs->bl == 0x80 || regs->bl == 0x82;
+        if (wait && cirrus && !latched && vbe_wait_display_retrace())
             goto fail;
         ret = vgahw_set_displaystart(curmode_g, start);
         if (ret)
+            goto fail;
+        // A latched controller needs the address before the retrace edge.
+        // 02h deliberately never polls; 80h/82h wait for completion.
+        if (wait && latched && vbe_wait_display_retrace())
             goto fail;
         break;
     }

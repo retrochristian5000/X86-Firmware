@@ -175,6 +175,17 @@ menu "VGA ROM"
             by default; enable explicitly for a custom VGA BIOS.
             SVGA and framebuffer ROM defaults are unchanged.
 
+    config VGA_CIRRUS_LATCHED_START
+        depends on VGA_CIRRUS && VGA_VBE
+        bool "GD5446 retrace-latched display start (experimental)"
+        default n
+        help
+            Enable asynchronous VBE 4F07h/02h for GD5446 extended modes.
+            Requires a matching emulator with retrace-latched scanout,
+            such as QEMU with latch-display-start=on. Do not enable for
+            an emulator that updates the active display address immediately.
+            Does not advertise hardware triple buffering or 04h status.
+
     config VGA_PCI
         depends on BUILD_VGABIOS && !VGA_COREBOOT
         bool "PCI ROM Headers"
