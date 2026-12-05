@@ -1,0 +1,113 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: LGPL-3.0-or-later
+"""Test actual extended INT 13h request validation with mocked far memory."""
+from pathlib import Path
+import subprocess
+import tempfile
+
+root = Path(__file__).resolve().parents[1]
+disk = (root / "src/disk.c").read_text()
+start = disk.index("static void noinline\nextended_access(")
+end = disk.index("\n\n/****************************************************************", start)
+program = r"""
+#include <assert.h>
+#include <stdint.h>
+#include <string.h>
+typedef uint8_t u8;
+typedef uint16_t u16;
+typedef uint32_t u32;
+typedef uint64_t u64;
+#define noinline
+#define DISK_RET_SUCCESS 0
+#define DISK_RET_EPARAM 1
+#define CMD_READ 2
+#define CMD_SEEK 7
+struct segoff_s {
+    union { struct { u16 offset, seg; }; u32 segoff; };
+};
+struct __attribute__((packed)) int13ext_s {
+    u8 size, reserved;
+    u16 count;
+    struct segoff_s data;
+    u64 lba;
+};
+struct bregs { u16 si, ds; int status; };
+struct drive_s { u64 sectors; };
+struct disk_op_s {
+    u64 lba; u16 command, count;
+    struct drive_s *drive_fl;
+    void *buf_fl;
+};
+static unsigned reads, writes, calls;
+static int backend_status;
+static u16 backend_count;
+static struct int13ext_s packet;
+/* Recover the field offset without dereferencing the synthetic far pointer. */
+#define GET_FARVAR(seg, field) ({ typeof(field) value; reads++; \
+    memcpy(&value, (char *)&packet + (uintptr_t)&(field) - packet_offset, \
+           sizeof(value)); value; })
+#define SET_FARVAR(seg, field, value) do { writes++; \
+    typeof(field) copy = (value); \
+    memcpy((char *)&packet + (uintptr_t)&(field) - packet_offset, \
+           &copy, sizeof(field)); } while (0)
+#define GET_FLATPTR(x) (x)
+#define SEGOFF_TO_FLATPTR(x) ((void *)(uintptr_t)(x).segoff)
+#define warn_invalid(x) ((void)(x))
+#define disk_ret(r, s) ((r)->status = (s))
+static uintptr_t packet_offset;
+static int legacy_buffer_fits(u16 offset, u32 size)
+{
+    return size <= 0x10000u - offset;
+}
+static int send_disk_op(struct disk_op_s *op)
+{
+    calls++;
+    op->count = backend_count;
+    return backend_status;
+}
+""" + disk[start:end] + r"""
+static void run(u16 si, u8 size, u8 reserved, u64 lba, u16 count,
+                u32 data, int command, int want_status,
+                u16 want_count, unsigned want_calls)
+{
+    struct bregs regs = { .si = si, .status = -1 };
+    struct drive_s drive = { .sectors = 100 };
+    packet_offset = si;
+    packet = (struct int13ext_s){ .size = size, .reserved = reserved,
+        .count = count, .lba = lba, .data.segoff = data };
+    reads = writes = calls = 0;
+    extended_access(&regs, &drive, command);
+    assert(regs.status == want_status && packet.count == want_count);
+    assert(calls == want_calls);
+    if (si > 0xfff0)
+        assert(!reads && !writes);
+    if (size < 16 || reserved)
+        assert(!writes);
+}
+
+int main(void)
+{
+    backend_count = 2;
+    run(0xfff0, 16, 0, 98, 2, 0x1000, CMD_READ, 0, 2, 1);
+    run(0xfff1, 16, 0, 98, 2, 0x1000, CMD_READ, 1, 2, 0);
+    run(0x100, 15, 0, 0, 2, 0x1000, CMD_READ, 1, 2, 0);
+    run(0x100, 16, 1, 0, 2, 0x1000, CMD_READ, 1, 2, 0);
+    run(0x100, 16, 0, 99, 2, 0x1000, CMD_READ, 1, 0, 0);
+    run(0x100, 16, 0, UINT64_MAX, 2, 0x1000, CMD_READ, 1, 0, 0);
+    run(0x100, 24, 0, 0, 2, UINT32_MAX, CMD_READ, 1, 0, 0);
+    run(0x100, 24, 0, 0, 2, 0x1000, CMD_READ, 0, 2, 1);
+    run(0x100, 16, 0, 0, 0, 0x1000, CMD_READ, 0, 0, 0);
+    backend_count = 1;
+    backend_status = 0x20;
+    run(0x100, 16, 0, 0, 2, 0x1000, CMD_READ, 0x20, 1, 1);
+    return 0;
+}
+"""
+with tempfile.TemporaryDirectory(prefix="seabios-dap-") as tmp:
+    work = Path(tmp)
+    (work / "test.c").write_text(program)
+    subprocess.run(["cc", "-std=gnu99", "-Wall", "-Wextra", "-Werror",
+                    "-Wno-int-to-pointer-cast", "-Wno-address-of-packed-member",
+                    str(work / "test.c"), "-o", str(work / "test")], check=True)
+    subprocess.run([str(work / "test")], check=True)
+print("SeaBIOS extended INT 13h packet checks passed")

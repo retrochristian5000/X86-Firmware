@@ -541,11 +541,15 @@ ata_pio_cmd_data(struct disk_op_s *op, int iswrite, struct ata_pio_command *cmd)
     outb(ATA_CB_DC_HD15 | ATA_CB_DC_NIEN, iobase2 + ATA_CB_DC);
 
     int ret = send_cmd(adrive_gf, cmd);
-    if (ret)
+    if (ret) {
+        op->count = 0;
         goto fail;
+    }
     ret = ata_wait_data(iobase1);
-    if (ret)
+    if (ret) {
+        op->count = 0;
         goto fail;
+    }
     ret = ata_pio_transfer(op, iswrite, DISK_SECTOR_SIZE);
 
 fail:
@@ -563,9 +567,12 @@ ata_dma_cmd_data(struct disk_op_s *op, struct ata_pio_command *cmd)
     struct atadrive_s *adrive_gf = container_of(
         op->drive_fl, struct atadrive_s, drive);
     int ret = send_cmd(adrive_gf, cmd);
+    if (!ret)
+        ret = ata_dma_transfer(op);
+    // Bus-master status alone cannot establish a completed sector count.
     if (ret)
-        return ret;
-    return ata_dma_transfer(op);
+        op->count = 0;
+    return ret;
 }
 
 // Read/write count blocks from a harddrive.
@@ -578,8 +585,10 @@ ata_readwrite(struct disk_op_s *op, int iswrite)
     // Reject an invalid complete request before touching the controller.
     if (!op->count)
         return DISK_RET_SUCCESS;
-    if (lba >= sectors || op->count > sectors - lba)
+    if (lba >= sectors || op->count > sectors - lba) {
+        op->count = 0;
         return DISK_RET_EADDRNOTFOUND;
+    }
 
     int usepio = ata_try_dma(op, iswrite, DISK_SECTOR_SIZE);
 

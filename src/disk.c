@@ -10,6 +10,7 @@
 #include "config.h" // CONFIG_*
 #include "hw/ata.h" // ATA_CB_DC
 #include "hw/pic.h" // pic_eoi2
+#include "legacy-memory.h" // legacy_buffer_fits
 #include "output.h" // debug_enter
 #include "stacks.h" // call16_int
 #include "std/disk.h" // DISK_RET_SUCCESS
@@ -175,18 +176,36 @@ extended_access(struct bregs *regs, struct drive_s *drive_fl, u16 command)
 {
     struct disk_op_s dop;
     struct int13ext_s *param_far = (struct int13ext_s*)(regs->si+0);
-    // Get lba and check.
-    dop.lba = GET_FARVAR(regs->ds, param_far->lba);
-    dop.command = command;
-    dop.drive_fl = drive_fl;
-    if (dop.lba >= GET_FLATPTR(drive_fl->sectors)) {
-        warn_invalid(regs);
+    // Validate the supported 16-byte packet prefix before reading fields.
+    if (!legacy_buffer_fits(regs->si, sizeof(*param_far))
+        || GET_FARVAR(regs->ds, param_far->size) < sizeof(*param_far)
+        || GET_FARVAR(regs->ds, param_far->reserved)) {
         disk_ret(regs, DISK_RET_EPARAM);
         return;
     }
 
-    dop.buf_fl = SEGOFF_TO_FLATPTR(GET_FARVAR(regs->ds, param_far->data));
+    // Get lba and check.
+    dop.lba = GET_FARVAR(regs->ds, param_far->lba);
+    dop.command = command;
+    dop.drive_fl = drive_fl;
+    u64 sectors = GET_FLATPTR(drive_fl->sectors);
     dop.count = GET_FARVAR(regs->ds, param_far->count);
+    if (dop.lba >= sectors
+        || (command != CMD_SEEK && dop.count > sectors - dop.lba)) {
+        warn_invalid(regs);
+        SET_FARVAR(regs->ds, param_far->count, 0);
+        disk_ret(regs, DISK_RET_EPARAM);
+        return;
+    }
+
+    struct segoff_s data = GET_FARVAR(regs->ds, param_far->data);
+    // AH=41h does not advertise the optional flat-buffer extension.
+    if (command != CMD_SEEK && dop.count && data.segoff == 0xffffffffu) {
+        SET_FARVAR(regs->ds, param_far->count, 0);
+        disk_ret(regs, DISK_RET_EPARAM);
+        return;
+    }
+    dop.buf_fl = SEGOFF_TO_FLATPTR(data);
     if (! dop.count) {
         // Nothing to do.
         disk_ret(regs, DISK_RET_SUCCESS);
