@@ -47,6 +47,15 @@ int main(void)
                                LEGACY_16_MIB) == 0xff000000u);
     CHECK(legacy_e801_high_blocks(0xff000000u) == 65280);
 
+    // Every real-mode offset: E820 (20 bytes) and AH=87h (48 bytes).
+    for (u32 off = 0; off < 0x10000u; off++) {
+        CHECK(legacy_buffer_fits(off, 20) == (off <= 0xffec));
+        CHECK(legacy_buffer_fits(off, 48) == (off <= 0xffd0));
+    }
+    CHECK(!legacy_buffer_fits(0, 0x10001u));
+    CHECK(legacy_buffer_fits(0, 0x10000u));
+    CHECK(!legacy_buffer_fits(1, 0x10000u));
+
     // Exercise conversion rounding and limits without relying on MIN.
     CHECK(legacy_88_kib(0) == 0);
     CHECK(legacy_88_kib(1023) == 0);

@@ -9,6 +9,13 @@
 #define LEGACY_16_MIB   0x1000000u
 #define LEGACY_4_GIB    0x100000000ull
 
+// A real-mode far buffer copied with 16-bit offsets must not wrap.
+static inline int
+legacy_buffer_fits(u16 offset, u32 size)
+{
+    return size <= 0x10000u - (u32)offset;
+}
+
 // Return contiguous usable bytes beginning at base, below 4 GiB.
 // Stop at the first gap or non-RAM entry (including ACPI reservations).
 // The caller uses a base >= 1 MiB, so the byte count fits in u32.

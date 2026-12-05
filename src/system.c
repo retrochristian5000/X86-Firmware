@@ -145,7 +145,7 @@ handle_1587(struct bregs *regs)
         return;
     }
     // The complete six-entry table must fit in the caller's segment.
-    if (regs->si > 0x10000u - 6 * sizeof(u64)) {
+    if (!legacy_buffer_fits(regs->si, 6 * sizeof(u64))) {
         set_code_invalid_silent(regs, 0x02);
         return;
     }
@@ -376,11 +376,13 @@ handle_15e820(struct bregs *regs)
 {
     u32 count = GET_GLOBAL(e820_count);
     if (regs->edx != 0x534D4150 || regs->ebx >= count
-        || regs->ecx < sizeof(e820_list[0])) {
+        || regs->ecx < sizeof(e820_list[0])
+        || !legacy_buffer_fits(regs->di, sizeof(e820_list[0]))) {
         set_code_invalid(regs, RET_EUNSUPPORTED);
         return;
     }
 
+    // REP MOVSB uses 16-bit offsets; reject a wrapping result buffer.
     memcpy_far(regs->es, (void*)(regs->di+0)
                , get_global_seg(), &e820_list[regs->ebx]
                , sizeof(e820_list[0]));
