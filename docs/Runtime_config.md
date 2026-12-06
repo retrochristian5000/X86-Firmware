@@ -450,3 +450,14 @@ use PIO before programming DMA. This conservative policy applies to
 all BIOS ATA DMA controllers, even those allowing larger table regions.
 
 https://www.alldatasheet.com/html-pdf/66091/INTEL/82371SB/10475/80/82371SB.html
+
+ATA sector verification
+=======================
+
+INT 13h AH=04h and AH=44h now dispatch ATA READ VERIFY (40h or 42h)
+rather than the generic success fallback for ATA disks. The firmware
+programs the LBA taskfile, waits for non-data completion and reports
+failure without claiming a partial verified count. The QEMU IDE model
+currently validates the sector range, not the readability of backend
+media. This is not a full disk surface test. Other storage backends
+retain their existing verify semantics.

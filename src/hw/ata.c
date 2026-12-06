@@ -8,6 +8,7 @@
 #include "ata.h" // ATA_CB_STAT
 #include "ata-bmdma-status.h" // ata_bmdma_ack_value
 #include "ata-prd.h" // ata_dma_prd_count
+#include "ata-nondata.h" // ata_is_lba48_command
 #include "biosvar.h" // GET_GLOBALFLAT
 #include "block.h" // struct drive_s
 #include "blockcmd.h" // CDB_CMD_READ_10
@@ -216,8 +217,8 @@ send_cmd(struct atadrive_s *adrive_gf, struct ata_pio_command *cmd)
             return status;
     }
 
-    // Check for ATA_CMD_(READ|WRITE)_(SECTORS|DMA)_EXT commands.
-    if ((cmd->command & ~0x11) == ATA_CMD_READ_SECTORS_EXT) {
+    // LBA48 taskfile high bytes must precede the low bytes.
+    if (ata_is_lba48_command(cmd->command)) {
         outb(cmd->feature2, iobase1 + ATA_CB_FR);
         outb(cmd->sector_count2, iobase1 + ATA_CB_SC);
         outb(cmd->lba_low2, iobase1 + ATA_CB_SN);
@@ -273,17 +274,11 @@ ata_cmd_nondata(struct atadrive_s *adrive_gf, struct ata_pio_command *cmd)
     if (ret < 0)
         goto fail;
 
-    if (ret & ATA_CB_STAT_ERR) {
-        dprintf(6, "nondata cmd : read error (status=%02x err=%02x)\n"
-                , ret, inb(iobase1 + ATA_CB_ERR));
-        ret = -4;
-        goto fail;
-    }
-    if (ret & ATA_CB_STAT_DRQ) {
-        dprintf(6, "nondata cmd : DRQ set (status %02x)\n", ret);
-        ret = -5;
-        goto fail;
-    }
+    int status = ret;
+    ret = ata_nondata_result(status);
+    if (ret)
+        dprintf(6, "nondata cmd failed (status=%02x err=%02x)\n",
+                status, inb(iobase1 + ATA_CB_ERR));
 
 fail:
     // Enable interrupts
@@ -610,6 +605,49 @@ ata_readwrite(struct disk_op_s *op, int iswrite)
     return DISK_RET_SUCCESS;
 }
 
+// Verify sectors without transferring data or programming bus-master DMA.
+static int
+ata_verify(struct disk_op_s *op)
+{
+    u64 lba = op->lba;
+    u64 sectors = GET_FLATPTR(op->drive_fl->sectors);
+
+    if (!op->count)
+        return DISK_RET_SUCCESS;
+    if (lba >= sectors || op->count > sectors - lba
+        || lba >= (1ULL << 48) || op->count > (1ULL << 48) - lba) {
+        op->count = 0;
+        return DISK_RET_EADDRNOTFOUND;
+    }
+
+    struct ata_pio_command cmd;
+    memset(&cmd, 0, sizeof(cmd));
+    cmd.command = ATA_CMD_READ_VERIFY_SECTORS;
+    cmd.device = ATA_CB_DH_LBA | ((lba >> 24) & 0xf);
+    if (op->count > 256 || lba + op->count > (1ULL << 28)) {
+        cmd.command = ATA_CMD_READ_VERIFY_SECTORS_EXT;
+        cmd.device = ATA_CB_DH_LBA;
+        cmd.sector_count2 = op->count >> 8;
+        cmd.lba_low2 = lba >> 24;
+        cmd.lba_mid2 = lba >> 32;
+        cmd.lba_high2 = lba >> 40;
+    }
+    cmd.sector_count = op->count;
+    cmd.lba_low = lba;
+    cmd.lba_mid = lba >> 8;
+    cmd.lba_high = lba >> 16;
+
+    struct atadrive_s *adrive_gf = container_of(
+        op->drive_fl, struct atadrive_s, drive);
+    int ret = ata_cmd_nondata(adrive_gf, &cmd);
+    if (ret) {
+        // The non-data command does not establish a partial verified count.
+        op->count = 0;
+        return ret == -1 ? DISK_RET_ETIMEOUT : DISK_RET_EBADTRACK;
+    }
+    return DISK_RET_SUCCESS;
+}
+
 // 16bit command demuxer for ATA harddrives.
 int
 ata_process_op(struct disk_op_s *op)
@@ -624,6 +662,8 @@ ata_process_op(struct disk_op_s *op)
         return ata_readwrite(op, 0);
     case CMD_WRITE:
         return ata_readwrite(op, 1);
+    case CMD_VERIFY:
+        return ata_verify(op);
     case CMD_RESET:
         return ata_reset(adrive_gf);
     case CMD_ISREADY:
