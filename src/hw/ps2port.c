@@ -444,18 +444,20 @@ handle_09(void)
 
     debug_isr(DEBUG_ISR_09);
 
-    // read key from keyboard controller
-    u8 v = inb(PORT_PS2_STATUS);
-    if (!(v & I8042_STR_OBF) || (v & I8042_STR_AUXDATA)) {
-        dprintf(1, "ps2 keyboard irq without keyboard data\n");
+    // A polled PS/2 command owns the data port while IRQ1 is disabled.
+    // A previously latched PIC interrupt must not consume its response.
+    if (!(GET_LOW(Ps2ctr) & I8042_CTR_KBDINT))
+        goto done;
+
+    u8 status = inb(PORT_PS2_STATUS);
+    if (status == 0xff || !(status & I8042_STR_OBF)
+        || (status & I8042_STR_AUXDATA)) {
+        dprintf(1, "ps2 keyboard irq without keyboard data (status=%02x)\n",
+                status);
         goto done;
     }
-    v = inb(PORT_PS2_DATA);
 
-    if (!(GET_LOW(Ps2ctr) & I8042_CTR_KBDINT))
-        // Interrupts not enabled.
-        goto done;
-
+    u8 v = inb(PORT_PS2_DATA);
     process_key(v);
 
     // Some old programs expect ISR to turn keyboard back on.
