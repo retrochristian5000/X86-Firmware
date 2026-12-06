@@ -423,3 +423,18 @@ protection. An unsigned floppy earlier in the boot order can execute
 instead of a hard disk; use hard disk first when diagnosing installed
 operating systems. The firmware debug log identifies a bypassed missing
 signature.
+
+Legacy ATA reset and DMA status
+===============================
+
+INT 13h AH=0Dh on a hard disk uses the same backend reset operation as
+AH=00h, reporting its result instead of unconditional success. ATA SRST
+resets the selected channel (both devices), not the entire PIIX3 PCI
+function. This does not add physical head recalibration or full support
+for historical non-ATA controllers.
+
+Before starting BIOS ATA DMA, preserve the software-controlled drive
+capability bits in BMISTA while acknowledging its interrupt and error
+bits. See Intel 82371SB section 2.7.2 and RBIL INT 13h AH=0Dh:
+https://www.alldatasheet.com/html-pdf/66091/INTEL/82371SB/10344/79/82371SB.html
+https://fd.lod.bz/rbil/interrup/bios/130d.html

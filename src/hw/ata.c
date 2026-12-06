@@ -6,6 +6,7 @@
 // This file may be distributed under the terms of the GNU LGPLv3 license.
 
 #include "ata.h" // ATA_CB_STAT
+#include "ata-bmdma-status.h" // ata_bmdma_ack_value
 #include "biosvar.h" // GET_GLOBALFLAT
 #include "block.h" // struct drive_s
 #include "blockcmd.h" // CDB_CMD_READ_10
@@ -462,7 +463,9 @@ ata_try_dma(struct disk_op_s *op, int iswrite, int blocksize)
     outl((u32)origdma, iomaster + BM_TABLE);
     u8 oldcmd = inb(iomaster + BM_CMD) & ~(BM_CMD_MEMWRITE|BM_CMD_START);
     outb(oldcmd | (iswrite ? 0x00 : BM_CMD_MEMWRITE), iomaster + BM_CMD);
-    outb(BM_STATUS_ERROR|BM_STATUS_IRQ, iomaster + BM_STATUS);
+    // BMISTA mixes RW capability bits with W1C error/interrupt bits.
+    outb(ata_bmdma_ack_value(inb(iomaster + BM_STATUS)),
+         iomaster + BM_STATUS);
 
     return 0;
 }

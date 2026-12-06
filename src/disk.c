@@ -371,7 +371,12 @@ disk_130c(struct bregs *regs, struct drive_s *drive_fl)
 static void
 disk_130d(struct bregs *regs, struct drive_s *drive_fl)
 {
-    DISK_STUB(regs);
+    // Alternate hard disk reset must report the actual backend result.
+    if (regs->dl < EXTSTART_HD || regs->dl >= EXTSTART_CD) {
+        disk_ret(regs, DISK_RET_EPARAM);
+        return;
+    }
+    disk_1300(regs, drive_fl);
 }
 
 // check drive ready
