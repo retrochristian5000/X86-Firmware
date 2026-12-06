@@ -1107,16 +1107,12 @@ boot_fail(void)
     reset();
 }
 
-// Determine next boot method and attempt a boot using it.
+int BootSequence VARLOW = -1;
+
+// Attempt one entry from the boot table.
 static void
-do_boot(int seq_nr)
+boot_attempt(int seq_nr)
 {
-    if (! CONFIG_BOOT)
-        panic("Boot support not compiled in.\n");
-
-    if (seq_nr >= BEVCount)
-        boot_fail();
-
     // Boot the given BEV type.
     struct bev_s *ie = &BEV[seq_nr];
     dprintf(1, "Boot attempt %d: IPL type %d\n", seq_nr, ie->type);
@@ -1140,17 +1136,33 @@ do_boot(int seq_nr)
         break;
     case IPL_TYPE_HALT:
         boot_fail();
-        break;
+        panic("Boot failure recovery returned unexpectedly\n");
     }
-
-    // Boot failed: invoke the boot recovery function
-    struct bregs br;
-    memset(&br, 0, sizeof(br));
-    br.flags = F_IF;
-    call16_int(0x18, &br);
 }
 
-int BootSequence VARLOW = -1;
+// Determine next boot method and attempt a boot using it.
+static void
+do_boot(int seq_nr)
+{
+    if (! CONFIG_BOOT)
+        panic("Boot support not compiled in.\n");
+
+    for (; seq_nr >= 0 && seq_nr < BEVCount; seq_nr++) {
+        BootSequence = seq_nr;
+        boot_attempt(seq_nr);
+
+        // Respect INT 18h hooks. The built-in handler does not return.
+        struct bregs br;
+        memset(&br, 0, sizeof(br));
+        br.flags = F_IF;
+        call16_int(0x18, &br);
+
+        // A returning hook must not return through the discarded stack.
+        dprintf(1, "INT 18h returned; continuing boot order\n");
+    }
+    boot_fail();
+    panic("Boot failure recovery returned unexpectedly\n");
+}
 
 // Boot Failure recovery: try the next device.
 void VISIBLE32FLAT
