@@ -7,7 +7,7 @@
 
 #include "biosvar.h" // GET_LOW
 #include "output.h" // dprintf
-#include "pic.h" // pic_eoi1
+#include "pic.h" // pic_eoi_irq
 #include "ps2port.h" // ps2_kbd_command
 #include "romfile.h" // romfile_loadint
 #include "stacks.h" // yield
@@ -432,7 +432,7 @@ handle_74(void)
     process_mouse(data);
 
 done:
-    pic_eoi2();
+    pic_eoi_irq(12);
 }
 
 // INT09h : Keyboard Hardware Service Entry Point
@@ -464,7 +464,7 @@ handle_09(void)
     i8042_command(I8042_CMD_KBD_ENABLE, NULL);
 
 done:
-    pic_eoi1();
+    pic_eoi_irq(1);
 }
 
 // Check for ps2 activity on machines without hardware irqs
