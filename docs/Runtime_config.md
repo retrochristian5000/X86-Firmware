@@ -410,3 +410,16 @@ interrupt masks, processor frequency or the advertised APM version.
 This conservative guard also skips HLT when a guest masks the PICs
 in favor of an APIC. It does not prove that an unmasked IRQ will fire,
 and does not implement chipset STPCLK# or SMI power control.
+
+Floppy boot signature policy on QEMU
+===================================
+
+QEMU's `-no-fd-bootchk` sets CMOS 38h bit 0. This bypasses only the
+55 AA signature check on a successfully read floppy boot sector. Hard
+disk boot signatures are still required. INT 13h read failures still
+prevent boot, and TPM boot measurement remains unchanged. This is a
+bootability marker, not cryptographic authentication or floppy write
+protection. An unsigned floppy earlier in the boot order can execute
+instead of a hard disk; use hard disk first when diagnosing installed
+operating systems. The firmware debug log identifies a bypassed missing
+signature.

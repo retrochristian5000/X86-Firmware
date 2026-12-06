@@ -6,6 +6,7 @@
 // This file may be distributed under the terms of the GNU LGPLv3 license.
 
 #include "block.h" // struct drive_s
+#include "boot-signature.h" // boot_disk_requires_signature
 #include "bregs.h" // struct bregs
 #include "config.h" // CONFIG_*
 #include "fw/paravirt.h" // qemu_cfg_show_boot_menu
@@ -470,10 +471,10 @@ boot_init(void)
 
     if (CONFIG_QEMU) {
         // On emulators, get boot order from nvram.
-        if (rtc_read(CMOS_BIOS_BOOTFLAG1) & 1)
-            CheckFloppySig = 0;
+        u8 bootflag1 = rtc_read(CMOS_BIOS_BOOTFLAG1);
+        CheckFloppySig = boot_cmos_check_floppy_sig(bootflag1);
         u32 bootorder = (rtc_read(CMOS_BIOS_BOOTFLAG2)
-                         | ((rtc_read(CMOS_BIOS_BOOTFLAG1) & 0xf0) << 4));
+                         | ((bootflag1 & 0xf0) << 4));
         DefaultFloppyPrio = DefaultCDPrio = DefaultHDPrio
             = DefaultBEVPrio = DEFAULT_PRIO;
         int i;
@@ -1001,7 +1002,7 @@ call_boot_entry(struct segoff_s bootsegip, u8 bootdrv)
 
 // Boot from a disk (either floppy or harddrive)
 static void
-boot_disk(u8 bootdrv, int checksig)
+boot_disk(u8 bootdrv)
 {
     u16 bootseg = 0x07c0;
 
@@ -1025,11 +1026,12 @@ boot_disk(u8 bootdrv, int checksig)
         return;
     }
 
-    if (checksig) {
-        if (GET_FARVAR(bootseg, mbr->signature) != MBR_SIGNATURE) {
+    if (GET_FARVAR(bootseg, mbr->signature) != MBR_SIGNATURE) {
+        if (boot_disk_requires_signature(bootdrv, CheckFloppySig)) {
             printf("Boot failed: not a bootable disk\n\n");
             return;
         }
+        dprintf(1, "Floppy boot: missing signature accepted by CMOS policy\n");
     }
 
     tpm_add_bcv(bootdrv, MAKE_FLATPTR(bootseg, 0), 512);
@@ -1119,11 +1121,11 @@ boot_attempt(int seq_nr)
     switch (ie->type) {
     case IPL_TYPE_FLOPPY:
         printf("Booting from Floppy...\n");
-        boot_disk(0x00, CheckFloppySig);
+        boot_disk(0x00);
         break;
     case IPL_TYPE_HARDDISK:
         printf("Booting from Hard Disk...\n");
-        boot_disk(0x80, 1);
+        boot_disk(0x80);
         break;
     case IPL_TYPE_CDROM:
         boot_cdrom((void*)ie->vector);
