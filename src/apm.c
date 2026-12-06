@@ -281,7 +281,8 @@ handle_155310(struct bregs *regs)
 static void
 handle_1553XX(struct bregs *regs)
 {
-    set_unimplemented(regs);
+    // APM is present; only this function is unsupported (APM 1.2).
+    set_code_unimplemented(regs, 0x0c);
 }
 
 void
