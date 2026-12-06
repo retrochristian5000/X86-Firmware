@@ -50,6 +50,20 @@ pic_eoi2(void)
     pic_eoi1();
 }
 
+// A known IRQ should acknowledge only its own in-service bit.
+static inline void
+pic_eoi_irq(unsigned int irq)
+{
+    if (!CONFIG_HARDWARE_IRQ || irq >= 16)
+        return;
+    if (irq >= 8) {
+        outb(0x60 | (irq - 8), PORT_PIC2_CMD);
+        outb(0x62, PORT_PIC1_CMD);
+    } else {
+        outb(0x60 | irq, PORT_PIC1_CMD);
+    }
+}
+
 u16 pic_irqmask_read(void);
 void pic_irqmask_write(u16 mask);
 void pic_irqmask_mask(u16 off, u16 on);
