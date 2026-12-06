@@ -9,6 +9,7 @@
 #include "block.h" // struct drive_s
 #include "bregs.h" // struct bregs
 #include "config.h" // CONFIG_FLOPPY
+#include "device-post.h" // bios_device_post
 #include "malloc.h" // malloc_fseg
 #include "output.h" // dprintf
 #include "pcidevice.h" // pci_find_class
@@ -849,6 +850,7 @@ handle_0e(void)
     // diskette interrupt has occurred
     u8 frs = GET_BDA(floppy_recalibration_status);
     SET_BDA(floppy_recalibration_status, frs | FRS_IRQ);
+    bios_device_post(BIOS_POST_DISKETTE);
 
     pic_eoi1();
 }

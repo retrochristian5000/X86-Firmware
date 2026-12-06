@@ -401,10 +401,12 @@ handle_1590(struct bregs *regs)
 {
 }
 
-// Interrupt complete.  Called by Int 16h when key becomes available
+// Default device POST hook. An OS may intercept INT 15h to wake a waiter.
+// Do not manufacture hardware completion or dereference a request block.
 static void
 handle_1591(struct bregs *regs)
 {
+    set_code_success(regs);
 }
 
 // keyboard intercept

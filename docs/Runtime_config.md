@@ -477,3 +477,34 @@ or APIC/RTC reprogramming recovery mechanism.
 
 References: https://fd.lod.bz/rbil/interrup/bios/1583.html and
 https://fd.lod.bz/rbil/interrup/bios/1586.html .
+
+INT 15h device completion hooks
+===============================
+
+The fixed-disk INT 76h and diskette INT 0Eh handlers publish their
+existing BDA completion flag, then invoke the guest INT 15h vector
+with AX=9100h or AX=9101h, respectively, before their existing PIC EOI.
+The callback is a notification, not a substitute for ATA/FDC status
+or a hardware interrupt acknowledgement. The default AH=91h service
+returns AH=0 and CF clear without touching device state. The callback
+starts with IF clear; BIOS ignores callback return registers.
+
+Keyboard, pointing-device and network posts and the corresponding
+AH=90h waits are unchanged. IBM's C0h-FFh device codes (including FEh
+printer) are wait-only; no complementary device POST is defined.
+Reference: IBM Personal System/2 and Personal Computer BIOS Interface
+Technical Reference, April 1987, INT 15h system services and disk ISRs.
+https://dokumen.pub/15f0306-technical-reference-personal-system-2-and-personal-computer-bios-interface.html
+
+A synthetic ISR smoke test is available for a configured PC BIOS with
+floppy support. Assemble with GNU binutils and boot with the rebuilt BIOS:
+
+    as --32 tests/int15-device-post-test.S -o /tmp/int15-post.o
+    ld -m elf_i386 -Ttext 0x7c00 --oformat binary -o /tmp/int15-post.img /tmp/int15-post.o
+    qemu-system-i386 -bios out/bios.bin -M pc -m 32 -boot a \\
+      -drive if=floppy,format=raw,file=/tmp/int15-post.img,readonly=on \\
+      -device isa-debug-exit,iobase=0xf4,iosize=4 -display none -serial none
+
+Exit 33 indicates success; 35 indicates failure. The test enters BIOS
+ISR vectors via software INT instructions and does not test physical
+IRQ generation, DMA or actual disk transfer completion.

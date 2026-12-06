@@ -10,6 +10,7 @@
 #include "config.h" // CONFIG_*
 #include "hw/ata.h" // ATA_CB_DC
 #include "hw/pic.h" // pic_eoi2
+#include "device-post.h" // bios_device_post
 #include "legacy-memory.h" // legacy_buffer_fits
 #include "output.h" // debug_enter
 #include "stacks.h" // call16_int
@@ -825,5 +826,6 @@ handle_76(void)
 {
     debug_isr(DEBUG_ISR_76);
     SET_BDA(disk_interrupt_flag, 0xff);
+    bios_device_post(BIOS_POST_DISK);
     pic_eoi2();
 }
