@@ -19,9 +19,9 @@
 #define KBD_BUF_END (KBD_BUF_START + FIELD_SIZEOF(struct bios_data_area_s, kbd_buf))
 
 #define KBD_LED_RETRY_MS 1000
-static u8 KbdLedBusy VARLOW;
-static u8 KbdLedFailedMask VARLOW = 0xff;
-static u32 KbdLedRetry VARLOW;
+u8 KbdLedBusy VARLOW;
+u8 KbdLedFailedMask VARLOW = 0xff;
+u32 KbdLedRetry VARLOW;
 
 struct kbd_ring {
     u16 start, end, head, tail;
