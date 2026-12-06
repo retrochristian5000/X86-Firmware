@@ -400,3 +400,13 @@ The profile does not alter ACPI or the existing shutdown backend.
 
 References: https://fd.lod.bz/rbil/interrup/power/155300.html and
 https://fd.lod.bz/rbil/interrup/power/15530e.html .
+
+APM CPU idle and legacy PIC masks
+=================================
+
+The APM CPU Idle call (5305h) skips HLT if no interrupt is reachable
+through the cascaded 8259 PICs. It returns normally without changing
+interrupt masks, processor frequency or the advertised APM version.
+This conservative guard also skips HLT when a guest masks the PICs
+in favor of an APIC. It does not prove that an unmasked IRQ will fire,
+and does not implement chipset STPCLK# or SMI power control.

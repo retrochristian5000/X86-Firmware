@@ -6,11 +6,13 @@
 //
 // This file may be distributed under the terms of the GNU LGPLv3 license.
 
+#include "apm-idle.h" // apm_pic_can_wake
 #include "apm-power.h" // apm_power_snapshot
 #include "apm-version.h" // APM_VERSION_*
 #include "biosvar.h" // GET_GLOBAL
 #include "bregs.h" // struct bregs
 #include "config.h" // CONFIG_*
+#include "hw/pic.h" // pic_irqmask_read
 #include "output.h" // dprintf
 #if !MODESEGMENT
 #include "romfile.h" // romfile_find
@@ -125,7 +127,10 @@ handle_155304(struct bregs *regs)
 static void
 handle_155305(struct bregs *regs)
 {
-    yield_toirq();
+    // With no reachable PIC interrupt, do not wait indefinitely in HLT.
+    // This also conservatively avoids halting when only an APIC is in use.
+    if (CONFIG_HARDWARE_IRQ && apm_pic_can_wake(pic_irqmask_read()))
+        yield_toirq();
     set_success(regs);
 }
 
