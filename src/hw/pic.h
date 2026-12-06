@@ -7,7 +7,8 @@
 #ifndef __PIC_H
 #define __PIC_H
 
-#include "x86.h" // outb
+#include "config.h" // CONFIG_HARDWARE_IRQ
+#include "x86.h" // inb, outb
 
 #define PORT_PIC1_CMD          0x0020
 #define PORT_PIC1_DATA         0x0021
@@ -64,7 +65,17 @@ pic_eoi_irq(unsigned int irq)
     }
 }
 
-u16 pic_irqmask_read(void);
+// Also used by APM in code32seg, which does not link hw/pic.c.
+static inline u16
+pic_irqmask_read(void)
+{
+    if (!CONFIG_HARDWARE_IRQ)
+        return 0;
+    u8 master = inb(PORT_PIC1_DATA);
+    u8 slave = inb(PORT_PIC2_DATA);
+    return master | ((u16)slave << 8);
+}
+
 void pic_irqmask_write(u16 mask);
 void pic_irqmask_mask(u16 off, u16 on);
 void pic_reset(u8 irq0, u8 irq8);

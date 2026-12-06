@@ -11,14 +11,6 @@
 #include "pic.h" // pic_*
 #include "pic-spurious.h" // pic_finish_irq7, pic_finish_irq15
 
-u16
-pic_irqmask_read(void)
-{
-    if (!CONFIG_HARDWARE_IRQ)
-        return 0;
-    return inb(PORT_PIC1_DATA) | (inb(PORT_PIC2_DATA) << 8);
-}
-
 void
 pic_irqmask_write(u16 mask)
 {
