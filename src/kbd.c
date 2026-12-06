@@ -18,6 +18,11 @@
 #define KBD_BUF_START offsetof(struct bios_data_area_s, kbd_buf)
 #define KBD_BUF_END (KBD_BUF_START + FIELD_SIZEOF(struct bios_data_area_s, kbd_buf))
 
+#define KBD_LED_RETRY_MS 1000
+static u8 KbdLedBusy VARLOW;
+static u8 KbdLedFailedMask VARLOW = 0xff;
+static u32 KbdLedRetry VARLOW;
+
 struct kbd_ring {
     u16 start, end, head, tail;
 };
@@ -70,6 +75,9 @@ void
 kbd_init(void)
 {
     dprintf(3, "init keyboard\n");
+    KbdLedBusy = 0;
+    KbdLedFailedMask = 0xff;
+    KbdLedRetry = 0;
     SET_BDA(kbd_flag1, KF1_101KBD);
     SET_BDA(break_flag, 0);
     kbd_ring_default();
@@ -259,18 +267,39 @@ handle_16XX(struct bregs *regs)
 static void noinline
 set_leds(void)
 {
-    u8 shift_flags = (GET_BDA(kbd_flag0) >> 4) & 0x07;
-    u8 kbd_led = GET_BDA(kbd_led);
-    u8 led_flags = kbd_led & 0x07;
-    if (shift_flags == led_flags)
+    // USB keyboard commands do not implement SETLEDS.
+    if (GET_LOW(KbdLedBusy) || usb_kbd_active())
         return;
 
-    int ret = kbd_command(ATKBD_CMD_SETLEDS, &shift_flags);
-    if (ret)
-        // Error
+    u8 shift_flags = (GET_BDA(kbd_flag0) >> 4) & 0x07;
+    if (shift_flags == (GET_BDA(kbd_led) & 0x07)) {
+        SET_LOW(KbdLedFailedMask, 0xff);
         return;
-    kbd_led = (kbd_led & ~0x07) | shift_flags;
-    SET_BDA(kbd_led, kbd_led);
+    }
+
+    // Deliver queued input before issuing a synchronous device command.
+    struct kbd_ring ring;
+    kbd_ring_load(&ring);
+    if (ring.head != ring.tail)
+        return;
+
+    // A failed LED command must not delay every INT 16h status poll.
+    if (GET_LOW(KbdLedFailedMask) == shift_flags
+        && !irqtimer_check(GET_LOW(KbdLedRetry)))
+        return;
+
+    SET_LOW(KbdLedBusy, 1);
+    int ret = kbd_command(ATKBD_CMD_SETLEDS, &shift_flags);
+    if (ret) {
+        SET_LOW(KbdLedFailedMask, shift_flags);
+        SET_LOW(KbdLedRetry, irqtimer_calc(KBD_LED_RETRY_MS));
+    } else {
+        // Preserve unrelated BDA bits changed while the command yielded.
+        u8 kbd_led = GET_BDA(kbd_led);
+        SET_BDA(kbd_led, (kbd_led & ~0x07) | shift_flags);
+        SET_LOW(KbdLedFailedMask, 0xff);
+    }
+    SET_LOW(KbdLedBusy, 0);
 }
 
 // INT 16h Keyboard Service Entry Point
@@ -281,7 +310,7 @@ handle_16(struct bregs *regs)
     if (! CONFIG_KEYBOARD)
         return;
 
-    // XXX - set_leds should be called from irq handler
+    // Keep synchronous LED commands out of the hardware IRQ handler.
     set_leds();
 
     switch (regs->ah) {
