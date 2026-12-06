@@ -7,6 +7,7 @@
 
 #include "ata.h" // ATA_CB_STAT
 #include "ata-bmdma-status.h" // ata_bmdma_ack_value
+#include "ata-prd.h" // ata_dma_prd_count
 #include "biosvar.h" // GET_GLOBALFLAT
 #include "block.h" // struct drive_s
 #include "blockcmd.h" // CDB_CMD_READ_10
@@ -385,33 +386,6 @@ struct sff_dma_prd {
     u32 buf_fl;
     u32 count;
 };
-
-#define ATA_PRD_MAX 16
-
-// Validate the entire transfer before writing any descriptors. PIIX PRDs
-// describe even byte counts at even addresses and cannot cross 64KiB.
-// The table itself must be DWORD aligned and contained in one 64KiB page.
-static int
-ata_dma_prd_count(u32 dest, u32 bytes, u32 table)
-{
-    if (!bytes || (dest & 1) || (bytes & 1) ||
-        bytes > ATA_PRD_MAX * 0x10000u ||
-        bytes - 1 > 0xffffffffu - dest || (table & 3))
-        return 0;
-
-    u32 last = dest + bytes - 1;
-    u32 entries = (last >> 16) - (dest >> 16) + 1;
-    if (entries > ATA_PRD_MAX)
-        return 0;
-    u32 tablebytes = entries * sizeof(struct sff_dma_prd);
-    if (tablebytes > 0x10000u - (table & 0xffff) ||
-        tablebytes - 1 > 0xffffffffu - table)
-        return 0;
-    // DMA must not overwrite its descriptors (or use them as payload).
-    if (dest <= table + tablebytes - 1 && table <= last)
-        return 0;
-    return entries;
-}
 
 // Check if DMA available and setup transfer if so.
 static int

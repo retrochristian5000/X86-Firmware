@@ -438,3 +438,15 @@ capability bits in BMISTA while acknowledging its interrupt and error
 bits. See Intel 82371SB section 2.7.2 and RBIL INT 13h AH=0Dh:
 https://www.alldatasheet.com/html-pdf/66091/INTEL/82371SB/10344/79/82371SB.html
 https://fd.lod.bz/rbil/interrup/bios/130d.html
+
+ATA descriptor table placement
+==============================
+
+BIOS DMA now conservatively keeps the complete PRDT within one 4 KiB
+physical page, as documented for PIIX3 BMIDTP in Intel 82371SB section
+2.7.3. This is separate from the 64 KiB boundary of each data region
+(section 3.5.3). If the existing firmware scratch table cannot fit,
+use PIO before programming DMA. This conservative policy applies to
+all BIOS ATA DMA controllers, even those allowing larger table regions.
+
+https://www.alldatasheet.com/html-pdf/66091/INTEL/82371SB/10475/80/82371SB.html
