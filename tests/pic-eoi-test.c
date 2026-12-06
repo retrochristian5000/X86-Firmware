@@ -7,6 +7,7 @@
 // Replace x86 I/O with a recorder; test the actual firmware helper.
 #define __X86_H
 #define CONFIG_HARDWARE_IRQ 1
+typedef uint8_t u8;
 typedef uint16_t u16;
 struct segoff_s;
 
