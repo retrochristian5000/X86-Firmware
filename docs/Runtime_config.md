@@ -461,3 +461,19 @@ failure without claiming a partial verified count. The QEMU IDE model
 currently validates the sector range, not the readability of backend
 media. This is not a full disk surface test. Other storage backends
 retain their existing verify semantics.
+
+INT 15h RTC wait availability
+==============================
+
+The legacy event wait (AH=83h) and synchronous wait (AH=86h) require
+an unmasked master PIC cascade (IRQ2) and slave RTC interrupt (IRQ8).
+If either is masked when a wait is requested, return CF set and AH=86h
+instead of arming an interval that cannot complete. An existing wait
+retains precedence (AH=83h for a busy synchronous request). The BIOS
+does not change caller PIC masks. Interval publication and release
+preserve the caller's interrupt-enable state. The synchronous wait
+also checks masks again after yielding; this is not a general timeout
+or APIC/RTC reprogramming recovery mechanism.
+
+References: https://fd.lod.bz/rbil/interrup/bios/1583.html and
+https://fd.lod.bz/rbil/interrup/bios/1586.html .

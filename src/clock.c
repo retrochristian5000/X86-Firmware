@@ -7,6 +7,7 @@
 
 #include "biosvar.h" // SET_BDA
 #include "bregs.h" // struct bregs
+#include "rtc-wait.h" // rtc_wait_irq_available
 #include "hw/pic.h" // pic_eoi1
 #include "hw/ps2port.h" // ps2_check_event
 #include "hw/rtc.h" // rtc_read
@@ -403,31 +404,47 @@ irqtimer_check(u32 end)
  * Periodic timer
  ****************************************************************/
 
+#define RET_ECLOCKINUSE  0x83
+
 static int
 set_usertimer(u32 usecs, u16 seg, u16 offset)
 {
-    if (GET_BDA(rtc_wait_flag) & RWS_WAIT_PENDING)
-        return -1;
+    u32 flags = save_flags();
+    irq_disable();
+    int ret = 0;
 
-    // Interval not already set.
-    SET_BDA(rtc_wait_flag, RWS_WAIT_PENDING);  // Set status byte.
+    if (GET_BDA(rtc_wait_flag) & RWS_WAIT_PENDING) {
+        ret = RET_ECLOCKINUSE;
+        goto done;
+    }
+    // The BIOS RTC handler requires both PIC cascade and IRQ8.
+    // Do not alter interrupt masks owned by the caller.
+    if (!CONFIG_HARDWARE_IRQ || !rtc_wait_irq_available(pic_irqmask_read())) {
+        ret = RET_EUNSUPPORTED;
+        goto done;
+    }
+
+    // Publish a complete interval before enabling its interrupt source.
     SET_BDA(user_wait_complete_flag, SEGOFF(seg, offset));
     SET_BDA(user_wait_timeout, usecs);
+    SET_BDA(rtc_wait_flag, RWS_WAIT_PENDING);
     rtc_use();
-    return 0;
+done:
+    restore_flags(flags);
+    return ret;
 }
 
 static void
 clear_usertimer(void)
 {
-    if (!(GET_BDA(rtc_wait_flag) & RWS_WAIT_PENDING))
-        return;
-    // Turn off status byte.
-    SET_BDA(rtc_wait_flag, 0);
-    rtc_release();
+    u32 flags = save_flags();
+    irq_disable();
+    if (GET_BDA(rtc_wait_flag) & RWS_WAIT_PENDING) {
+        SET_BDA(rtc_wait_flag, 0);
+        rtc_release();
+    }
+    restore_flags(flags);
 }
-
-#define RET_ECLOCKINUSE  0x83
 
 // Wait for CX:DX microseconds
 void
@@ -442,11 +459,18 @@ handle_1586(struct bregs *regs)
     u32 count = ((u32)regs->cx << 16) | regs->dx;
     int ret = set_usertimer(count, GET_SEG(SS), (u32)&statusflag);
     if (ret) {
-        set_code_invalid(regs, RET_ECLOCKINUSE);
+        set_code_invalid(regs, ret);
         return;
     }
-    while (!statusflag)
+    while (!statusflag) {
+        // A callback may change PIC masks while the wait is active.
+        if (!rtc_wait_irq_available(pic_irqmask_read())) {
+            clear_usertimer();
+            set_code_invalid(regs, RET_EUNSUPPORTED);
+            return;
+        }
         yield_toirq();
+    }
     set_success(regs);
 }
 
@@ -457,7 +481,6 @@ handle_158300(struct bregs *regs)
     int ret = set_usertimer(((u32)regs->cx << 16) | regs->dx,
                             regs->es, regs->bx);
     if (ret)
-        // Interval already set.
         set_code_invalid(regs, RET_EUNSUPPORTED);
     else
         set_success(regs);
