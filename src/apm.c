@@ -7,6 +7,7 @@
 // This file may be distributed under the terms of the GNU LGPLv3 license.
 
 #include "apm-power.h" // apm_power_snapshot
+#include "apm-version.h" // APM_VERSION_*
 #include "biosvar.h" // GET_GLOBAL
 #include "bregs.h" // struct bregs
 #include "config.h" // CONFIG_*
@@ -23,14 +24,28 @@
  * and segmented APM entry points.  This is not live battery telemetry.
  */
 struct apm_power_snapshot ApmPowerSnapshot VARFSEG;
+u16 ApmMaxVersion VARFSEG;
 
 #if !MODESEGMENT
 void
 apm_setup(void)
 {
     ApmPowerSnapshot.version = 0;
+    ApmMaxVersion = APM_VERSION_12;
     if (!CONFIG_APMBIOS)
         return;
+    struct romfile_s *version = romfile_find(WHP_APM_VERSION_FILE);
+    if (version) {
+        char data[4];
+        u16 selected = 0;
+        if ((version->size == 3 || version->size == 4)
+            && version->copy(version, data, sizeof(data)) >= 0)
+            selected = apm_parse_version(data, version->size);
+        if (selected)
+            ApmMaxVersion = selected;
+        else
+            dprintf(1, "Ignoring invalid APM version profile\n");
+    }
     struct romfile_s *file = romfile_find(WHP_APM_POWER_FILE);
     if (!file)
         return;
@@ -54,8 +69,7 @@ apm_setup(void)
 static void
 handle_155300(struct bregs *regs)
 {
-    regs->ah = 1; // APM major version
-    regs->al = 2; // APM minor version
+    regs->ax = GET_GLOBAL(ApmMaxVersion);
     regs->bh = 'P';
     regs->bl = 'M';
     // bit 0 : 16 bit interface supported
@@ -195,7 +209,8 @@ handle_15530a(struct bregs *regs)
     int snapshot = GET_GLOBAL(ApmPowerSnapshot.version)
                    == WHP_APM_POWER_VERSION;
     u8 units = snapshot ? GET_GLOBAL(ApmPowerSnapshot.units) : 0;
-    if (regs->bx != 1 && (regs->bx != 0x8001 || !units)) {
+    if (regs->bx != 1 && (regs->bx != 0x8001 || !units
+                          || GET_GLOBAL(ApmMaxVersion) < APM_VERSION_12)) {
         set_code_invalid_silent(regs, 0x09);
         return;
     }
@@ -236,11 +251,13 @@ handle_15530e(struct bregs *regs)
         set_code_invalid_silent(regs, 0x09);
         return;
     }
-    // Return a version in the supported APM 1.0-1.2 range.
-    // The negotiated version is not yet persisted across entry modes.
-    regs->ax = regs->cx < 0x0102 ? regs->cx : 0x0102;
-    if (regs->ax < 0x0100)
-        regs->ax = 0x0100;
+    // Return the common version; connection state is not yet persisted.
+    u16 version = apm_negotiate_version(GET_GLOBAL(ApmMaxVersion), regs->cx);
+    if (!version) {
+        set_code_invalid_silent(regs, 0x0a);
+        return;
+    }
+    regs->ax = version;
     set_success(regs);
 }
 
@@ -281,8 +298,7 @@ handle_155310(struct bregs *regs)
 static void
 handle_1553XX(struct bregs *regs)
 {
-    // APM is present; only this function is unsupported (APM 1.2).
-    set_code_unimplemented(regs, 0x0c);
+    set_code_unimplemented(regs, apm_unsupported_code(GET_GLOBAL(ApmMaxVersion)));
 }
 
 void
@@ -296,6 +312,10 @@ handle_1553(struct bregs *regs)
     // BIOS installation, connect, disconnect and version calls use BX=0.
     if (regs->al <= 4 && regs->bx != 0) {
         set_code_invalid_silent(regs, 0x09);
+        return;
+    }
+    if (!apm_version_allows(GET_GLOBAL(ApmMaxVersion), regs->al)) {
+        handle_1553XX(regs);
         return;
     }
     switch (regs->al) {

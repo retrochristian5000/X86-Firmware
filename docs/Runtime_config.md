@@ -379,3 +379,24 @@ Validation: check the debug log for PASS with the QEMU CT1740 at 220h;
 repeat without the card to verify the bounded failure and continued
 boot. Omit the fw_cfg option to verify there is no diagnostic I/O.
 Compare enabled and disabled BIOS sizes before using a 128 KiB image.
+
+WHP APM compatibility version
+=============================
+
+With CONFIG_APMBIOS enabled, the optional fw_cfg file
+**opt/org.seabios/whp-apm-version** selects the advertised APM BIOS
+version at POST. It contains exactly the ASCII string 1.0, 1.1, or
+1.2, optionally followed by a NUL byte. Missing or invalid settings
+retain 1.2. For example, on QEMU:
+
+`-fw_cfg name=opt/org.seabios/whp-apm-version,string=1.1`
+
+The installation check reports the selected ceiling, later-version
+functions are rejected, and driver-version requests return at most
+that ceiling. This is a compatibility profile, not a complete
+implementation of the selected APM specification: negotiated connection
+state is not persisted, and standby, suspend and wake are not implemented.
+The profile does not alter ACPI or the existing shutdown backend.
+
+References: https://fd.lod.bz/rbil/interrup/power/155300.html and
+https://fd.lod.bz/rbil/interrup/power/15530e.html .
