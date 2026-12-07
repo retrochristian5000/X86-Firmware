@@ -261,6 +261,7 @@ jobs:
       - name: Verify PCI BIOS bus boundaries and PIIX routing
         run: |
           python3 scripts/test-pci-bus-boundary.py
+          python3 scripts/test-phoenix-pci.py
           test_bin="$(mktemp)"
           trap 'rm -f "$test_bin"' EXIT
           cc -std=c99 -Wall -Wextra -Werror tests/pci-irq-route-test.c -o "$test_bin"

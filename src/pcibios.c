@@ -183,6 +183,13 @@ handle_1ab10e(struct bregs *regs)
         return;
     }
     struct pir_header *pirtable_g = GLOBALFLAT2GLOBAL(pirtable_gf);
+    unsigned int size = GET_GLOBAL(pirtable_g->size);
+    if (GET_GLOBAL(pirtable_g->signature) != PIR_SIGNATURE
+        || GET_GLOBAL(pirtable_g->version) != 0x0100
+        || !pir_size_valid(size, GET_GLOBAL(PirSize))) {
+        set_code_invalid(regs, RET_FUNC_NOT_SUPPORTED);
+        return;
+    }
 
     // PCI BIOS 2.1 uses a 16:16 or 16:32 far pointer according to
     // the caller's entry mode. The size word is common to both layouts.
@@ -206,12 +213,15 @@ handle_1ab10e(struct bregs *regs)
     u16 *size_far = (void*)param_off;
 
     u16 bufsize = GET_FARVAR(regs->es, *size_far);
-    u16 pirsize = GET_GLOBAL(pirtable_g->size) - sizeof(struct pir_header);
+    u16 pirsize = size - sizeof(struct pir_header);
     SET_FARVAR(regs->es, *size_far, pirsize);
     if (bufsize < pirsize) {
         set_code_invalid(regs, RET_BUFFER_TOO_SMALL);
         return;
     }
+
+    if (!pirsize)
+        goto done;
 
     if (MODE16) {
         struct param16_s *param = (void*)param_off;
@@ -241,7 +251,8 @@ handle_1ab10e(struct bregs *regs)
             SET_FARVAR(buf_seg, buf_far[i], GET_GLOBAL(slots[i]));
     }
 
-    // XXX - bochs bios sets bx to (1 << 9) | (1 << 11)
+done:
+    // Do not claim IRQs exclusive to PCI unless the table says so.
     regs->bx = GET_GLOBAL(pirtable_g->exclusive_irqs);
     set_code_success(regs);
 }
@@ -255,6 +266,11 @@ handle_1ab10f(struct bregs *regs)
     if (!CONFIG_QEMU || !flat)
         goto unsupported;
     struct pir_header *pir = GLOBALFLAT2GLOBAL(flat);
+    unsigned int size = GET_GLOBAL(pir->size);
+    if (GET_GLOBAL(pir->signature) != PIR_SIGNATURE
+        || GET_GLOBAL(pir->version) != 0x0100
+        || !pir_size_valid(size, GET_GLOBAL(PirSize)))
+        goto unsupported;
     u32 id = GET_GLOBAL(pir->compatible_devid);
     unsigned int router = GET_GLOBAL(pir->router_devfunc);
     if (GET_GLOBAL(pir->router_bus) != 0
@@ -264,10 +280,7 @@ handle_1ab10f(struct bregs *regs)
 
     unsigned int pin = regs->cl;
     unsigned int irq = regs->ch;
-    unsigned int size = GET_GLOBAL(pir->size);
-    if (regs->bh || pin < 0x0a || pin > 0x0d || irq >= 16
-        || size < sizeof(*pir)
-        || (size - sizeof(*pir)) % sizeof(struct pir_slot))
+    if (regs->bh || pin < 0x0a || pin > 0x0d || irq >= 16)
         goto failed;
 
     unsigned int count = (size - sizeof(*pir)) / sizeof(struct pir_slot);

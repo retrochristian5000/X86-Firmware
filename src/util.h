@@ -86,6 +86,7 @@ void acpi_setup(void);
 void copy_pir(void *pos);
 void copy_mptable(void *pos);
 extern struct pir_header *PirAddr;
+extern u16 PirSize;
 void copy_acpi_rsdp(void *pos);
 extern struct rsdp_descriptor *RsdpAddr;
 extern u32 acpi_pm1a_cnt;

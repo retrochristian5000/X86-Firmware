@@ -22,6 +22,7 @@
 #include "x86.h" // outb
 
 struct pir_header *PirAddr VARFSEG;
+u16 PirSize VARFSEG;
 
 static void *
 copy_fseg_table(const char *name, void *pos, u32 size)
@@ -50,6 +51,8 @@ copy_pir(void *pos)
     if (checksum(pos, p->size) != 0)
         return;
     PirAddr = copy_fseg_table("PIR", pos, p->size);
+    if (PirAddr)
+        PirSize = p->size;
 }
 
 void

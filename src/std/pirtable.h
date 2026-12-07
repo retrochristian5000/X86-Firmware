@@ -32,4 +32,12 @@ struct pir_header {
 
 #define PIR_SIGNATURE 0x52495024 // $PIR
 
+// Runtime consumers may use only the exact table extent copied at POST.
+static inline int
+pir_size_valid(unsigned int size, unsigned int copied_size)
+{
+    return size == copied_size && size >= sizeof(struct pir_header)
+        && (size - sizeof(struct pir_header)) % sizeof(struct pir_slot) == 0;
+}
+
 #endif // pirtable.h

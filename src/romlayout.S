@@ -345,6 +345,12 @@ entry_1589:
         .code32
 entry_bios32:
         pushfl
+        // Phoenix BIOS32 directory: BL=0 is the only defined function.
+        testb %bl, %bl
+        jz 3f
+        movb $0x81, %al
+        jmp 2f
+3:
 #if CONFIG_PCIBIOS
         // Check for PCI-BIOS request
         cmpl $0x49435024, %eax // $PCI

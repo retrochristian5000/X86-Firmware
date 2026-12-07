@@ -110,6 +110,17 @@ protected:
     movw %ax, %es
     movw %ax, %ss
     movl $0x7c00, %esp
+    /* Phoenix BIOS32: unsupported function and unknown service differ. */
+    movl $0x49435024, %eax
+    movl $1, %ebx
+    lcall *bios32_ptr
+    cmpb $0x81, %al
+    jne fail32
+    movl $0x41414141, %eax
+    xorl %ebx, %ebx
+    lcall *bios32_ptr
+    cmpb $0x80, %al
+    jne fail32
     movl $0x49435024, %eax
     xorl %ebx, %ebx
     lcall *bios32_ptr
