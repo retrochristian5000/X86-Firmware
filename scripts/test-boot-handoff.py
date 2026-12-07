@@ -11,6 +11,8 @@ ROOT = Path(__file__).resolve().parents[1]
 source = (ROOT / "src/boot.c").read_text(encoding="utf-8")
 start = source.index("static void\ncall_boot_entry(")
 end = source.index("// Boot from a CD-ROM", start)
+policy = (ROOT / "src/boot-signature.h").read_text(encoding="utf-8")
+policy = policy[policy.index("static inline int\n"):policy.index("#endif")]
 
 STUB = r"""
 #include <assert.h>
@@ -35,6 +37,7 @@ struct bregs {
 struct mbr_s { u8 data[510]; u16 signature; };
 static struct mbr_s sector;
 static u8 expected_drive;
+static int CheckFloppySig;
 static int reads, measures, entries;
 enum read_mode { GOOD, UNSIGNED, ERROR, NO_HANDLER, NO_TRANSFER };
 static enum read_mode mode;
@@ -65,6 +68,8 @@ static void call16_int(int nr, struct bregs *br)
         return;
     }
     br->flags &= ~F_CF;
+    /* An INT 13h hook can alter DL; handoff must use the original drive. */
+    br->dl ^= 1;
     if (mode == GOOD)
         sector.signature = MBR_SIGNATURE;
 }
@@ -89,7 +94,8 @@ static void run_case(enum read_mode read, u8 drive, int checksig, int success)
     expected_drive = drive;
     reads = measures = entries = 0;
     sector.signature = MBR_SIGNATURE; // Stale signature from previous boot.
-    boot_disk(drive, checksig);
+    CheckFloppySig = checksig;
+    boot_disk(drive);
     assert(reads == 1 && measures == success && entries == success);
 }
 
@@ -97,11 +103,20 @@ int main(void)
 {
     run_case(GOOD, 0x80, 1, 1);
     run_case(GOOD, 0x00, 1, 1);
+    run_case(GOOD, 0x81, 1, 1);
+    run_case(GOOD, 0x01, 1, 1);
+    run_case(GOOD, 0x81, 0, 1);
     run_case(UNSIGNED, 0x80, 1, 0);
     run_case(ERROR, 0x80, 1, 0);
     run_case(NO_HANDLER, 0x00, 0, 0);
     run_case(NO_TRANSFER, 0x80, 1, 0);
     run_case(UNSIGNED, 0x00, 0, 1);
+    run_case(UNSIGNED, 0x01, 0, 1);
+    run_case(UNSIGNED, 0x01, 1, 0);
+    run_case(UNSIGNED, 0x80, 0, 0);
+    run_case(UNSIGNED, 0x81, 0, 0);
+    run_case(NO_HANDLER, 0x81, 0, 0);
+    run_case(NO_TRANSFER, 0x81, 0, 0);
     return 0;
 }
 """
@@ -113,9 +128,9 @@ if not cc:
 with tempfile.TemporaryDirectory(prefix="seabios-boot-handoff-") as temp:
     program = Path(temp) / "boot-handoff.c"
     binary = Path(temp) / "boot-handoff"
-    program.write_text(STUB + source[start:end] + CHECKS, encoding="utf-8")
+    program.write_text(STUB + policy + source[start:end] + CHECKS, encoding="utf-8")
     subprocess.run([cc, "-std=gnu11", "-Wall", "-Wextra", "-Werror",
                     str(program), "-o", str(binary)], check=True)
     subprocess.run([str(binary)], check=True)
 
-print("SeaBIOS disk boot handoff: 7 cases passed")
+print("SeaBIOS disk boot handoff: 16 cases passed")
