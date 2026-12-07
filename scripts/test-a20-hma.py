@@ -14,7 +14,10 @@ def main():
     parser.add_argument("--bios", required=True, type=Path)
     parser.add_argument("--assembler", default="as")
     parser.add_argument("--linker", default="ld")
-    parser.add_argument("--dos-high", action="store_true",
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--machine-handlers", action="store_true",
+                      help="exercise direct AT and PS/2 A20 ports")
+    mode.add_argument("--dos-high", action="store_true",
                         help="execute a real-mode HMA routine across BIOS calls")
     parser.add_argument("--expect-boot-a20-off", action="store_true",
                         help="require a BIOS built with DISABLE_A20")
@@ -22,6 +25,7 @@ def main():
     if args.expect_boot_a20_off and not args.dos_high:
         parser.error("--expect-boot-a20-off requires --dos-high")
     source = Path(__file__).with_name(
+        "test-a20-machine.S" if args.machine_handlers else
         "test-dos-high.S" if args.dos_high else "test-a20-hma.S").resolve()
     qemu = args.qemu.resolve(strict=True)
     bios = args.bios.resolve(strict=True)
@@ -55,7 +59,9 @@ def main():
         )
     if result.returncode != 0x21:
         raise SystemExit(f"A20/HMA BIOS test failed: {result.returncode}")
-    if args.dos_high:
+    if args.machine_handlers:
+        print("Direct AT/PS2 A20 paths and mixed-source HMA alias checks passed")
+    elif args.dos_high:
         print("DOS-style HMA execution and BIOS return checks passed")
     else:
         print("BIOS A20/HMA and extended-memory block move checks passed")
