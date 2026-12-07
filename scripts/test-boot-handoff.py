@@ -25,6 +25,7 @@ typedef uint16_t u16;
 #define F_IF 0x0200
 #define F_CF 0x0001
 #define MBR_SIGNATURE 0xaa55
+#define DISK_SECTOR_SIZE 512
 #define dprintf(...) ((void)0)
 
 struct segoff_s { u16 seg, offset; };
@@ -54,6 +55,11 @@ static void *MAKE_FLATPTR(u16 seg, unsigned offset)
     assert(seg == 0x07c0 && offset == 0);
     return &sector;
 }
+static void memset_fl(void *ptr, u8 val, size_t size)
+{
+    assert(ptr == &sector && val == 0 && size == DISK_SECTOR_SIZE);
+    memset(ptr, val, size);
+}
 static void call16_int(int nr, struct bregs *br)
 {
     assert(nr == 0x13 && reads++ == 0);
@@ -61,6 +67,8 @@ static void call16_int(int nr, struct bregs *br)
     assert(br->dl == expected_drive && br->es == 0x07c0);
     assert(br->ah == 2 && br->al == 1 && br->cl == 1);
     assert(sector.signature == 0);
+    for (size_t i = 0; i < sizeof(sector.data); i++)
+        assert(sector.data[i] == 0);
     if (mode == NO_HANDLER)
         return;
     if (mode == ERROR) {
@@ -93,7 +101,8 @@ static void run_case(enum read_mode read, u8 drive, int checksig, int success)
     mode = read;
     expected_drive = drive;
     reads = measures = entries = 0;
-    sector.signature = MBR_SIGNATURE; // Stale signature from previous boot.
+    memset(&sector, 0xa5, sizeof(sector));
+    sector.signature = MBR_SIGNATURE; // Stale data from previous boot.
     CheckFloppySig = checksig;
     boot_disk(drive);
     assert(reads == 1 && measures == success && entries == success);
