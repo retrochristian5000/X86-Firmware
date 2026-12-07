@@ -255,6 +255,14 @@ jobs:
             -o "$test_bin" scripts/test-tpm-specid-storage.c
           "$test_bin"
 
+      - name: Verify PCI BIOS bus boundaries and PIIX routing
+        run: |
+          python3 scripts/test-pci-bus-boundary.py
+          test_bin="$(mktemp)"
+          trap 'rm -f "$test_bin"' EXIT
+          cc -std=c99 -Wall -Wextra -Werror tests/pci-irq-route-test.c -o "$test_bin"
+          "$test_bin"
+
       - name: Verify PCI BAR transactions and Cirrus framebuffer discovery
         run: |
           test_bin="$(mktemp)"

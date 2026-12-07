@@ -3,7 +3,7 @@
 #include <stdint.h>
 
 static uint8_t elcr[2], routes[4];
-static unsigned writes;
+static unsigned writes, expected_router = 8;
 static int reject_elcr, reject_route;
 
 static uint8_t inb(unsigned port)
@@ -22,13 +22,13 @@ static void outb(unsigned value, unsigned port)
 
 static uint8_t pci_ioconfig_readb(unsigned bdf, unsigned link)
 {
-    assert(bdf == 8 && link >= 0x60 && link <= 0x63);
+    assert(bdf == expected_router && link >= 0x60 && link <= 0x63);
     return routes[link - 0x60];
 }
 
 static void pci_ioconfig_writeb(unsigned bdf, unsigned link, unsigned value)
 {
-    assert(bdf == 8 && link >= 0x60 && link <= 0x63);
+    assert(bdf == expected_router && link >= 0x60 && link <= 0x63);
     writes++;
     if (!reject_route)
         routes[link - 0x60] = value;
@@ -57,20 +57,31 @@ int main(void)
     routes[1] = 11;
     elcr[0] = 8;
     elcr[1] = 12;
-    assert(pci_piix_route_apply(0x60, 5) == 0);
+    assert(pci_piix_route_apply(8, 0x60, 5) == 0);
     assert(routes[0] == 5 && routes[1] == 11);
     assert(elcr[0] == 0x28 && elcr[1] == 12);
     assert(writes == 2);
 
     // A refused route write must restore the prior trigger state.
     reject_route = 1;
-    assert(pci_piix_route_apply(0x60, 9) == -1);
+    assert(pci_piix_route_apply(8, 0x60, 9) == -1);
     assert(routes[0] == 5 && elcr[1] == 12);
     reject_route = 0;
 
     // A refused ELCR write must not change the route.
     reject_elcr = 1;
-    assert(pci_piix_route_apply(0x60, 7) == -1);
+    assert(pci_piix_route_apply(8, 0x60, 7) == -1);
     assert(routes[0] == 5 && elcr[0] == 0x28);
+    assert(pci_piix_router_valid(8, PCI_PIIX3_ROUTER_ID));
+    assert(pci_piix_router_valid(8, PCI_PIIX4_ROUTER_ID));
+    assert(pci_piix_router_valid(0x38, PCI_PIIX3_ROUTER_ID));
+    assert(!pci_piix_router_valid(0x38, PCI_PIIX4_ROUTER_ID));
+    assert(!pci_piix_router_valid(0x10, PCI_PIIX3_ROUTER_ID));
+    assert(!pci_piix_router_valid(8, 0xffffffff));
+    reject_elcr = 0;
+    expected_router = 0x38;
+    assert(pci_piix_route_apply(expected_router, 0x61, 11) == 0);
+    assert(routes[1] == 11);
+    assert(elcr[1] & 8);
     return 0;
 }

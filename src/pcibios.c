@@ -256,10 +256,10 @@ handle_1ab10f(struct bregs *regs)
         goto unsupported;
     struct pir_header *pir = GLOBALFLAT2GLOBAL(flat);
     u32 id = GET_GLOBAL(pir->compatible_devid);
+    unsigned int router = GET_GLOBAL(pir->router_devfunc);
     if (GET_GLOBAL(pir->router_bus) != 0
-        || GET_GLOBAL(pir->router_devfunc) != PCI_PIIX_ROUTER_BDF
-        || (id != PCI_PIIX3_ROUTER_ID && id != PCI_PIIX4_ROUTER_ID)
-        || pci_ioconfig_readl(PCI_PIIX_ROUTER_BDF, PCI_VENDOR_ID) != id)
+        || !pci_piix_router_valid(router, id)
+        || pci_ioconfig_readl(router, PCI_VENDOR_ID) != id)
         goto unsupported;
 
     unsigned int pin = regs->cl;
@@ -279,7 +279,7 @@ handle_1ab10f(struct bregs *regs)
         unsigned int link = GET_GLOBAL(slot->links[pin - 0x0a].link);
         unsigned int bitmap = GET_GLOBAL(slot->links[pin - 0x0a].bitmap);
         if (!pci_piix_route_valid(pin, irq, link, bitmap)
-            || pci_piix_route_apply(link, irq))
+            || pci_piix_route_apply(router, link, irq))
             goto failed;
         set_code_success(regs);
         return;

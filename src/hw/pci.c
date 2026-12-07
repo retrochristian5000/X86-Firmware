@@ -217,7 +217,7 @@ int pci_ioconfig_next(int bdf, int bus)
         bdf += 1;
 
     for (;;) {
-        if (pci_bdf_to_bus(bdf) != bus)
+        if (bdf < (bus << 8) || bdf >= ((bus + 1) << 8))
             return -1;
 
         u16 v = pci_ioconfig_readw(bdf, PCI_VENDOR_ID);
@@ -245,7 +245,7 @@ pci_next(int bdf, int bus)
         bdf += 1;
 
     for (;;) {
-        if (pci_bdf_to_bus(bdf) != bus)
+        if (bdf < (bus << 8) || bdf >= ((bus + 1) << 8))
             return -1;
 
         u16 v = pci_config_readw(bdf, PCI_VENDOR_ID);
