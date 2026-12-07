@@ -33,6 +33,25 @@
 #define MTRR_MEMTYPE_WP 5
 #define MTRR_MEMTYPE_WB 6
 
+// Early VIA family-6 CPUs have standard MTRRs but only 32 address bits.
+static unsigned int
+mtrr_phys_bits(u32 signature)
+{
+    u32 a, b, c, d;
+    cpuid(0x80000000u, &a, &b, &c, &d);
+    if (a >= 0x80000008u && a < 0xc0000000u) {
+        cpuid(0x80000008u, &a, &b, &c, &d);
+        unsigned int bits = a & 0xff;
+        return bits >= 32 && bits <= 52 ? bits : 0;
+    }
+    cpuid(0, &a, &b, &c, &d);
+    // CPUID vendor string order: EBX, EDX, ECX.
+    if (b == 0x746e6543u && d == 0x48727561u && c == 0x736c7561u
+        && (signature & 0xf00) == 0x600)
+        return 32;
+    return 36;
+}
+
 void mtrr_setup(void)
 {
     if (!CONFIG_MTRR_INIT)
@@ -52,6 +71,13 @@ void mtrr_setup(void)
     int fix = mtrr_cap & 0x100;
     if (!vcnt || !fix)
        return;
+
+    unsigned int phys_bits = mtrr_phys_bits(eax);
+    if (!phys_bits) {
+        dprintf(1, "Invalid MTRR physical address width\n");
+        return;
+    }
+    u64 phys_mask = (1ull << phys_bits) - 1;
 
     // Disable MTRRs
     wrmsr_smp(MSR_MTRRdefType, 0);
@@ -83,14 +109,6 @@ void mtrr_setup(void)
     }
 
     // Set variable MTRRs
-    int phys_bits = 36;
-    cpuid(0x80000000u, &eax, &ebx, &ecx, &edx);
-    if (eax >= 0x80000008) {
-        /* Get physical bits from leaf 0x80000008 (if available) */
-        cpuid(0x80000008u, &eax, &ebx, &ecx, &edx);
-        phys_bits = eax & 0xff;
-    }
-    u64 phys_mask = ((1ull << phys_bits) - 1);
     for (i=0; i<vcnt; i++) {
         wrmsr_smp(MTRRphysBase_MSR(i), 0);
         wrmsr_smp(MTRRphysMask_MSR(i), 0);

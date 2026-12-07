@@ -308,7 +308,7 @@ typedef uint32_t u32;
 #define MAKE_FLATPTR(seg, x) (x)
 #define container_of(p, t, m) ((t *)((char *)(p) - offsetof(t, m)))
 #define dprintf(...) ((void)0)
-""" + regs + packet_size_func + r"""
+""" + regs + "\n" + packet_size_func + r"""
 struct drive_s { int unused; };
 struct ata_channel_s { u16 iobase1, iobase2; };
 struct atadrive_s {

@@ -109,7 +109,8 @@ class CPUProfileTests(unittest.TestCase):
             self.assertEqual(len((work / "log").read_text().splitlines()), 5)
             self.assertIn("CFLAGS32FLAT=-m32 -Oz",
                           (work / "out/bios-cpu.profile").read_text())
-            for count, cpu in enumerate(("k6", "k6-2", "k6-3", "athlon"), 6):
+            for count, cpu in enumerate(("k6", "k6-2", "k6-3", "athlon",
+                                         "c3", "c3-2"), 6):
                 for _ in range(2):
                     result = build(cpu)
                     self.assertEqual(result.returncode, 0,
