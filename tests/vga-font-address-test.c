@@ -25,5 +25,26 @@ int main(void)
     assert(!vga_font_range_valid(0, 256, 0));
     assert(!vga_font_range_valid(0, 256, 33));
     assert(!vga_font_range_valid(0, 65535, 16));
+    for (unsigned int height = 1; height <= 32; height++) {
+        for (unsigned int count = 1; count <= 256; count++) {
+            unsigned int last = 0x10000 - count * height;
+            assert(vga_font_source_valid(last, count, height));
+            assert(!vga_font_source_valid(last + 1, count, height));
+        }
+    }
+    assert(!vga_font_source_valid(0, 1, 0));
+    assert(!vga_font_source_valid(0, 1, 33));
+    assert(!vga_font_source_valid(0, 1, 256));
+    assert(!vga_font_source_valid(0x10000, 0, 16));
+    assert(vga_font_source_valid(0xffff, 1, 1));
+    assert(vga_font_rows(0, 0) == 0);
+    assert(vga_font_rows(0, 1) == 1);
+    assert(vga_font_rows(0, 255) == 255);
+    assert(vga_font_rows(0, 256) == 0);
+    assert(vga_font_rows(1, 0) == 14);
+    assert(vga_font_rows(2, 0) == 25);
+    assert(vga_font_rows(3, 0) == 43);
+    for (unsigned int selector = 4; selector <= 255; selector++)
+        assert(!vga_font_rows(selector, 25));
     return 0;
 }

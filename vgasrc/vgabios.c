@@ -15,6 +15,7 @@
 #include "string.h" // memset_far
 #include "vgabios.h" // calc_page_size
 #include "vgafb.h" // vgafb_write_char
+#include "vgafont-address.h" // vga_font_source_valid
 #include "vgahw.h" // vgahw_set_mode
 #include "vgautil.h" // swcursor_pre_handle10
 
@@ -719,7 +720,7 @@ handle_101104(struct bregs *regs)
 static void
 handle_101110(struct bregs *regs)
 {
-    if (!stdvga_load_font(regs->es, (void*)(regs->bp+0), regs->cx
+    if (regs->cx && !stdvga_load_font(regs->es, (void*)(regs->bp+0), regs->cx
                           , regs->dx, regs->bl, regs->bh))
         set_character_height(regs->bh);
 }
@@ -748,30 +749,18 @@ handle_101114(struct bregs *regs)
 static void
 handle_101120(struct bregs *regs)
 {
-    SET_IVT(0x1f, SEGOFF(regs->es, regs->bp));
+    if (vga_font_source_valid(regs->bp, 128, 8))
+        SET_IVT(0x1f, SEGOFF(regs->es, regs->bp));
 }
 
 void
 load_gfx_font(u16 seg, u16 off, u8 height, u8 bl, u8 dl)
 {
-    u8 rows;
+    unsigned int rows = vga_font_rows(bl, dl);
+    if (!rows || !vga_font_source_valid(off, 256, height))
+        return;
 
     SET_IVT(0x43, SEGOFF(seg, off));
-    switch(bl) {
-    case 0:
-        rows = dl;
-        break;
-    case 1:
-        rows = 14;
-        break;
-    case 3:
-        rows = 43;
-        break;
-    case 2:
-    default:
-        rows = 25;
-        break;
-    }
     SET_BDA(video_rows, rows - 1);
     SET_BDA(char_height, height);
 }
@@ -779,7 +768,8 @@ load_gfx_font(u16 seg, u16 off, u8 height, u8 bl, u8 dl)
 static void
 handle_101121(struct bregs *regs)
 {
-    load_gfx_font(regs->es, regs->bp, regs->cx, regs->bl, regs->dl);
+    if (regs->cx && regs->cx <= 32)
+        load_gfx_font(regs->es, regs->bp, regs->cx, regs->bl, regs->dl);
 }
 
 static void

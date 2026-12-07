@@ -249,7 +249,8 @@ int
 stdvga_load_font(u16 seg, void *src_far, u16 count
                  , u16 start, u8 destflags, u8 fontsize)
 {
-    if (!vga_font_range_valid(start, count, fontsize))
+    if (!vga_font_range_valid(start, count, fontsize)
+        || !vga_font_source_valid((u32)src_far, count, fontsize))
         return -1;
     if (!count)
         return 0;
