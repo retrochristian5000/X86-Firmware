@@ -184,6 +184,9 @@ jobs:
       - name: Verify VGA ROM candidate selection and resume BDF
         run: python3 scripts/test-vga-rom-selection.py
 
+      - name: Verify Cirrus VBE/PM hardware power state dispatch
+        run: python3 scripts/test-vbe-dpms.py
+
       - name: Verify Cirrus mode and bank capacity checks
         run: python3 scripts/test-cirrus-mode-capacity.py
 

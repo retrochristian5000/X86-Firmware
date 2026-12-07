@@ -429,6 +429,63 @@ clext_dac_end(int saved)
     outb(seqindex, VGAREG_SEQU_ADDRESS);
 }
 
+// VBE/PM monitor states are separate from GRE[4:3] system suspend.
+// GD5446 TRM 7.4, 8.24, 9.10 and appendix C3. The fork's revision B
+// profile has a non-prefetchable memory BAR0, unlike the older profiles.
+// Return -1 for an unsupported controller or unsuccessful write.
+int
+clext_dpms(int state)
+{
+    int bdf = GET_GLOBAL(VgaBDF);
+    if (!CONFIG_VGA_PCI || bdf < 0
+        || pci_config_readw(bdf, PCI_VENDOR_ID) != PCI_VENDOR_ID_CIRRUS
+        || pci_config_readw(bdf, PCI_DEVICE_ID) != PCI_DEVICE_ID_CIRRUS_5446
+        || (pci_config_readl(bdf, PCI_BASE_ADDRESS_0) & 0x0f))
+        return -1;
+
+    u8 seqindex = inb(VGAREG_SEQU_ADDRESS);
+    u8 grindex = inb(VGAREG_GRDC_ADDRESS);
+    u16 crtc = stdvga_get_crtc();
+    u8 crindex = inb(crtc);
+    u8 lock = stdvga_sequ_read(0x06);
+    stdvga_sequ_write(0x06, 0x12);
+
+    int ret = -1;
+    if ((stdvga_crtc_read(crtc, 0x27) & 0xfc) != 0xb8)
+        goto done;
+
+    u8 old = stdvga_grdc_read(0x0e);
+    if (state == -1) {
+        switch (old & 6) {
+        case 0: ret = 0; break;
+        case 2: ret = 1; break;
+        case 4: ret = 2; break;
+        case 6: ret = 4; break;
+        }
+    } else {
+        u8 sync;
+        switch (state) {
+        case 0: sync = 0; break;
+        case 1: sync = 2; break;
+        case 2: sync = 4; break;
+        case 4: sync = 6; break;
+        default: goto done;
+        }
+        stdvga_grdc_write(0x0e, (old & ~6) | sync);
+        if ((stdvga_grdc_read(0x0e) & 6) == sync)
+            ret = state;
+        else
+            stdvga_grdc_write(0x0e, old);
+    }
+
+done:
+    outb(crindex, crtc);
+    outb(grindex, VGAREG_GRDC_ADDRESS);
+    stdvga_sequ_write(0x06, lock);
+    outb(seqindex, VGAREG_SEQU_ADDRESS);
+    return ret;
+}
+
 int
 clext_save_restore(int cmd, u16 seg, void *data)
 {

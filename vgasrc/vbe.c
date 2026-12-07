@@ -526,6 +526,24 @@ vbe_104f0a(struct bregs *regs)
 static void
 vbe_104f10(struct bregs *regs)
 {
+    // Only advertise the monitor states we can actually program on
+    // Cirrus. Leave the other VGA backends' historical behavior intact.
+    if (CONFIG_VGA_CIRRUS) {
+        int state = clext_dpms(regs->bl == 1 ? regs->bh : -1);
+        if (regs->bl > 2 || state < 0) {
+            regs->ax = 0x014f;
+            return;
+        }
+        if (regs->bl == 0)
+            regs->bx = 0x0710; // VBE/PM 1.0, standby/suspend/off
+        else {
+            MASK_BDA_EXT(flags, BF_PM_MASK, state);
+            if (regs->bl == 2)
+                regs->bh = state;
+        }
+        regs->ax = 0x004f;
+        return;
+    }
     switch (regs->bl) {
     case 0x00:
         regs->bx = 0x0f30;
