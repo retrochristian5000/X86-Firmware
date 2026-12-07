@@ -112,6 +112,11 @@ jobs:
       - name: Verify bounded boot-menu timeout without IRQ0
         run: python3 scripts/test-boot-menu-timeout.py
 
+      - name: Verify large-disk EDD packets and ATA LBA48 taskfiles
+        run: |
+          python3 scripts/test-int13-packet.py
+          python3 scripts/test-ata-lba48.py
+
       - name: Verify INT 13h legacy CHS geometry and capacity
         run: python3 scripts/test-int13-geometry.py
 

@@ -557,7 +557,8 @@ ata_readwrite(struct disk_op_s *op, int iswrite)
     // Reject an invalid complete request before touching the controller.
     if (!op->count)
         return DISK_RET_SUCCESS;
-    if (lba >= sectors || op->count > sectors - lba) {
+    if (lba >= sectors || op->count > sectors - lba
+        || lba >= (1ULL << 48) || op->count > (1ULL << 48) - lba) {
         op->count = 0;
         return DISK_RET_EADDRNOTFOUND;
     }

@@ -40,6 +40,7 @@ struct disk_op_s {
 };
 static unsigned reads, writes, calls;
 static int backend_status;
+static u64 capacity = 100, expected_lba;
 static u16 backend_count;
 static struct int13ext_s packet;
 /* Recover the field offset without dereferencing the synthetic far pointer. */
@@ -62,6 +63,7 @@ static int legacy_buffer_fits(u16 offset, u32 size)
 static int send_disk_op(struct disk_op_s *op)
 {
     calls++;
+    assert(op->lba == expected_lba);
     op->count = backend_count;
     return backend_status;
 }
@@ -71,7 +73,8 @@ static void run(u16 si, u8 size, u8 reserved, u64 lba, u16 count,
                 u16 want_count, unsigned want_calls)
 {
     struct bregs regs = { .si = si, .status = -1 };
-    struct drive_s drive = { .sectors = 100 };
+    struct drive_s drive = { .sectors = capacity };
+    expected_lba = lba;
     packet_offset = si;
     packet = (struct int13ext_s){ .size = size, .reserved = reserved,
         .count = count, .lba = lba, .data.segoff = data };
@@ -97,6 +100,17 @@ int main(void)
     run(0x100, 24, 0, 0, 2, UINT32_MAX, CMD_READ, 1, 0, 0);
     run(0x100, 24, 0, 0, 2, 0x1000, CMD_READ, 0, 2, 1);
     run(0x100, 16, 0, 0, 0, 0x1000, CMD_READ, 0, 0, 0);
+    /* Last sector and crossing checks on decimal 500 GB and 1 TB. */
+    capacity = 976562500ULL;
+    run(0x100, 16, 0, capacity - 2, 2, 0x1000, CMD_READ, 0, 2, 1);
+    run(0x100, 16, 0, capacity - 1, 2, 0x1000, CMD_READ, 1, 0, 0);
+    capacity = 1953125000ULL;
+    run(0x100, 16, 0, capacity - 2, 2, 0x1000, CMD_READ, 0, 2, 1);
+    capacity = 5860000000ULL;
+    run(0x100, 16, 0, 0xffffffffULL, 2, 0x1000, CMD_READ, 0, 2, 1);
+    run(0x100, 16, 0, 0x100000000ULL, 2, 0x1000, CMD_READ, 0, 2, 1);
+    run(0x100, 16, 0, capacity - 1, 2, 0x1000, CMD_READ, 1, 0, 0);
+    capacity = 100;
     backend_count = 1;
     backend_status = 0x20;
     run(0x100, 16, 0, 0, 2, 0x1000, CMD_READ, 0x20, 1, 1);
