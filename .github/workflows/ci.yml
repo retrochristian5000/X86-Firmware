@@ -145,6 +145,9 @@ jobs:
       - name: Verify LILO-style CHS reads and media boundaries
         run: python3 scripts/test-lilo-chs.py
 
+      - name: Verify host BIOS geometry handoff for legacy loaders
+        run: python3 scripts/test-host-bios-geometry.py
+
       - name: Verify legacy disk bootloader handoff
         run: python3 scripts/test-boot-handoff.py
 

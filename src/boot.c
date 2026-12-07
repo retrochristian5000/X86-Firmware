@@ -111,20 +111,45 @@ typedef struct BootDeviceLCHS {
 static BootDeviceLCHS *BiosGeometry VARVERIFY32INIT;
 static int BiosGeometryCount;
 
+// Parse the three decimal fields emitted by QEMU's bios-geometry file.
 static char *
 parse_u32(char *cur, u32 *n)
 {
     u32 m = 0;
-    if (cur) {
-        while ('0' <= *cur && *cur <= '9') {
-            m = 10 * m + (*cur - '0');
-            cur++;
-        }
-        if (*cur != '\0')
-            cur++;
+    if (!cur || *cur < '0' || *cur > '9')
+        return NULL;
+    while ('0' <= *cur && *cur <= '9') {
+        u32 digit = *cur - '0';
+        if (m > (0xffffffffu - digit) / 10u)
+            return NULL;
+        m = 10 * m + digit;
+        cur++;
     }
+    if (*cur && *cur != ' ' && *cur != '\t' && *cur != '\r')
+        return NULL;
+    while (*cur == ' ' || *cur == '\t' || *cur == '\r')
+        cur++;
     *n = m;
     return cur;
+}
+
+static int
+parse_bios_geometry(BootDeviceLCHS *d, char *values)
+{
+    u32 cylinders, heads, sectors;
+    values = parse_u32(values, &cylinders);
+    values = parse_u32(values, &heads);
+    values = parse_u32(values, &sectors);
+    if (!values || *values || !cylinders || !heads || heads > 255
+        || !sectors || sectors > 63)
+        return -1;
+
+    // The existing logical geometry policy caps cylinders at 1024.
+    // Apply it before narrowing the 32-bit host values to 16 bits.
+    d->lcyls = cylinders > 1024 ? 1024 : cylinders;
+    d->lheads = heads;
+    d->lsecs = sectors;
+    return 0;
 }
 
 static void
@@ -162,11 +187,17 @@ loadBiosGeometry(void)
         char *chs_values = strchr(d->name, ' ');
         if (chs_values)
             *(chs_values++) = '\0';
-        chs_values = parse_u32(chs_values, &d->lcyls);
-        chs_values = parse_u32(chs_values, &d->lheads);
-        chs_values = parse_u32(chs_values, &d->lsecs);
-        dprintf(1, "%s: (%u, %u, %u)\n",
-                d->name, d->lcyls, d->lheads, d->lsecs);
+        d->lcyls = d->lheads = d->lsecs = 0;
+        if (chs_values) {
+            while (*chs_values == ' ' || *chs_values == '\t')
+                chs_values++;
+        }
+        if (parse_bios_geometry(d, chs_values)) {
+            dprintf(1, "Ignoring invalid BIOS geometry for %s\n", d->name);
+        } else {
+            dprintf(1, "%s: (%u, %u, %u)\n",
+                    d->name, d->lcyls, d->lheads, d->lsecs);
+        }
         i++;
     } while (f);
 }
@@ -178,7 +209,7 @@ boot_lchs_find(const char *glob)
     dprintf(1, "Searching bios-geometry for: %s\n", glob);
     int i;
     for (i = 0; i < BiosGeometryCount; i++)
-        if (glob_prefix(glob, BiosGeometry[i].name))
+        if (BiosGeometry[i].lcyls && glob_prefix(glob, BiosGeometry[i].name))
             return &BiosGeometry[i];
     return NULL;
 }
