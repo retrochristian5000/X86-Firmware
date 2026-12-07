@@ -459,6 +459,11 @@ disk_1316(struct bregs *regs, struct drive_s *drive_fl)
 static void
 disk_1341(struct bregs *regs, struct drive_s *drive_fl)
 {
+    // Require the EDD installation-check input signature.
+    if (regs->bx != 0x55aa) {
+        disk_ret(regs, DISK_RET_EPARAM);
+        return;
+    }
     regs->bx = 0xaa55;  // install check
     regs->cx = 0x0007;  // ext disk access and edd, removable supported
     disk_ret(regs, DISK_RET_SUCCESS);

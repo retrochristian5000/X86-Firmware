@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: LGPL-3.0-or-later
+"""Exercise INT 13h drive dispatch and EDD installation handshake."""
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+src = (Path(__file__).resolve().parents[1] / "src/disk.c").read_text()
+edd = src[src.index("static void\ndisk_1341("):
+          src.index("// IBM/MS extended read")]
+dispatch = src[src.index("static void\nhandle_legacy_disk("):
+               src.index("void VISIBLE16\nhandle_40(")]
+stub = r"""
+#include <assert.h>
+#include <stdint.h>
+typedef uint8_t u8;
+typedef uint16_t u16;
+#define CONFIG_DRIVES 1
+#define EXTSTART_HD 0x80
+#define EXTSTART_CD 0xe0
+#define EXTTYPE_FLOPPY 0
+#define EXTTYPE_HD 1
+#define EXTTYPE_CD 2
+#define DISK_RET_SUCCESS 0
+#define DISK_RET_EPARAM 1
+struct bregs { u8 ah, dl; u16 bx, cx; int cf; };
+struct drive_s { int id; };
+static struct drive_s drives[3][2] = {
+    {{0}, {1}}, {{2}, {3}}, {{4}, {5}}
+};
+static int last_id, calls;
+static void disk_ret(struct bregs *r, int status)
+{
+    r->ah = status;
+    r->cf = !!status;
+}
+static struct drive_s *getDrive(u8 type, u8 index)
+{
+    assert(type < 3);
+    return index < 2 ? &drives[type][index] : 0;
+}
+"""
+helpers = r"""
+static void disk_13(struct bregs *r, struct drive_s *d)
+{
+    calls++;
+    last_id = d->id;
+    if (r->ah == 0x41)
+        disk_1341(r, d);
+    else
+        disk_ret(r, DISK_RET_SUCCESS);
+}
+static void floppy_13(struct bregs *r, struct drive_s *d)
+{
+    calls++;
+    last_id = d->id;
+    disk_ret(r, r->ah == 0x41 ? DISK_RET_EPARAM : DISK_RET_SUCCESS);
+}
+"""
+checks = r"""
+static void check(u8 dl, u8 ah, u16 bx, int id, int success)
+{
+    struct bregs r = {ah, dl, bx, 0xabcd, 1};
+    last_id = -1;
+    calls = 0;
+    handle_legacy_disk(&r, dl);
+    assert(calls == (id >= 0) && last_id == id);
+    assert(r.dl == dl && r.cf == !success);
+    if (ah == 0x41 && success)
+        assert(r.ah == 0x30 && r.bx == 0xaa55 && r.cx == 7);
+    else if (!success)
+        assert(r.ah == DISK_RET_EPARAM && r.bx == bx && r.cx == 0xabcd);
+}
+int main(void)
+{
+    /* Each call selects its own drive, with no cached prior DL. */
+    check(0x80, 0x02, 0, 2, 1);
+    check(0x81, 0x02, 0, 3, 1);
+    check(0x80, 0x02, 0, 2, 1);
+    check(0x00, 0x02, 0, 0, 1);
+    check(0x01, 0x02, 0, 1, 1);
+    check(0xe0, 0x02, 0, 4, 1);
+    check(0xe1, 0x02, 0, 5, 1);
+    check(0x02, 0x02, 0, -1, 0);
+    check(0x82, 0x02, 0, -1, 0);
+    check(0xff, 0x02, 0, -1, 0);
+    const u8 fixed[] = {0x80, 0x81, 0xe0};
+    const u16 wrong[] = {0, 0xaa55, 0xffff, 0x55ab};
+    for (unsigned i = 0; i < sizeof(fixed); i++) {
+        int id = i + 2;
+        check(fixed[i], 0x41, 0x55aa, id, 1);
+        for (unsigned j = 0; j < sizeof(wrong)/sizeof(*wrong); j++)
+            check(fixed[i], 0x41, wrong[j], id, 0);
+    }
+    check(0x82, 0x41, 0x55aa, -1, 0);
+    check(0x00, 0x41, 0x55aa, 0, 0);
+    return 0;
+}
+"""
+cc = shutil.which("cc") or shutil.which("clang") or shutil.which("gcc")
+if not cc:
+    raise SystemExit("native C compiler required")
+with tempfile.TemporaryDirectory(prefix="seabios-int13-dispatch-") as tmp:
+    c = Path(tmp) / "test.c"
+    exe = Path(tmp) / "test"
+    c.write_text(stub + edd + helpers + dispatch + checks)
+    subprocess.run([cc, "-std=gnu11", "-Wall", "-Wextra", "-Werror",
+                    "-Wno-unused-parameter", str(c), "-o", str(exe)], check=True)
+    subprocess.run([str(exe)], check=True)
+print("INT 13h drive dispatch and EDD handshake: 27 cases passed")
