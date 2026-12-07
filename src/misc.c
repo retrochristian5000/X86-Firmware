@@ -13,6 +13,7 @@
 #include "stacks.h" // call16_int
 #include "string.h" // memset
 #include "x86.h" // cpuid, CPUID_FPU
+#include "pentium-fdiv.h" // pentium_fdiv_sample
 
 #define PORT_MATH_CLEAR        0x00f0
 
@@ -71,6 +72,25 @@ handle_02(void)
     debug_isr(DEBUG_ISR_02);
 }
 
+// POST only: the diagnostic must not run in a 16-bit interrupt handler.
+static void
+pentium_fdiv_check(void)
+{
+    if (MODESEGMENT)
+        return;
+
+    u32 cr0 = cr0_read();
+    // Temporarily clear EM and TS; restore the original CR0 after the test.
+    asm volatile("movl %0, %%cr0" : : "r"(cr0 & ~0x0cu) : "memory");
+    u64 result = pentium_fdiv_sample();
+    asm volatile("movl %0, %%cr0" : : "r"(cr0) : "memory");
+
+    if (pentium_fdiv_correct(result))
+        dprintf(1, "Pentium FDIV diagnostic: sample passed\n");
+    else
+        dprintf(1, "WARNING: Pentium FDIV diagnostic: inaccurate result\n");
+}
+
 void
 mathcp_setup(void)
 {
@@ -79,17 +99,23 @@ mathcp_setup(void)
     // processors without CPUID need a separate hardware presence probe;
     // retain their existing BIOS behavior until one is available.
     u32 eax, ebx, ecx, edx;
-    int has_fpu = 1;
+    int has_fpu = 1, pentium = 0;
     cpuid(0, &eax, &ebx, &ecx, &edx);
     if (eax >= 1) {
+        int intel = ebx == 0x756e6547 && edx == 0x49656e69
+            && ecx == 0x6c65746e;
         cpuid(1, &eax, &ebx, &ecx, &edx);
         has_fpu = !!(edx & CPUID_FPU);
+        pentium = intel && (eax & 0xf00) == 0x500;
     }
 
     if (has_fpu) {
         // 80x87 coprocessor installed
         set_equipment_flags(0x02, 0x02);
         enable_hwirq(13, FUNC16(entry_75));
+        if (CONFIG_QEMU && pentium &&
+            romfile_loadint("opt/org.seabios/pentium-fdiv-check", 0))
+            pentium_fdiv_check();
     } else {
         set_equipment_flags(0x02, 0);
         dprintf(1, "CPU reports no x87 coprocessor\n");

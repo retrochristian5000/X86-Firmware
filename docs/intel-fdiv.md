@@ -40,3 +40,27 @@ References:
   https://www.betaarchive.com/wiki/index.php/Microsoft_KB_Archive/122323
 - Computational aspects of the Pentium affair:
   https://people.cs.vt.edu/~naren/Courses/CS3414/assignments/pentium.pdf
+
+## Optional firmware POST diagnostic
+
+The opt-in QEMU fw_cfg integer opt/org.seabios/pentium-fdiv-check
+(default 0) enables the known 4195835/3145727 sample on an Intel
+family-5 BSP that advertises an x87 FPU. This is an original
+SeaBIOS diagnostic, not a proprietary Intel BIOS service.
+
+Save CR0 and clear EM/TS temporarily. Preserve the x87 environment
+and register stack with 32-bit FNSAVE/FRSTOR, select 53-bit nearest
+rounding with masked exceptions, and compare the stored binary64
+result against 3ff557541c7c6b43h using integer arithmetic. Restore
+the x87 state and CR0 before logging the result. The test runs only
+during POST, not from an interrupt or guest runtime service.
+
+A mismatch warns but does not halt boot, clear the INT 11h FPU
+presence bit, change CPUID, disable hardware floating point,
+or bypass Windows 98's own diagnostic. A pass means only that
+the chosen sample was correct; it is not an exhaustive FPU test.
+No affected hardware is simulated by this firmware change.
+
+Native x86 tests check the actual arithmetic helper, control word,
+status word and stack preservation plus a synthetic mismatching
+result. They do not execute privileged CR0 operations or full POST.

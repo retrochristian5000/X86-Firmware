@@ -523,3 +523,18 @@ When the E801h range above 16 MiB contains more than 768 complete
 No E820 entries, actual guest RAM, or E801h/E881h/8Ah results are
 changed. Do not enable this indiscriminately for DOS, Windows 9x,
 updated Warp or newer systems. See docs/os2-bios.md for provenance.
+
+Pentium FDIV diagnostic
+=======================
+
+The optional **opt/org.seabios/pentium-fdiv-check** integer is
+disabled by default. On a QEMU Intel family-5 processor with an
+advertised x87 FPU, it enables a POST sample of the documented
+Pentium division error:
+
+    -fw_cfg name=opt/org.seabios/pentium-fdiv-check,string=1
+
+The result is logged through the firmware debug output. A failed
+sample warns but does not disable the FPU or halt boot. A successful
+sample is not an exhaustive arithmetic certification. See
+docs/intel-fdiv.md.
