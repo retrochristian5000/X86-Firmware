@@ -13,6 +13,7 @@ stub = r"""
 #include <stdint.h>
 #include <stddef.h>
 #include <stdarg.h>
+#include <string.h>
 typedef uint8_t u8;
 typedef uint16_t u16;
 typedef uint32_t u32;
@@ -88,6 +89,23 @@ int main(void)
     /* Non-ATA heuristic: 16-bit input products must not wrap as int. */
     check(1ULL << 40, (struct chs_s){65535, 65535, 63}, empty,
           0, TRANSLATION_NONE, TRANSLATION_LBA, 1024, 255, 63);
+    /* Invalid forced CHS must not acquire a different addressing map. */
+    for (u8 policy = TRANSLATION_NONE; policy <= TRANSLATION_RECHS; policy++) {
+        if (policy == TRANSLATION_LBA)
+            continue;
+        check(1032192, (struct chs_s){1024, 0, 63}, empty,
+              DTYPE_ATA, policy, policy, 0, 0, 0);
+        check(1032192, (struct chs_s){1024, 16, 64}, empty,
+              DTYPE_ATA, policy, policy, 0, 0, 0);
+        check(1032192, (struct chs_s){1024, 65535, 63}, empty,
+              DTYPE_ATA, policy, policy, 0, 0, 0);
+    }
+    check(1ULL << 30, (struct chs_s){2048, 129, 63}, empty,
+          DTYPE_ATA, TRANSLATION_LARGE, TRANSLATION_LARGE, 0, 0, 0);
+    check(1ULL << 30, (struct chs_s){2048, 128, 63}, empty,
+          DTYPE_ATA, TRANSLATION_LARGE, TRANSLATION_LARGE, 1024, 256, 63);
+    check(1032192, (struct chs_s){100, 16, 64}, empty,
+          0, TRANSLATION_NONE, TRANSLATION_LBA, 1024, 16, 63);
     return 0;
 }
 """
@@ -100,4 +118,74 @@ with tempfile.TemporaryDirectory(prefix="seabios-disk-translation-") as tmp:
                     "-fno-sanitize-recover=undefined", str(c), "-o", str(exe)],
                    check=True)
     subprocess.run([str(exe)], check=True)
-print("SeaBIOS disk geometry translation: 18 cases passed")
+print("SeaBIOS disk geometry translation: valid and invalid CHS cases passed")
+
+# Exercise the actual FDPT publishing path, including the 256-head case.
+start = src.index("static void\nfill_fdpt(")
+end = src.index("// Find spot to add a drive", start)
+header = (Path(__file__).resolve().parents[1] / "src/std/disk.h").read_text()
+fdpt = header[header.index("struct fdpt_s {"):header.index("// Floppy \"Disk Base Table\"")]
+fdpt_stub = r"""
+#include <assert.h>
+#include <stdint.h>
+#include <stddef.h>
+#include <string.h>
+typedef uint8_t u8;
+typedef uint16_t u16;
+#define PACKED __attribute__((packed))
+""" + fdpt + r"""
+struct chs_s { u16 cylinder, head, sector; };
+struct drive_s { struct chs_s lchs, pchs; };
+struct extended_bios_data_area_s { struct fdpt_s fdpt[2]; };
+struct segoff_s { u16 seg, offset; };
+static struct extended_bios_data_area_s ebda;
+static struct segoff_s vectors[256];
+#define SEGOFF(s,o) ((struct segoff_s){ (s), (o) })
+#define SET_IVT(n,v) (vectors[(n)] = (v))
+static struct extended_bios_data_area_s *get_ebda_ptr(void) { return &ebda; }
+static u16 get_ebda_seg(void) { return 0x9fc0; }
+static u8 checksum(const void *ptr, unsigned size)
+{
+    const u8 *p = ptr;
+    u8 sum = 0;
+    while (size--) sum += *p++;
+    return sum;
+}
+"""
+fdpt_checks = r"""
+int main(void)
+{
+    struct drive_s d = {{1024, 32, 63}, {2048, 16, 63}};
+    memset(&ebda, 0xff, sizeof(ebda));
+    fill_fdpt(&d, 0);
+    assert(vectors[0x41].seg == 0x9fc0);
+    assert(ebda.fdpt[0].heads == 32 && ebda.fdpt[0].phys_heads == 16);
+    assert(ebda.fdpt[0].a0h_signature == 0xa0);
+    assert(!checksum(&ebda.fdpt[0], sizeof(struct fdpt_s)));
+    d.lchs.head = 256;
+    fill_fdpt(&d, 0);
+    assert(!vectors[0x41].seg && !vectors[0x41].offset);
+    assert(!ebda.fdpt[0].heads && !ebda.fdpt[0].a0h_signature);
+    d.lchs = (struct chs_s){1024, 16, 63};
+    d.pchs = d.lchs;
+    fill_fdpt(&d, 1);
+    assert(vectors[0x46].seg == 0x9fc0);
+    assert(ebda.fdpt[1].heads == 16 && !ebda.fdpt[1].a0h_signature);
+    d.pchs.head = 256;
+    fill_fdpt(&d, 1);
+    assert(!vectors[0x46].seg && !vectors[0x46].offset);
+    d.pchs.head = 16;
+    d.lchs.sector = 0;
+    fill_fdpt(&d, 1);
+    assert(!vectors[0x46].seg && !vectors[0x46].offset);
+    return 0;
+}
+"""
+with tempfile.TemporaryDirectory(prefix="seabios-fdpt-") as tmp:
+    c = Path(tmp) / "test.c"
+    exe = Path(tmp) / "test"
+    c.write_text(fdpt_stub + src[start:end] + fdpt_checks)
+    subprocess.run(["cc", "-std=gnu11", "-Wall", "-Wextra", "-Werror",
+                    str(c), "-o", str(exe)], check=True)
+    subprocess.run([str(exe)], check=True)
+print("SeaBIOS fixed disk parameter table checks passed")

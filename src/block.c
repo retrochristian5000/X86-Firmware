@@ -99,7 +99,8 @@ get_translation(struct drive_s *drive)
     u16 spt = drive->pchs.sector;
     u64 sectors = drive->sectors;
     u64 psectors = (u64)heads * cylinders * spt;
-    if (!heads || !cylinders || !spt || psectors > sectors)
+    if (!heads || heads > 255 || !cylinders || !spt || spt > 63
+        || psectors > sectors)
         // pchs doesn't look valid - use LBA.
         return TRANSLATION_LBA;
 
@@ -121,6 +122,15 @@ setup_translation(struct drive_s *drive)
     u16 spt = drive->pchs.sector;
     u64 sectors = drive->sectors;
     const char *desc = NULL;
+
+    // Explicit CMOS modes must not turn invalid physical geometry into
+    // a different CHS mapping. EDD remains available independently.
+    if (translation != TRANSLATION_LBA && translation != TRANSLATION_HOST
+        && (!heads || heads > 255 || !cylinders || !spt || spt > 63)) {
+        dprintf(1, "Invalid physical CHS for translation %d\n", translation);
+        memset(&drive->lchs, 0, sizeof(drive->lchs));
+        return;
+    }
 
     switch (translation) {
     default:
@@ -171,6 +181,12 @@ setup_translation(struct drive_s *drive)
         if (translation == TRANSLATION_LARGE)
             desc = "large";
         while (cylinders > 1024) {
+            // Preserve the existing mapping for valid translated heads.
+            // An unrepresentable result must not wrap or be advertised.
+            if (heads > 128) {
+                memset(&drive->lchs, 0, sizeof(drive->lchs));
+                return;
+            }
             cylinders >>= 1;
             heads <<= 1;
 
@@ -222,6 +238,14 @@ fill_fdpt(struct drive_s *drive, int hdid)
     u16 nps = drive->pchs.sector;
 
     struct fdpt_s *fdpt = &get_ebda_ptr()->fdpt[hdid];
+    memset(fdpt, 0, sizeof(*fdpt));
+    // INT 13h encodes the maximum head index, but this table stores a
+    // byte-sized count. Do not publish a wrapped count or missing CHS.
+    if (!nlc || nlc > 1024 || !nlh || nlh > 255 || !nls || nls > 63
+        || !npc || !nph || nph > 255 || !nps || nps > 63) {
+        SET_IVT(hdid == 0 ? 0x41 : 0x46, SEGOFF(0, 0));
+        return;
+    }
     fdpt->precompensation = 0xffff;
     fdpt->drive_control_byte = 0xc0 | ((nph > 8) << 3);
     fdpt->landing_zone = npc;
@@ -364,7 +388,8 @@ fill_generic_edd(struct segoff_s edd, struct drive_s *drive_fl
         SET_FARVAR(seg, param_far->heads, 0xffffffff);
         SET_FARVAR(seg, param_far->spt, 0xffffffff);
     } else {
-        if (lba > (u64)nps*nph*0x3fff) {
+        if (!npc || !nph || !nps || nps > 63
+            || lba > (u64)nps*nph*0x3fff) {
             SET_FARVAR(seg, param_far->infos, 0x00); // geometry is invalid
             SET_FARVAR(seg, param_far->cylinders, 0x3fff);
         } else {
