@@ -21,6 +21,8 @@ stub = r"""
 #include <string.h>
 typedef uint8_t u8;
 typedef uint16_t u16;
+typedef uint32_t u32;
+#define VARLOW
 struct bios_data_area_s {
     u8 prefix[0x17];
     u16 kbd_flag0;
@@ -77,6 +79,50 @@ static void read_key(u16 expected)
     dequeue_key(&r, 1, 1);
     assert(r.ax == expected);
 }
+/* ANSI.SYS /K selects legacy INT 16h; the default uses enhanced reads.
+ * Exercise the common dequeue implementation without changing its policy.
+ */
+static void check_console_keys(void)
+{
+    static const u16 cases[][3] = {
+        {0x1e61, 0x1e61, 0x1e61}, {0x4be0, 0x4b00, 0x4be0},
+        {0xe00d, 0x1c0d, 0xe00d}, {0xe00a, 0x1c0a, 0xe00a},
+        {0xe02f, 0x352f, 0xe02f}, {0x4bf0, 0x4b00, 0x4b00},
+        {0x00e0, 0x00e0, 0x00e0}, {0x00f0, 0x00f0, 0x00f0}
+    };
+    for (unsigned i = 0; i < sizeof(cases)/sizeof(cases[0]); i++) {
+        for (int mode = 0; mode <= 1; mode++) {
+            struct bregs r = {F_ZF, 0};
+            u16 head = GET_BDA(kbd_buf_head);
+            assert(enqueue_key(cases[i][0]));
+            assert(enqueue_key(0x3062));
+            u16 tail = GET_BDA(kbd_buf_tail);
+            dequeue_key(&r, 0, 0);
+            assert(!(r.flags & F_ZF) && r.ax == cases[i][1]);
+            dequeue_key(&r, 0, 1);
+            assert(!(r.flags & F_ZF) && r.ax == cases[i][2]);
+            assert(GET_BDA(kbd_buf_head) == head && GET_BDA(kbd_buf_tail) == tail);
+            dequeue_key(&r, 1, mode);
+            assert(r.ax == cases[i][mode + 1]);
+            assert(GET_BDA(kbd_buf_head) != head && GET_BDA(kbd_buf_tail) == tail);
+            dequeue_key(&r, 1, !mode);
+            assert(r.ax == 0x3062);
+            for (int peek = 0; peek <= 1; peek++) {
+                dequeue_key(&r, 0, peek);
+                assert(r.flags & F_ZF);
+            }
+            assert(GET_BDA(kbd_buf_head) == tail);
+        }
+    }
+    SET_BDA(kbd_flag0, 0);
+    kbd_set_modifier(0, 0, KF0_CTRLACTIVE, KF0_LCTRL, KF1_RCTRL);
+    kbd_set_modifier(0, 1, KF0_CTRLACTIVE, KF0_LCTRL, KF1_RCTRL);
+    kbd_set_modifier(1, 0, KF0_CTRLACTIVE, KF0_LCTRL, KF1_RCTRL);
+    assert(GET_BDA(kbd_flag0) & KF0_CTRLACTIVE);
+    kbd_set_modifier(1, 1, KF0_CTRLACTIVE, KF0_LCTRL, KF1_RCTRL);
+    assert(!(GET_BDA(kbd_flag0) & KF0_CTRLACTIVE));
+}
+
 int main(void)
 {
     struct bregs r = {0};
@@ -163,6 +209,7 @@ int main(void)
     assert(GET_BDA(soft_reset_flag) == 0x1234);
     kbd_init();
     assert(GET_BDA(break_flag) == 0);
+    check_console_keys();
     return 0;
 }
 """
@@ -178,4 +225,4 @@ with tempfile.TemporaryDirectory(prefix="seabios-kbd-ring-") as tmp:
                     "-Wno-int-to-pointer-cast", str(source), "-o", str(binary)],
                    check=True)
     subprocess.run([str(binary)], check=True)
-print("SeaBIOS BDA keyboard ring: wrap, full, empty, malformed, relocated and break checks passed")
+print("SeaBIOS BDA keyboard ring: wrap, full, empty, malformed, relocated, break and console-key checks passed")
