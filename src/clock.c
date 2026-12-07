@@ -8,6 +8,7 @@
 #include "biosvar.h" // SET_BDA
 #include "bregs.h" // struct bregs
 #include "rtc-wait.h" // rtc_wait_irq_available
+#include "rtc-date.h" // rtc_date_valid
 #include "hw/pic.h" // pic_eoi1
 #include "hw/ps2port.h" // ps2_check_event
 #include "hw/rtc.h" // rtc_read
@@ -34,11 +35,12 @@ u8 Century VARLOW;
 // The seconds check also catches an update that completes during the read.
 // For QEMU dates, include the RTC century in the same snapshot.
 static int
-rtc_read_triplet(u8 high, u8 middle, u8 low, u32 *value)
+rtc_read_triplet(u8 high, u8 middle, u8 low, u32 *value, u8 *mode)
 {
     for (int i = 0; i < 3; i++) {
         if (rtc_updating())
             break;
+        u8 status_b = mode ? rtc_read(CMOS_STATUS_B) : 0;
         u8 seconds = rtc_read(CMOS_RTC_SECONDS);
         u32 data = (u32)rtc_read(high) << 16;
         data |= (u32)rtc_read(middle) << 8;
@@ -46,8 +48,11 @@ rtc_read_triplet(u8 high, u8 middle, u8 low, u32 *value)
         if (CONFIG_QEMU && high == CMOS_RTC_YEAR)
             data |= (u32)rtc_read(CMOS_CENTURY) << 24;
         if (seconds == rtc_read(CMOS_RTC_SECONDS)
-            && !(rtc_read(CMOS_STATUS_A) & RTC_A_UIP)) {
+            && !(rtc_read(CMOS_STATUS_A) & RTC_A_UIP)
+            && (!mode || !((status_b ^ rtc_read(CMOS_STATUS_B)) & RTC_B_BIN))) {
             *value = data;
+            if (mode)
+                *mode = status_b;
             return 0;
         }
     }
@@ -63,7 +68,7 @@ clock_setup(void)
     rtc_setup();
     u32 time;
     if (!rtc_read_triplet(CMOS_RTC_HOURS, CMOS_RTC_MINUTES,
-                          CMOS_RTC_SECONDS, &time)) {
+                          CMOS_RTC_SECONDS, &time, NULL)) {
         u32 seconds = bcd2bin(time);
         u32 minutes = bcd2bin(time >> 8);
         u32 hours = bcd2bin(time >> 16);
@@ -126,7 +131,7 @@ handle_1a02(struct bregs *regs)
 {
     u32 time;
     if (rtc_read_triplet(CMOS_RTC_HOURS, CMOS_RTC_MINUTES,
-                         CMOS_RTC_SECONDS, &time)) {
+                         CMOS_RTC_SECONDS, &time, NULL)) {
         set_invalid(regs);
         return;
     }
@@ -179,15 +184,27 @@ handle_1a04(struct bregs *regs)
 {
     regs->ah = 0;
     u32 date;
+    u8 mode;
     if (rtc_read_triplet(CMOS_RTC_YEAR, CMOS_RTC_MONTH,
-                         CMOS_RTC_DAY_MONTH, &date)) {
+                         CMOS_RTC_DAY_MONTH, &date, &mode)) {
         set_invalid(regs);
         return;
     }
-    regs->cl = date >> 16;
-    regs->dh = date >> 8;
-    regs->dl = date;
-    regs->ch = CONFIG_QEMU ? date >> 24 : GET_LOW(Century);
+    // The BIOS date ABI is BCD even when CMOS stores binary.
+    int binary = mode & RTC_B_BIN;
+    int century = CONFIG_QEMU
+        ? rtc_date_component(date >> 24, binary) : GET_LOW(Century);
+    int year = rtc_date_component((date >> 16) & 0xff, binary);
+    int month = rtc_date_component((date >> 8) & 0xff, binary);
+    int day = rtc_date_component(date & 0xff, binary);
+    if (!rtc_date_valid(century, year, month, day)) {
+        set_invalid(regs);
+        return;
+    }
+    regs->ch = century;
+    regs->cl = year;
+    regs->dh = month;
+    regs->dl = day;
     regs->al = regs->ch;
     set_success(regs);
 }
@@ -206,17 +223,21 @@ handle_1a05(struct bregs *regs)
     //
     // Bit4 in try#1 flipped in hardware (forced low) due to bit7=1
     // My assumption: RegB = (RegB & 01111111b)
-    if (rtc_updating()) {
+    if (!rtc_date_valid(regs->ch, regs->cl, regs->dh, regs->dl)
+        || rtc_updating()) {
         set_invalid(regs);
         return;
     }
     u8 old_b = rtc_read(CMOS_STATUS_B);
     rtc_write(CMOS_STATUS_B, old_b | RTC_B_SET);
-    rtc_write(CMOS_RTC_YEAR, regs->cl);
-    rtc_write(CMOS_RTC_MONTH, regs->dh);
-    rtc_write(CMOS_RTC_DAY_MONTH, regs->dl);
+    int binary = old_b & RTC_B_BIN;
+    rtc_write(CMOS_RTC_YEAR, binary ? rtc_date_bcd_decode(regs->cl) : regs->cl);
+    rtc_write(CMOS_RTC_MONTH, binary ? rtc_date_bcd_decode(regs->dh) : regs->dh);
+    rtc_write(CMOS_RTC_DAY_MONTH,
+              binary ? rtc_date_bcd_decode(regs->dl) : regs->dl);
     if (CONFIG_QEMU)
-        rtc_write(CMOS_CENTURY, regs->ch);
+        rtc_write(CMOS_CENTURY,
+                  binary ? rtc_date_bcd_decode(regs->ch) : regs->ch);
     else
         SET_LOW(Century, regs->ch);
     // clear halt-clock bit

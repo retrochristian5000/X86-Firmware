@@ -119,6 +119,9 @@ jobs:
       - name: Verify bounded boot-menu timeout without IRQ0
         run: python3 scripts/test-boot-menu-timeout.py
 
+      - name: Verify Phoenix-compatible Y2K calendar and RTC date services
+        run: python3 scripts/test-phoenix-y2k.py
+
       - name: Verify large-disk EDD packets and ATA LBA48 taskfiles
         run: |
           python3 scripts/test-int13-packet.py
