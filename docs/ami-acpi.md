@@ -1,0 +1,24 @@
+# AMI-era ACPI compatibility
+
+Windows 98 requires ACPI 1.0 compliant firmware and hardware (Microsoft
+KB 195218). QEMU's PIIX path already emits a revision-zero RSDP and an
+ACPI 1.0 revision-one FADT and supports strict-acpi1-fadt. SeaBIOS now
+interprets revision-one FADT fields according to that revision: later
+extended DSDT/FACS pointers, RESET_REG and HW_REDUCED_ACPI are not
+interpreted from a legacy FADT. A modern FADT's invalid extended DSDT
+pointer can fall back to a separately validated legacy DSDT.
+
+The FACS has no checksum. Its address must be 64-byte aligned, its
+length at least 64 bytes, and the complete structure must fit within
+the known ACPI table allocation (when available). A legacy wake vector
+must be below 1 MiB because SeaBIOS uses a real-mode far call. No new
+sleep states, vendor IDs or proprietary AMI BIOS calls are advertised.
+These changes do not establish Windows 98 S3/S4 compatibility.
+
+References:
+- ACPI 1.0b, sections 5.2.5 and 5.2.6, tables 5-6 and 5-7:
+  https://stuff.mit.edu/afs/sipb/contrib/doc/specs/protocol/acpi/acpi10b.pdf
+- Microsoft KB 195218:
+  https://www.betaarchive.com/wiki/index.php/Microsoft_KB_Archive/195218
+- ACPI 6.5, section 5.2 (later FADT fields):
+  https://uefi.org/specs/ACPI/6.5/05_ACPI_Software_Programming_Model.html

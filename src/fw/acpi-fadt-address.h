@@ -7,9 +7,10 @@
 // when the extended address is absent or outside that space.
 static inline unsigned int
 acpi_fadt_address(const unsigned char *table, unsigned int length,
-                  unsigned int offset, unsigned int legacy)
+                  unsigned int revision, unsigned int offset,
+                  unsigned int legacy)
 {
-    if (offset > length || length - offset < 8)
+    if (revision <= 1 || offset > length || length - offset < 8)
         return legacy;
     const unsigned char *p = table + offset;
     if (p[4] || p[5] || p[6] || p[7])
@@ -17,6 +18,26 @@ acpi_fadt_address(const unsigned char *table, unsigned int length,
     unsigned int addr = (unsigned int)p[0] | ((unsigned int)p[1] << 8)
         | ((unsigned int)p[2] << 16) | ((unsigned int)p[3] << 24);
     return addr ? addr : legacy;
+}
+
+// ACPI 1.0b section 5.2.6: FACS is aligned and at least 64 bytes.
+static inline int
+acpi_facs_address_valid(unsigned int addr, unsigned int remaining)
+{
+    return addr && !(addr & 63U) && remaining >= 64;
+}
+
+static inline int
+acpi_facs_length_valid(unsigned int length, unsigned int remaining)
+{
+    return length >= 64 && length <= remaining;
+}
+
+// SeaBIOS resumes via a real-mode far call, not a 64-bit wake vector.
+static inline int
+acpi_real_wake_valid(unsigned int vector)
+{
+    return vector && vector < 0x100000U;
 }
 
 // The reset implementation writes one byte, using a 32-bit physical

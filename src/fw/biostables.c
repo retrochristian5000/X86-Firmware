@@ -212,9 +212,12 @@ find_acpi_dsdt(void)
     struct fadt_descriptor_rev1 *fadt = find_acpi_fadt();
     if (!fadt)
         return NULL;
-    u32 addr = acpi_fadt_address((void*)fadt, fadt->length,
+    u32 addr = acpi_fadt_address((void*)fadt, fadt->length, fadt->revision,
                                  ACPI_FADT_X_DSDT_OFFSET, fadt->dsdt);
-    return acpi_table_at(addr, DSDT_SIGNATURE);
+    void *dsdt = acpi_table_at(addr, DSDT_SIGNATURE);
+    if (!dsdt && addr != fadt->dsdt)
+        dsdt = acpi_table_at(fadt->dsdt, DSDT_SIGNATURE);
+    return dsdt;
 }
 
 u32
@@ -223,18 +226,22 @@ find_resume_vector(void)
     struct fadt_descriptor_rev1 *fadt = find_acpi_fadt();
     if (!fadt)
         return 0;
-    u32 addr = acpi_fadt_address((void*)fadt, fadt->length,
+    u32 addr = acpi_fadt_address((void*)fadt, fadt->length, fadt->revision,
                                  ACPI_FADT_X_FACS_OFFSET, fadt->firmware_ctrl);
-    if (!addr || addr > (u32)-1 - sizeof(struct facs_descriptor_rev1))
+    u32 remaining = acpi_table_remaining(AcpiTableBase, AcpiTableSize, addr);
+    if (!acpi_facs_address_valid(addr, remaining))
         return 0;
     struct facs_descriptor_rev1 *facs = (void*)addr;
     dprintf(4, "facs=%p\n", facs);
-    // FACS is a mutable control structure and has no ACPI table checksum.
-    if (facs->signature != FACS_SIGNATURE || facs->length < sizeof(*facs))
+    // FACS is mutable and has no ACPI table checksum.
+    if (facs->signature != FACS_SIGNATURE
+        || !acpi_facs_length_valid(facs->length, remaining))
         return 0;
-    // Found it.
-    dprintf(4, "resume addr=%d\n", facs->firmware_waking_vector);
-    return facs->firmware_waking_vector;
+    u32 vector = facs->firmware_waking_vector;
+    if (!acpi_real_wake_valid(vector))
+        return 0;
+    dprintf(4, "resume addr=%x\n", vector);
+    return vector;
 }
 
 static struct acpi_20_generic_address acpi_reset_reg;
@@ -291,7 +298,8 @@ find_acpi_features(void)
     u32 pm1a_cnt = le32_to_cpu(fadt->pm1a_cnt_blk);
     dprintf(4, "pm_tmr_blk=%x\n", pm_tmr);
     // Legacy fixed registers are system I/O, not truncated memory addresses.
-    if (!(fadt->flags & ACPI_FADT_F_HW_REDUCED_ACPI)) {
+    if (fadt->revision <= 1
+        || !(fadt->flags & ACPI_FADT_F_HW_REDUCED_ACPI)) {
         if (pm_tmr && pm_tmr <= 0xfffc && fadt->pm_tmr_len == 4)
             pmtimer_setup(pm_tmr);
         if (pm1a_cnt && pm1a_cnt <= 0xfffe && fadt->pm1_cnt_len >= 2)
@@ -301,7 +309,7 @@ find_acpi_features(void)
     // Theoretically we should check the 'reset_reg_sup' flag, but Windows
     // doesn't and thus nobody seems to *set* it. If the table is large enough
     // to include it, let the sanity checks in acpi_set_reset_reg() suffice.
-    if (fadt->length >= 129) {
+    if (fadt->revision > 1 && fadt->length >= 129) {
         void *p = fadt;
         acpi_set_reset_reg(p + 116, *(u8 *)(p + 128));
     }
