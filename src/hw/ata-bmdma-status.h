@@ -11,4 +11,18 @@ ata_bmdma_ack_value(unsigned char status)
     return (status & 0x60) | 0x06;
 }
 
+// Do not replace a live PRD table or change the direction of a started engine.
+static inline int
+ata_bmdma_idle(unsigned char command, unsigned char status)
+{
+    return !(command & 1) && !(status & 1);
+}
+
+// Both primary and secondary eight-byte register banks must fit I/O space.
+static inline int
+ata_bmdma_base_valid(unsigned int base)
+{
+    return base && base <= 0xfff0 && !(base & 15);
+}
+
 #endif

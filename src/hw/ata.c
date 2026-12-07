@@ -382,6 +382,9 @@ struct sff_dma_prd {
     u32 count;
 };
 
+// Keep bus-master descriptors out of the live 16-bit extra stack.
+struct sff_dma_prd AtaDmaPrds[ATA_PRD_MAX] VARLOW __aligned(128);
+
 // Check if DMA available and setup transfer if so.
 static int
 ata_try_dma(struct disk_op_s *op, int iswrite, int blocksize)
@@ -394,7 +397,12 @@ ata_try_dma(struct disk_op_s *op, int iswrite, int blocksize)
         op->drive_fl, struct atadrive_s, drive);
     struct ata_channel_s *chan_gf = GET_GLOBALFLAT(adrive_gf->chan_gf);
     u16 iomaster = GET_GLOBALFLAT(chan_gf->iomaster);
-    if (!iomaster || !GET_GLOBALFLAT(adrive_gf->dma_supported))
+    if (!iomaster)
+        return -1;
+    // A busy engine cannot safely be replaced by a PIO command either.
+    if (!ata_bmdma_idle(inb(iomaster + BM_CMD), inb(iomaster + BM_STATUS)))
+        return -2;
+    if (!GET_GLOBALFLAT(adrive_gf->dma_supported))
         return -1;
     if (!op->count || blocksize <= 0 ||
         (u32)blocksize > (ATA_PRD_MAX * 0x10000u) / op->count)
@@ -403,7 +411,7 @@ ata_try_dma(struct disk_op_s *op, int iswrite, int blocksize)
 
     // Validate the PRD placement and payload before touching the table
     // or the bus-master registers. Unsupported layouts use PIO.
-    struct sff_dma_prd *dma = MAKE_FLATPTR(SEG_LOW, ExtraStack);
+    struct sff_dma_prd *dma = MAKE_FLATPTR(SEG_LOW, AtaDmaPrds);
     struct sff_dma_prd *origdma = dma;
     if (!ata_dma_prd_count(dest, bytes, (u32)origdma)) {
         dprintf(3, "IDE DMA: unsuitable buffer/table; using PIO\n");
@@ -564,6 +572,10 @@ ata_readwrite(struct disk_op_s *op, int iswrite)
     }
 
     int usepio = ata_try_dma(op, iswrite, DISK_SECTOR_SIZE);
+    if (usepio == -2) {
+        op->count = 0;
+        return DISK_RET_ECONTROLLER;
+    }
 
     struct ata_pio_command cmd;
     memset(&cmd, 0, sizeof(cmd));
@@ -974,6 +986,11 @@ init_drive_ata(struct atadrive_s *dummy, u16 *buffer)
     adrive->drive.type = DTYPE_ATA;
     adrive->drive.blksize = DISK_SECTOR_SIZE;
     adrive->dma_supported = !!(buffer[49] & (1 << 8));
+    // Report IDENTIFY mode words, not a claim of BIOS timing negotiation.
+    dprintf(3, "ata%d-%d DMA: capable=%d MWDMA=%04x UDMA=%04x valid=%d\n",
+            adrive->chan_gf->ataid, adrive->slave, adrive->dma_supported,
+            buffer[63], (buffer[53] & 4) ? buffer[88] : 0,
+            !!(buffer[53] & 4));
 
     adrive->drive.pchs.cylinder = buffer[1];
     adrive->drive.pchs.head = buffer[3];
@@ -1163,7 +1180,15 @@ init_pciata(struct pci_device *pci, u8 prog_if)
         u32 bar = pci_config_readl(pci->bdf, PCI_BASE_ADDRESS_4);
         if (bar & PCI_BASE_ADDRESS_SPACE_IO) {
             master = pci_enable_iobar(pci, PCI_BASE_ADDRESS_4);
-            pci_enable_busmaster(pci);
+            if (ata_bmdma_base_valid(master)) {
+                pci_enable_busmaster(pci);
+                u16 enabled = pci_config_readw(pci->bdf, PCI_COMMAND);
+                if ((enabled & (PCI_COMMAND_IO | PCI_COMMAND_MASTER))
+                    != (PCI_COMMAND_IO | PCI_COMMAND_MASTER))
+                    master = 0;
+            } else {
+                master = 0;
+            }
         }
     }
 

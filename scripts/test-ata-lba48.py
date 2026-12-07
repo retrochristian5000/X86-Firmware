@@ -19,6 +19,7 @@ typedef uint64_t u64;
 #define DISK_RET_SUCCESS 0
 #define DISK_RET_EADDRNOTFOUND 4
 #define DISK_RET_EBADTRACK 12
+#define DISK_RET_ECONTROLLER 0x20
 #define DISK_SECTOR_SIZE 512
 #define ATA_CB_DH_LBA 0x40
 #define ATA_CMD_READ_SECTORS 0x20
@@ -116,6 +117,15 @@ int main(void)
     run(limit + 2, limit - 1, 2, 1, 0);
     run(limit + 2, limit, 1, 1, 0);
     run(UINT64_MAX, UINT64_MAX - 1, 2, 1, 0);
+    // A started DMA engine must not be replaced by a PIO or DMA command.
+    struct drive_s drive = {4096};
+    for (int write = 0; write <= 1; write++) {
+        struct disk_op_s op = {&drive, 0, 1};
+        pio = -2;
+        attempts = commands = 0;
+        assert(ata_readwrite(&op, write) == DISK_RET_ECONTROLLER);
+        assert(!op.count && attempts == 1 && !commands);
+    }
     return 0;
 }
 """
@@ -126,4 +136,4 @@ with tempfile.TemporaryDirectory(prefix="seabios-ata-lba48-") as tmp:
     subprocess.run(["cc", "-std=gnu11", "-Wall", "-Wextra", "-Werror",
                     str(c), "-o", str(exe)], check=True)
     subprocess.run([str(exe)], check=True)
-print("ATA LBA28/48 taskfile: 52 read/write PIO/DMA cases passed")
+print("ATA LBA28/48 taskfile: 52 read/write PIO/DMA cases and 2 busy-engine cases passed")

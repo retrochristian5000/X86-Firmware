@@ -6,14 +6,13 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
-source = (root / 'src/hw/ata.c').read_text()
-start = source.index('struct sff_dma_prd {')
-end = source.index('// Check if DMA available and setup transfer if so.', start)
+headers = (root / 'src/hw/ata-prd.h').read_text() + "\n" + (
+    root / 'src/hw/ata-bmdma-status.h').read_text()
 program = r"""
 #include <assert.h>
 #include <stdint.h>
 typedef uint32_t u32;
-""" + source[start:end] + r"""
+""" + headers + r"""
 int main(void)
 {
     assert(ata_dma_prd_count(0x10000, 512, 0x7000) == 1);
@@ -36,6 +35,16 @@ int main(void)
     assert(ata_dma_prd_count(0x7008, 512, 0x7000) == 1);
     assert(ata_dma_prd_count(0x10000, 512, 0xfffffff8u) == 1);
     assert(!ata_dma_prd_count(0x10000, 512, 0xfffffffcu));
+    for (unsigned int cmd = 0; cmd < 256; cmd++)
+        for (unsigned int status = 0; status < 256; status++)
+            assert(ata_bmdma_idle(cmd, status) ==
+                   (!(cmd & 1) && !(status & 1)));
+    assert(ata_bmdma_base_valid(0xc000));
+    assert(ata_bmdma_base_valid(0xfff0));
+    assert(!ata_bmdma_base_valid(0));
+    assert(!ata_bmdma_base_valid(0xfff8));
+    assert(!ata_bmdma_base_valid(0x10000));
+    assert(!ata_bmdma_base_valid(0xc004));
     return 0;
 }
 """
