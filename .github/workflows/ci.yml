@@ -112,6 +112,9 @@ jobs:
       - name: Verify bounded boot-menu timeout without IRQ0
         run: python3 scripts/test-boot-menu-timeout.py
 
+      - name: Verify INT 13h legacy CHS geometry encoding
+        run: python3 scripts/test-int13-geometry.py
+
       - name: Verify INT 13h drive dispatch and EDD handshake
         run: python3 scripts/test-int13-dispatch.py
 

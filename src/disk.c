@@ -308,6 +308,12 @@ disk_1308(struct bregs *regs, struct drive_s *drive_fl)
     // Get logical geometry from table
     struct chs_s chs = getLCHS(drive_fl);
     u16 nlc=chs.cylinder, nlh=chs.head, nls=chs.sector;
+    // Reject geometry that cannot be represented in legacy CHS registers.
+    // Validate counts before converting them to zero-based maxima.
+    if (!nlc || nlc > 1024 || !nlh || nlh > 256 || !nls || nls > 63) {
+        disk_ret(regs, DISK_RET_EPARAM);
+        return;
+    }
     nlc--;
     nlh--;
     u8 count;
