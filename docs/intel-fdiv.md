@@ -64,3 +64,18 @@ No affected hardware is simulated by this firmware change.
 Native x86 tests check the actual arithmetic helper, control word,
 status word and stack preservation plus a synthetic mismatching
 result. They do not execute privileged CR0 operations or full POST.
+
+## Pentium and PIIX3
+
+Intel 430HX and 430VX systems used the Pentium host bus and PIIX3
+over PCI. The 440FX/PIIX3 configuration with a P5 CPU is a
+synthetic compatibility platform. The FDIV erratum is internal
+to the CPU; PIIX3's FERR#/IGNNE#/IRQ13 handshake is a separate
+legacy numeric exception interface. Port F0h acknowledges IRQ13
+and asserts IGNNE# only while FERR# is active (82371SB section
+2.5.4). The QEMU regression pentium-piix3-ferr tests this
+handshake without injecting a divider defect. Existing INT 75h
+acknowledgment and FPU equipment reporting are unchanged.
+
+Reference: Intel 82371SB PIIX3 datasheet, section 2.5.4:
+https://www.alldatasheet.com/html-pdf/66091/INTEL/82371SB/9820/75/82371SB.html
