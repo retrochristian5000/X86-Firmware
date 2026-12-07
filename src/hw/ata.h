@@ -22,6 +22,7 @@ struct atadrive_s {
     u8 slave;
     u8 dma_supported; // IDENTIFY DEVICE word 49, bit 8
     u8 packet_size; // IDENTIFY PACKET DEVICE word 0, bits 1:0
+    u8 packet_irq_drq; // IDENTIFY PACKET DEVICE word 0, bits 6:5
 };
 
 // ATA/ATAPI IDENTIFY PACKET DEVICE word 0: reserved encodings are invalid.
@@ -33,6 +34,13 @@ ata_packet_size(unsigned int identify_word)
     case 1: return 16;
     default: return 0;
     }
+}
+
+// Historical ATAPI devices may interrupt when ready for the packet.
+static inline int
+ata_packet_irq_drq(unsigned int identify_word)
+{
+    return (identify_word & 0x60) == 0x20;
 }
 
 // ata.c

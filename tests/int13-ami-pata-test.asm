@@ -83,8 +83,70 @@ start:
     mov word [si], 30
     int 0x13
     jnc fail
+    ; Secondary slave ATAPI CD-ROM (no medium required).
+    mov dl, 0xe0
+    mov si, params
+    mov word [si], 66
+    mov ax, 0x4800
+    int 0x13
+    jc fail
+    cmp word [si+30], 0xbedd
+    jne fail
+    cmp byte [si+32], 36
+    jne fail
+    cmp dword [si+40], 'ATAP'
+    jne fail
+    cmp dword [si+44], 'I   '
+    jne fail
+    cmp byte [si+56], 1
+    jne fail
+    cmp byte [si+57], 0
+    jne fail
+    les di, [si+26]
+    cmp word [es:di], 0x170
+    jne fail
+    cmp word [es:di+2], 0x376
+    jne fail
+    cmp byte [es:di+4], 0xb0
+    jne fail
+    mov ax, [es:di+10]
+    and ax, 0x70
+    cmp ax, 0x60
+    jne fail
+    call sum
+    ; Verify both variants' checksums over their device-path extension.
+    mov di, si
+    add di, 30
+    mov cx, 36
+    call path_sum
+    mov word [si], 74
+    mov ax, 0x4800
+    mov dl, 0xe0
+    int 0x13
+    jc fail
+    cmp byte [si+32], 44
+    jne fail
+    cmp dword [si+40], 'ATAP'
+    jne fail
+    cmp dword [si+44], 'I   '
+    jne fail
+    cmp byte [si+56], 1
+    jne fail
+    mov di, si
+    add di, 30
+    mov cx, 44
+    call path_sum
     mov al, 0x10
     jmp exit
+path_sum:
+    xor al, al
+.next:
+    add al, [di]
+    inc di
+    loop .next
+    test al, al
+    jnz fail
+    ret
 query:
     mov word [si], 30
     mov ax, 0x4800
@@ -117,6 +179,6 @@ exit:
     hlt
     jmp .halt
 first: dd 0
-params: times 30 db 0
+params: times 74 db 0
 times 510-($-$$) db 0
 dw 0xaa55

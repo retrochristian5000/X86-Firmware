@@ -30,7 +30,8 @@ with tempfile.TemporaryDirectory(prefix="seabios-ami-pata-") as tmp:
            "-device", "isa-debug-exit,iobase=0xf4,iosize=4"]
     for i, image in enumerate(images):
         cmd.extend(["-drive", f"file={image},format=raw,if=ide,index={i},snapshot=on"])
+    cmd.extend(["-drive", "if=ide,index=3,media=cdrom,readonly=on"])
     result = subprocess.run(cmd, capture_output=True, timeout=30)
     if result.returncode != 33:
         raise SystemExit(f"PATA probe failed: exit={result.returncode}, {result.stderr!r}")
-print("AMI PATA drive pointers, ports, IRQs and DPTE checksums passed")
+print("PATA/ATAPI drive pointers, ports, IRQs and EDD path checksums passed")

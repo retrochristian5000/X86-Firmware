@@ -382,6 +382,7 @@ int main(void)
         unsigned size = (word & 3) == 0 ? 12 :
                         (word & 3) == 1 ? 16 : 0;
         assert(ata_packet_size(word) == size);
+        assert(ata_packet_irq_drq(word) == ((word & 0x60) == 0x20));
     }
     struct ata_channel_s channel = { 0x170, 0x374 };
     struct atadrive_s drive = { .chan_gf = &channel };

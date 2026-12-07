@@ -344,6 +344,7 @@ map_floppy_drive(struct drive_s *drive)
 #define EDD_BUS_MASK   0x0f
 #define EDD_ATA        0x10
 #define EDD_SCSI       0x20
+#define EDD_ATAPI      0x30
 #define EDD_IFACE_MASK 0xf0
 
 // Fill in EDD info
@@ -433,6 +434,8 @@ fill_generic_edd(struct segoff_s edd, struct drive_s *drive_fl
     const char *iface_type = "ATA     ";
     if ((bus_iface & EDD_IFACE_MASK) == EDD_SCSI)
         iface_type = "SCSI    ";
+    else if ((bus_iface & EDD_IFACE_MASK) == EDD_ATAPI)
+        iface_type = "ATAPI   ";
     memcpy_far(seg, param_far->iface_type, SEG_BIOS, iface_type
                , sizeof(param_far->iface_type));
     if (t13) {
@@ -497,8 +500,10 @@ fill_ata_edd(struct segoff_s edd, struct drive_s *drive_gf)
     int bdf = GET_GLOBALFLAT(chan_gf->pci_bdf);
     u8 channel = GET_GLOBALFLAT(chan_gf->chanid);
 
+    int atapi = GET_GLOBALFLAT(drive_gf->type) == DTYPE_ATA_ATAPI;
     u16 options = 0;
-    if (GET_GLOBALFLAT(drive_gf->type) == DTYPE_ATA) {
+    if (!atapi) {
+        options |= 1<<4; // ATA taskfile LBA addressing
         u8 translation = GET_GLOBALFLAT(drive_gf->translation);
         if ((translation != TRANSLATION_NONE) &&
             (translation != TRANSLATION_HOST)) {
@@ -512,15 +517,16 @@ fill_ata_edd(struct segoff_s edd, struct drive_s *drive_gf)
         // ATAPI
         options |= 1<<5; // removable device
         options |= 1<<6; // atapi device
+        if (GET_GLOBALFLAT(adrive_gf->packet_irq_drq))
+            options |= 1<<8; // device signals packet readiness by IRQ
     }
-    options |= 1<<4; // lba translation
     if (CONFIG_ATA_PIO32)
         options |= 1<<7;
 
     SET_LOW(dpte->iobase1, iobase1);
     SET_LOW(dpte->iobase2, iobase2 + ATA_CB_DC);
     SET_LOW(dpte->prefix, ((slave ? ATA_CB_DH_DEV1 : ATA_CB_DH_DEV0)
-                                 | ATA_CB_DH_LBA));
+                                 | (atapi ? 0 : ATA_CB_DH_LBA)));
     SET_LOW(dpte->unused, 0xcb);
     SET_LOW(dpte->irq, irq);
     SET_LOW(dpte->blkcount, 1);
@@ -540,7 +546,7 @@ fill_ata_edd(struct segoff_s edd, struct drive_s *drive_gf)
     }
     return fill_generic_edd(
         edd, drive_gf, SEGOFF(SEG_LOW, (u32)dpte).segoff
-        , bustype | EDD_ATA, ifpath, slave);
+        , bustype | (atapi ? EDD_ATAPI : EDD_ATA), ifpath, slave);
 }
 
 // Fill Extended Disk Drive (EDD) "Get drive parameters" info for a drive

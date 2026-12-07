@@ -902,6 +902,7 @@ init_drive_atapi(struct atadrive_s *dummy, u16 *buffer)
     if (!adrive)
         return NULL;
     adrive->packet_size = packet_size;
+    adrive->packet_irq_drq = ata_packet_irq_drq(buffer[0]);
     adrive->drive.type = DTYPE_ATA_ATAPI;
     adrive->drive.blksize = CDROM_SECTOR_SIZE;
     adrive->drive.sectors = (u64)-1;
