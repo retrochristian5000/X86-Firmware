@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: LGPL-3.0-or-later
-"""Exercise actual INT 13h AH=08h geometry packing and error handling."""
+"""Exercise actual INT 13h AH=08h geometry and AH=15h capacity."""
 from pathlib import Path
 import shutil
 import subprocess
 import tempfile
 
 src = (Path(__file__).resolve().parents[1] / "src/disk.c").read_text()
-body = src[src.index("static void noinline\ndisk_1308("):
+body = src[src.index("static int\nlegacy_chs_valid("):
            src.index("// initialize drive parameters")]
+body += src[src.index("static void noinline\ndisk_1315("):
+            src.index("static void\ndisk_1316(")]
 stub = r"""
 #include <assert.h>
 #include <stdint.h>
@@ -19,6 +21,7 @@ typedef uint32_t u32;
 #define EXTSTART_HD 0x80
 #define EXTSTART_CD 0xe0
 #define CONFIG_CDROM_EMU 1
+#define DTYPE_FLOPPY 0x10
 #define SEG_BIOS 0xf000
 #define DISK_RET_EPARAM 1
 #define DISK_RET_SUCCESS 0
@@ -27,17 +30,25 @@ typedef uint32_t u32;
 #define GET_FLATPTR(x) (x)
 #define GET_BDA(x) (x)
 struct chs_s { u16 cylinder, head, sector; };
-struct drive_s { struct chs_s lchs; u8 floppy_type; };
-struct bregs { u8 al, ah, ch, cl, dh, dl; u16 bx, es, di; int cf; };
+struct drive_s { struct chs_s lchs; u8 floppy_type, type; };
+struct bregs {
+    u8 al, ah;
+    union { struct { u8 cl, ch; }; u16 cx; };
+    union { struct { u8 dl, dh; }; u16 dx; };
+    u16 bx, es, di;
+    int cf;
+};
 static u8 FloppyCount = 2, hdcount = 2;
 static struct { u8 media, emulated_drive; } CDEmu;
 static struct drive_s *cdemu_drive_gf;
 static u8 diskette_param_table2[11];
-static u8 status_drive;
+static u8 status_drive, status_code;
+static int floppy_has_changeline(u8 type) { return type >= 2 && type <= 5; }
 static struct chs_s getLCHS(struct drive_s *d) { return d->lchs; }
 static void disk_ret(struct bregs *r, int status)
 {
     status_drive = r->dl;
+    status_code = status;
     r->ah = status;
     r->cf = !!status;
 }
@@ -46,9 +57,10 @@ checks = r"""
 static void check(u8 drive, u16 c, u16 h, u16 s, int success,
                   unsigned maxc, unsigned count)
 {
-    struct drive_s d = {{c, h, s}, 4};
-    struct bregs r = {0xa5, 8, 0xa5, 0x5a, 0x7e, drive,
-                      0x1234, 0x4567, 0x89ab, 1};
+    struct drive_s d = {{c, h, s}, 4, DTYPE_FLOPPY};
+    struct bregs r = {.al = 0xa5, .ah = 8, .ch = 0xa5, .cl = 0x5a,
+                      .dh = 0x7e, .dl = drive, .bx = 0x1234,
+                      .es = 0x4567, .di = 0x89ab, .cf = 1};
     cdemu_drive_gf = CDEmu.media && drive == CDEmu.emulated_drive ? &d : 0;
     disk_1308(&r, &d);
     assert(status_drive == drive && r.cf == !success);
@@ -69,6 +81,39 @@ static void check(u8 drive, u16 c, u16 h, u16 s, int success,
     } else {
         assert(r.bx == 0x1234 && r.es == 0x4567 && r.di == 0x89ab);
     }
+}
+static void check_capacity(u8 drive, u16 c, u16 h, u16 s, int valid)
+{
+    struct drive_s d = {{c, h, s}, 0, 0};
+    struct bregs geo = {.ah = 8, .dl = drive, .cf = 1};
+    struct bregs size = {.ah = 0x15, .cx = 0x1234, .dl = drive,
+                         .dh = 0xab, .cf = 1};
+    u16 old_dx = size.dx;
+    disk_1308(&geo, &d);
+    assert(geo.cf == !valid);
+    disk_1315(&size, &d);
+    assert(status_drive == drive && size.cf == !valid);
+    if (!valid) {
+        assert(size.ah == DISK_RET_EPARAM && status_code == DISK_RET_EPARAM);
+        assert(size.cx == 0x1234 && size.dx == old_dx);
+        return;
+    }
+    assert(size.ah == 3 && status_code == DISK_RET_SUCCESS);
+    u32 visible_c = (geo.ch | ((geo.cl & 0xc0) << 2)) + 1;
+    u32 expected = visible_c * (geo.dh + 1) * (geo.cl & 0x3f);
+    u32 actual = ((u32)size.cx << 16) | size.dx;
+    assert(actual == expected && actual != 0);
+    assert(visible_c == (u32)(c > 1 ? c - 1 : c));
+}
+static void check_type(u8 drive, u8 type, u8 floppy_type, u8 expected)
+{
+    struct drive_s d = {{0, 0, 0}, floppy_type, type};
+    struct bregs r = {.ah = 0x15, .cx = 0x1234, .dl = drive,
+                      .dh = 0xab, .cf = 1};
+    u16 old_dx = r.dx;
+    disk_1315(&r, &d);
+    assert(r.ah == expected && !r.cf && status_code == DISK_RET_SUCCESS);
+    assert(r.cx == 0x1234 && r.dx == old_dx && status_drive == drive);
 }
 int main(void)
 {
@@ -97,6 +142,19 @@ int main(void)
     CDEmu.emulated_drive = 0x80;
     check(0x81, 1024, 16, 63, 1, 1022, 3);
     check(0x01, 80, 2, 18, 1, 79, 2);
+    CDEmu.media = 0;
+    for (unsigned i = 0; i < sizeof(bad)/sizeof(*bad); i++)
+        check_capacity(0x80, bad[i][0], bad[i][1], bad[i][2], 0);
+    check_capacity(0x80, 1, 1, 1, 1);
+    check_capacity(0x81, 1, 16, 63, 1);
+    check_capacity(0x80, 2, 16, 63, 1);
+    check_capacity(0x81, 258, 16, 63, 1);
+    check_capacity(0x80, 1024, 256, 63, 1);
+    check_type(0, DTYPE_FLOPPY, 1, 1);
+    check_type(1, DTYPE_FLOPPY, 2, 2);
+    check_type(1, DTYPE_FLOPPY, 5, 2);
+    check_type(0, 0, 4, 1);
+    check_type(0xe0, 0, 4, 1);
     return 0;
 }
 """
@@ -111,4 +169,4 @@ with tempfile.TemporaryDirectory(prefix="seabios-int13-geometry-") as tmp:
                     "-Wno-pointer-to-int-cast", str(source), "-o", str(binary)],
                    check=True)
     subprocess.run([str(binary)], check=True)
-print("INT 13h AH=08h geometry: 26 cases passed")
+print("INT 13h AH=08h geometry and AH=15h capacity/type: 43 cases passed")

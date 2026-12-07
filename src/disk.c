@@ -301,6 +301,21 @@ disk_1305(struct bregs *regs, struct drive_s *drive_fl)
     disk_ret(regs, status);
 }
 
+// Counts must fit the legacy INT 13h CHS register encoding.
+static int
+legacy_chs_valid(struct chs_s chs)
+{
+    return chs.cylinder && chs.cylinder <= 1024
+        && chs.head && chs.head <= 256 && chs.sector && chs.sector <= 63;
+}
+
+// Preserve the historical reserved-cylinder policy, except on tiny disks.
+static u16
+legacy_hd_cylinders(u16 cylinders)
+{
+    return cylinders > 1 ? cylinders - 1 : cylinders;
+}
+
 // read disk drive parameters
 static void noinline
 disk_1308(struct bregs *regs, struct drive_s *drive_fl)
@@ -310,7 +325,7 @@ disk_1308(struct bregs *regs, struct drive_s *drive_fl)
     u16 nlc=chs.cylinder, nlh=chs.head, nls=chs.sector;
     // Reject geometry that cannot be represented in legacy CHS registers.
     // Validate counts before converting them to zero-based maxima.
-    if (!nlc || nlc > 1024 || !nlh || nlh > 256 || !nls || nls > 63) {
+    if (!legacy_chs_valid(chs)) {
         disk_ret(regs, DISK_RET_EPARAM);
         return;
     }
@@ -332,9 +347,7 @@ disk_1308(struct bregs *regs, struct drive_s *drive_fl)
     } else if (regs->dl < EXTSTART_CD) {
         // Hard drive
         count = GET_BDA(hdcount);
-        // Reserve the last cylinder without underflowing on a 1-cylinder disk.
-        if (nlc)
-            nlc--;
+        nlc = legacy_hd_cylinders(chs.cylinder) - 1;
     } else {
         // Not supported on CDROM
         disk_ret(regs, DISK_RET_EPARAM);
@@ -418,8 +431,8 @@ disk_1314(struct bregs *regs, struct drive_s *drive_fl)
 static void noinline
 disk_1315(struct bregs *regs, struct drive_s *drive_fl)
 {
-    disk_ret(regs, DISK_RET_SUCCESS);
     if (regs->dl < EXTSTART_HD || regs->dl >= EXTSTART_CD) {
+        disk_ret(regs, DISK_RET_SUCCESS);
         // Only physical floppy drives can report the FDC change line.
         regs->ah = 1;
         if (regs->dl < EXTSTART_HD
@@ -434,8 +447,14 @@ disk_1315(struct bregs *regs, struct drive_s *drive_fl)
     struct chs_s chs = getLCHS(drive_fl);
     u16 nlc=chs.cylinder, nlh=chs.head, nls=chs.sector;
 
-    // Compute sector count seen by int13
-    u32 lba = (u32)(nlc - 1) * (u32)nlh * (u32)nls;
+    if (!legacy_chs_valid(chs)) {
+        disk_ret(regs, DISK_RET_EPARAM);
+        return;
+    }
+
+    // Match the logical capacity advertised by AH=08h.
+    u32 lba = (u32)legacy_hd_cylinders(nlc) * (u32)nlh * (u32)nls;
+    disk_ret(regs, DISK_RET_SUCCESS);
     regs->cx = lba >> 16;
     regs->dx = lba & 0xffff;
     regs->ah = 3; // hard disk accessible
