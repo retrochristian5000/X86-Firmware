@@ -117,6 +117,9 @@ jobs:
           python3 scripts/test-int13-packet.py
           python3 scripts/test-ata-lba48.py
 
+      - name: Verify physical-to-logical disk geometry translation
+        run: python3 scripts/test-disk-translation.py
+
       - name: Verify INT 13h legacy CHS geometry and capacity
         run: python3 scripts/test-int13-geometry.py
 

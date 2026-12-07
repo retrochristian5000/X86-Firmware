@@ -104,7 +104,7 @@ get_translation(struct drive_s *drive)
 
     if (cylinders <= 1024 && heads <= 16 && spt <= 63)
         return TRANSLATION_NONE;
-    if (cylinders * heads <= 131072)
+    if ((u32)cylinders * heads <= 131072)
         return TRANSLATION_LARGE;
     return TRANSLATION_LBA;
 }
@@ -129,6 +129,14 @@ setup_translation(struct drive_s *drive)
     case TRANSLATION_LBA:
         desc = "lba";
         spt = 63;
+        // A tiny nonempty disk needs at least one complete CHS cylinder.
+        // Keep the standard translation unchanged for larger media.
+        if (sectors && sectors < 16 * 63) {
+            spt = sectors < 63 ? sectors : 63;
+            heads = (u32)sectors / spt;
+            cylinders = 1;
+            break;
+        }
         if (sectors > 63*255*1024) {
             heads = 255;
             cylinders = 1024;
