@@ -353,6 +353,22 @@ handle_1588(struct bregs *regs)
     set_success(regs);
 }
 
+// AMI PCI BIOS extended-memory query (INT 15h/DA88h).
+static void
+handle_15da(struct bregs *regs)
+{
+    if (!CONFIG_AMI_BIOS_EXTENSIONS || regs->al != 0x88) {
+        set_code_unimplemented(regs, RET_EUNSUPPORTED);
+        return;
+    }
+
+    u32 kib = legacy_da88_kib(GET_GLOBAL(LegacyExtendedRam));
+    regs->bx = (u16)kib;
+    regs->cl = (u8)(kib >> 16);
+    regs->ax = 0;
+    set_success(regs);
+}
+
 // Switch to protected mode
 void VISIBLE16
 handle_1589(struct bregs *regs)
@@ -520,6 +536,7 @@ handle_15(struct bregs *regs)
     case 0xc0: handle_15c0(regs); break;
     case 0xc1: handle_15c1(regs); break;
     case 0xc2: handle_15c2(regs); break;
+    case 0xda: handle_15da(regs); break;
     case 0xe8: handle_15e8(regs); break;
     default:   handle_15XX(regs); break;
     }

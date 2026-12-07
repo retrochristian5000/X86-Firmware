@@ -52,6 +52,13 @@ legacy_88_kib(u32 contiguous)
     return kib > 63 * 1024u ? 63 * 1024u : kib;
 }
 
+// DA88 reports a 24-bit KiB count, bounded by the contiguous RAM map.
+static inline u32
+legacy_da88_kib(u32 contiguous)
+{
+    return contiguous / 1024u;
+}
+
 static inline u16
 legacy_e801_low_kib(u32 contiguous)
 {

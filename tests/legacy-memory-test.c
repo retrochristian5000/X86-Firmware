@@ -19,6 +19,9 @@ int main(void)
         u32 high = legacy_contiguous_ram(map, ARRAY_SIZE(map), 16 * M);
         CHECK(low == (mib - 1) * M);
         CHECK(high == (mib > 16 ? (mib - 16) * M : 0));
+        u32 ami = legacy_da88_kib(low);
+        CHECK(ami == (mib - 1) * 1024);
+        CHECK(((u32)(u8)(ami >> 16) << 16 | (u16)ami) == ami);
         CHECK(legacy_88_kib(low) == (mib < 64 ? mib - 1 : 63) * 1024);
         CHECK(legacy_e801_low_kib(low) == (mib < 16 ? mib - 1 : 15) * 1024);
         CHECK(legacy_e801_high_blocks(high) == (mib > 16 ? mib - 16 : 0) * 16);
@@ -37,6 +40,12 @@ int main(void)
     CHECK(legacy_e801_high_blocks(legacy_contiguous_ram(hole, ARRAY_SIZE(hole),
                                                         16 * M)) == 768);
 
+    CHECK(legacy_da88_kib(legacy_contiguous_ram(hole, ARRAY_SIZE(hole), M))
+          == 14 * 1024);
+    CHECK(legacy_da88_kib(0) == 0);
+    CHECK(legacy_da88_kib(1023) == 0);
+    CHECK(legacy_da88_kib(0xffffffffu) == 0x3fffff);
+
     // Final firmware reservations must stop the contiguous high count.
     const struct e820entry tables[] = {
         { M, 62 * M, E820_RAM },
@@ -47,6 +56,9 @@ int main(void)
           == 62 * 1024);
     CHECK(legacy_e801_high_blocks(legacy_contiguous_ram(tables,
           ARRAY_SIZE(tables), 16 * M)) == 47 * 16);
+
+    CHECK(legacy_da88_kib(legacy_contiguous_ram(tables, ARRAY_SIZE(tables), M))
+          == 62 * 1024);
 
     CHECK(legacy_buffer_fits(0xffec, 20));
     CHECK(!legacy_buffer_fits(0xffed, 20));

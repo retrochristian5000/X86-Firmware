@@ -406,6 +406,14 @@ menu "BIOS interfaces"
         default y
         help
             Support int 1a/b1 PCI BIOS calls.
+    config AMI_BIOS_EXTENSIONS
+        bool "AMI-compatible legacy BIOS extensions"
+        depends on QEMU
+        default y
+        help
+            Support the read-only INT 15h/DA88h extended-memory query.
+            Does not emulate proprietary AMI firmware or chipset controls.
+
     config APMBIOS
         bool "APM interface"
         default y
