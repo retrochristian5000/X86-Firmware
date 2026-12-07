@@ -60,7 +60,7 @@ static void check(u8 drive, u16 c, u16 h, u16 s, int success,
         return;
     }
     assert(r.al == 0 && r.dl == count);
-    assert((r.ch | ((r.cl & 0xc0) << 2)) == maxc);
+    assert((unsigned)(r.ch | ((r.cl & 0xc0) << 2)) == maxc);
     assert((r.cl & 0x3f) == s && r.dh == h - 1);
     if (drive < EXTSTART_HD) {
         assert(r.bx == (cdemu_drive_gf ? CDEmu.media * 2 : 4));
