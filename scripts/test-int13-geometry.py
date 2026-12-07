@@ -22,6 +22,11 @@ typedef uint32_t u32;
 #define EXTSTART_CD 0xe0
 #define CONFIG_CDROM_EMU 1
 #define DTYPE_FLOPPY 0x10
+#define DTYPE_ATA 0x20
+#define EXTTYPE_HD 1
+#define CONFIG_AMI_BIOS_EXTENSIONS 1
+struct segoff_s { u16 offset, seg; };
+#define GET_IVT(v) ((struct segoff_s){ (v) == 0x41 ? 0x20 : 0x30, 0x9fc0 })
 #define SEG_BIOS 0xf000
 #define DISK_RET_EPARAM 1
 #define DISK_RET_SUCCESS 0
@@ -41,6 +46,12 @@ struct bregs {
 static u8 FloppyCount = 2, hdcount = 2;
 static struct { u8 media, emulated_drive; } CDEmu;
 static struct drive_s *cdemu_drive_gf;
+static struct drive_s *mapped[2];
+static struct drive_s *getDrive(u8 type, u8 id)
+{
+    assert(type == EXTTYPE_HD && id < 2);
+    return mapped[id];
+}
 static u8 diskette_param_table2[11];
 static u8 status_drive, status_code;
 static int floppy_has_changeline(u8 type) { return type >= 2 && type <= 5; }
@@ -115,8 +126,27 @@ static void check_type(u8 drive, u8 type, u8 floppy_type, u8 expected)
     assert(r.ah == expected && !r.cf && status_code == DISK_RET_SUCCESS);
     assert(r.cx == 0x1234 && r.dx == old_dx && status_drive == drive);
 }
+static void check_ami_fdpt(void)
+{
+    struct drive_s d[3] = {
+        {{64, 16, 63}, 0, DTYPE_ATA},
+        {{64, 16, 63}, 0, DTYPE_ATA},
+        {{64, 16, 63}, 0, DTYPE_ATA}
+    };
+    mapped[0] = &d[0];
+    mapped[1] = &d[1];
+    for (int i = 0; i < 3; i++) {
+        struct bregs r = {.ah = 8, .dl = 0x80 + i, .cf = 1};
+        disk_1308(&r, &d[i]);
+        assert(!r.cf);
+        assert(r.es == (i < 2 ? 0x9fc0 : 0));
+        assert(r.di == (i == 0 ? 0x20 : i == 1 ? 0x30 : 0));
+    }
+    mapped[0] = mapped[1] = 0;
+}
 int main(void)
 {
+    check_ami_fdpt();
     check(0x00, 80, 2, 18, 1, 79, 2);
     check(0x01, 40, 2, 9, 1, 39, 2);
     check(0x80, 1, 1, 1, 1, 0, 2);
@@ -169,4 +199,4 @@ with tempfile.TemporaryDirectory(prefix="seabios-int13-geometry-") as tmp:
                     "-Wno-pointer-to-int-cast", str(source), "-o", str(binary)],
                    check=True)
     subprocess.run([str(binary)], check=True)
-print("INT 13h AH=08h geometry and AH=15h capacity/type: 43 cases passed")
+print("INT 13h AH=08h geometry and AH=15h capacity/type: legacy and AMI cases passed")

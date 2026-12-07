@@ -348,6 +348,18 @@ disk_1308(struct bregs *regs, struct drive_s *drive_fl)
         // Hard drive
         count = GET_BDA(hdcount);
         nlc = legacy_hd_cylinders(chs.cylinder) - 1;
+
+        // AMIBIOS 98 returns the fixed disk table for the first two disks.
+        if (CONFIG_AMI_BIOS_EXTENSIONS
+            && GET_FLATPTR(drive_fl->type) == DTYPE_ATA) {
+            struct segoff_s fdpt = { };
+            if (drive_fl == getDrive(EXTTYPE_HD, 0))
+                fdpt = GET_IVT(0x41);
+            else if (drive_fl == getDrive(EXTTYPE_HD, 1))
+                fdpt = GET_IVT(0x46);
+            regs->es = fdpt.seg;
+            regs->di = fdpt.offset;
+        }
     } else {
         // Not supported on CDROM
         disk_ret(regs, DISK_RET_EPARAM);

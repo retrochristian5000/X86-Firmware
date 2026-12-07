@@ -411,7 +411,8 @@ menu "BIOS interfaces"
         depends on QEMU
         default y
         help
-            Support the read-only INT 15h/DA88h extended-memory query.
+            Support the read-only INT 15h/DA88h extended-memory query
+            and INT 13h/08h fixed-disk parameter pointers for PATA disks.
             Does not emulate proprietary AMI firmware or chipset controls.
 
     config APMBIOS

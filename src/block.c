@@ -21,6 +21,7 @@
 #include "hw/virtio-blk.h" // process_virtio_blk_op
 #include "hw/virtio-scsi.h" // virtio_scsi_process_op
 #include "hw/nvme.h" // nvme_process_op
+#include "legacy-memory.h" // legacy_buffer_fits
 #include "malloc.h" // malloc_low
 #include "output.h" // dprintf
 #include "stacks.h" // call32
@@ -328,11 +329,19 @@ fill_generic_edd(struct segoff_s edd, struct drive_s *drive_fl
 {
     u16 seg = edd.seg;
     struct int13dpt_s *param_far = (void*)(edd.offset+0);
+    if (!legacy_buffer_fits(edd.offset, sizeof(param_far->size)))
+        return DISK_RET_EPARAM;
     u16 size = GET_FARVAR(seg, param_far->size);
     u16 t13 = size == 74;
 
-    // Buffer is too small
-    if (size < 26)
+    // Validate the bytes actually returned before writing anything.
+    u16 used = 26;
+    if (size >= 30 && dpte_so) {
+        used = 30;
+        if (size >= 66 && bus_iface)
+            used = t13 ? 74 : 66;
+    }
+    if (size < 26 || !legacy_buffer_fits(edd.offset, used))
         return DISK_RET_EPARAM;
 
     // EDD 1.x
@@ -404,11 +413,13 @@ fill_generic_edd(struct segoff_s edd, struct drive_s *drive_fl
     if (t13) {
         SET_FARVAR(seg, param_far->t13.device_path[0], device_path);
         SET_FARVAR(seg, param_far->t13.device_path[1], 0);
+        SET_FARVAR(seg, param_far->t13.reserved3, 0);
 
         SET_FARVAR(seg, param_far->t13.checksum
                    , -checksum_far(seg, (void*)param_far+30, 43));
     } else {
         SET_FARVAR(seg, param_far->phoenix.device_path, device_path);
+        SET_FARVAR(seg, param_far->phoenix.reserved3, 0);
 
         SET_FARVAR(seg, param_far->phoenix.checksum
                    , -checksum_far(seg, (void*)param_far+30, 35));
@@ -425,13 +436,29 @@ edd_pci_path(u16 bdf, u8 channel)
             | (pci_bdf_to_fn(bdf) << 16) | ((u32)channel << 24));
 }
 
-struct dpte_s DefaultDPTE VARLOW;
+// Preserve a distinct DPTE for each mapped ATA disk or ATAPI device.
+struct dpte_s AtaDPTE[2][BUILD_MAX_EXTDRIVE] VARLOW;
+
+static struct dpte_s *
+ata_dpte_slot(struct drive_s *drive)
+{
+    int cd = GET_FLATPTR(drive->type) == DTYPE_ATA_ATAPI;
+    int i;
+    for (i = 0; i < BUILD_MAX_EXTDRIVE; i++)
+        if (getDrive(cd ? EXTTYPE_CD : EXTTYPE_HD, i) == drive)
+            return &AtaDPTE[cd][i];
+    return NULL;
+}
 
 // EDD info for ATA and ATAPI drives
 static int
 fill_ata_edd(struct segoff_s edd, struct drive_s *drive_gf)
 {
     if (!CONFIG_ATA)
+        return DISK_RET_EPARAM;
+
+    struct dpte_s *dpte = ata_dpte_slot(drive_gf);
+    if (!dpte)
         return DISK_RET_EPARAM;
 
     // Fill in dpte
@@ -465,21 +492,21 @@ fill_ata_edd(struct segoff_s edd, struct drive_s *drive_gf)
     if (CONFIG_ATA_PIO32)
         options |= 1<<7;
 
-    SET_LOW(DefaultDPTE.iobase1, iobase1);
-    SET_LOW(DefaultDPTE.iobase2, iobase2 + ATA_CB_DC);
-    SET_LOW(DefaultDPTE.prefix, ((slave ? ATA_CB_DH_DEV1 : ATA_CB_DH_DEV0)
+    SET_LOW(dpte->iobase1, iobase1);
+    SET_LOW(dpte->iobase2, iobase2 + ATA_CB_DC);
+    SET_LOW(dpte->prefix, ((slave ? ATA_CB_DH_DEV1 : ATA_CB_DH_DEV0)
                                  | ATA_CB_DH_LBA));
-    SET_LOW(DefaultDPTE.unused, 0xcb);
-    SET_LOW(DefaultDPTE.irq, irq);
-    SET_LOW(DefaultDPTE.blkcount, 1);
-    SET_LOW(DefaultDPTE.dma, 0);
-    SET_LOW(DefaultDPTE.pio, 0);
-    SET_LOW(DefaultDPTE.options, options);
-    SET_LOW(DefaultDPTE.reserved, 0);
-    SET_LOW(DefaultDPTE.revision, 0x11);
+    SET_LOW(dpte->unused, 0xcb);
+    SET_LOW(dpte->irq, irq);
+    SET_LOW(dpte->blkcount, 1);
+    SET_LOW(dpte->dma, 0);
+    SET_LOW(dpte->pio, 0);
+    SET_LOW(dpte->options, options);
+    SET_LOW(dpte->reserved, 0);
+    SET_LOW(dpte->revision, 0x11);
 
-    u8 sum = checksum_far(SEG_LOW, &DefaultDPTE, 15);
-    SET_LOW(DefaultDPTE.checksum, -sum);
+    u8 sum = checksum_far(SEG_LOW, dpte, 15);
+    SET_LOW(dpte->checksum, -sum);
 
     u32 bustype = EDD_ISA, ifpath = iobase1;
     if (bdf >= 0) {
@@ -487,7 +514,7 @@ fill_ata_edd(struct segoff_s edd, struct drive_s *drive_gf)
         ifpath = edd_pci_path(bdf, channel);
     }
     return fill_generic_edd(
-        edd, drive_gf, SEGOFF(SEG_LOW, (u32)&DefaultDPTE).segoff
+        edd, drive_gf, SEGOFF(SEG_LOW, (u32)dpte).segoff
         , bustype | EDD_ATA, ifpath, slave);
 }
 
