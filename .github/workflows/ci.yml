@@ -325,6 +325,9 @@ jobs:
       - name: Verify matching LILO-style CHS and EDD sector contents
         run: python3 scripts/test-lilo-sector-read.py --bios out/bios.bin
 
+      - name: Verify LILO-style partition chainloading and drive swapping
+        run: python3 scripts/test-lilo-chain.py --bios out/bios.bin
+
       - name: Verify DOS real-mode interrupt stack preservation (no VGA)
         run: python3 scripts/test-dos-stack.py --bios out/bios.bin
 

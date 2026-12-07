@@ -12,14 +12,18 @@ stub = r"""
 #include <assert.h>
 #include <stdint.h>
 #include <string.h>
+#include <stddef.h>
 typedef uint8_t u8;
 typedef uint16_t u16;
 typedef uint64_t u64;
 #define GET_FLATPTR(x) (x)
+#define GET_GLOBALFLAT(x) (x)
+#define container_of(p, type, member) ((type *)((char *)(p) - offsetof(type, member)))
 #define DISK_RET_SUCCESS 0
 #define DISK_RET_EADDRNOTFOUND 4
 #define DISK_RET_EBADTRACK 12
 #define DISK_RET_ECONTROLLER 0x20
+#define DISK_RET_ETIMEOUT 0x80
 #define DISK_SECTOR_SIZE 512
 #define ATA_CB_DH_LBA 0x40
 #define ATA_CMD_READ_SECTORS 0x20
@@ -31,14 +35,24 @@ typedef uint64_t u64;
 #define ATA_CMD_READ_DMA_EXT 0x25
 #define ATA_CMD_WRITE_DMA_EXT 0x35
 struct drive_s { u64 sectors; };
+struct atadrive_s { struct drive_s drive; u8 flush_command; };
 struct disk_op_s { struct drive_s *drive_fl; u64 lba; u16 count; };
 struct ata_pio_command {
     u8 command, device, sector_count, lba_low, lba_mid, lba_high;
     u8 sector_count2, lba_low2, lba_mid2, lba_high2;
 };
-static unsigned attempts, commands;
+static unsigned attempts, commands, flushes;
+static int flush_ret;
+static u8 last_flush;
 static int pio;
 static struct ata_pio_command last;
+static int ata_cmd_nondata(struct atadrive_s *drive, struct ata_pio_command *cmd)
+{
+    assert(commands == 1 && cmd->command == drive->flush_command);
+    last_flush = cmd->command;
+    flushes++;
+    return flush_ret;
+}
 static int ata_try_dma(struct disk_op_s *op, int iswrite, int size)
 {
     (void)op; (void)iswrite;
@@ -69,8 +83,8 @@ static void run(u64 capacity, u64 lba, u16 count, int ext, int valid)
 {
     for (pio = 0; pio <= 1; pio++) {
         for (int write = 0; write <= 1; write++) {
-            struct drive_s drive = {capacity};
-            struct disk_op_s op = {&drive, lba, count};
+            struct atadrive_s drive = { .drive = {capacity} };
+            struct disk_op_s op = {&drive.drive, lba, count};
             attempts = commands = 0;
             int ret = ata_readwrite(&op, write);
             assert(ret == (valid ? 0 : DISK_RET_EADDRNOTFOUND));
@@ -118,13 +132,36 @@ int main(void)
     run(limit + 2, limit, 1, 1, 0);
     run(UINT64_MAX, UINT64_MAX - 1, 2, 1, 0);
     // A started DMA engine must not be replaced by a PIO or DMA command.
-    struct drive_s drive = {4096};
+    struct atadrive_s drive = { .drive = {4096} };
     for (int write = 0; write <= 1; write++) {
-        struct disk_op_s op = {&drive, 0, 1};
+        struct disk_op_s op = {&drive.drive, 0, 1};
         pio = -2;
         attempts = commands = 0;
         assert(ata_readwrite(&op, write) == DISK_RET_ECONTROLLER);
         assert(!op.count && attempts == 1 && !commands);
+    }
+    for (pio = 0; pio <= 1; pio++) {
+        for (unsigned flush = 0; flush < 3; flush++) {
+            drive.flush_command = flush == 1 ? 0xe7 : flush == 2 ? 0xea : 0;
+            for (int write = 0; write <= 1; write++) {
+                for (u64 lba = 0; lba <= 1; lba++) {
+                    for (int result = 0; result < 3; result++) {
+                        struct disk_op_s op = {&drive.drive, lba, 1};
+                        attempts = commands = flushes = 0;
+                        flush_ret = result == 1 ? -1 : result == 2 ? -4 : 0;
+                        int should_flush = write && !lba && flush;
+                        int expected = should_flush && result ?
+                            (result == 1 ? DISK_RET_ETIMEOUT : DISK_RET_ECONTROLLER) : 0;
+                        assert(ata_readwrite(&op, write) == expected);
+                        assert(commands == 1 && attempts == 1);
+                        assert(flushes == (unsigned)should_flush);
+                        assert(op.count == (expected ? 0 : 1));
+                        if (should_flush)
+                            assert(last_flush == drive.flush_command);
+                    }
+                }
+            }
+        }
     }
     return 0;
 }
@@ -136,4 +173,4 @@ with tempfile.TemporaryDirectory(prefix="seabios-ata-lba48-") as tmp:
     subprocess.run(["cc", "-std=gnu11", "-Wall", "-Wextra", "-Werror",
                     str(c), "-o", str(exe)], check=True)
     subprocess.run([str(exe)], check=True)
-print("ATA LBA28/48 taskfile: 52 read/write PIO/DMA cases and 2 busy-engine cases passed")
+print("ATA LBA28/48 taskfile: read/write, busy-engine and MBR cache-flush cases passed")

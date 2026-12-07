@@ -55,3 +55,22 @@ References:
   https://manpages.debian.org/unstable/lilo/lilo.conf.5.en.html
 - LILO historical changelog, 22.5 and 22.5.7:
   https://github.com/deepin-community/lilo/blob/master/CHANGELOG_old
+
+## Dual-boot chainloading
+
+LILO 20 supported explicit map-drive remapping; LILO 22.5 added
+dynamic boot-as and master-boot options. LILO, not SeaBIOS, owns
+the mapping and partition handoff. A new synthetic regression
+relocates an MBR, optionally installs a minimal read-only INT 13h
+drive swap hook, reads the selected partition boot sector via EDD,
+and transfers control with DL=80h and a partition entry pointer.
+The second stage tests CHS and EDD reads of unique disk markers.
+It covers same-disk and second-disk chainloading with disposable
+images. This is a model of the BIOS interface, not actual LILO,
+DOS or Windows boot testing. No production mapping is changed.
+
+References:
+- LILO 20 CHANGES:
+  https://sources.debian.org/src/lilo/20-0.1/CHANGES
+- lilo.conf(5), other, table, map-drive, boot-as and master-boot:
+  https://linux.die.net/man/5/lilo.conf
