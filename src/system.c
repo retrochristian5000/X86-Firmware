@@ -353,6 +353,16 @@ handle_1588(struct bregs *regs)
     set_success(regs);
 }
 
+// Phoenix big-memory query: DX:AX is contiguous KiB above 1 MiB.
+static void
+handle_158a(struct bregs *regs)
+{
+    u32 kib = GET_GLOBAL(LegacyExtendedRam) / 1024u;
+    regs->ax = (u16)kib;
+    regs->dx = kib >> 16;
+    set_success(regs);
+}
+
 // AMI PCI BIOS extended-memory query (INT 15h/DA88h).
 static void
 handle_15da(struct bregs *regs)
@@ -469,6 +479,17 @@ handle_15e801(struct bregs *regs)
     set_success(regs);
 }
 
+// Phoenix E881h returns the E801 ranges in full 32-bit registers.
+static void
+handle_15e881(struct bregs *regs)
+{
+    regs->eax = regs->ecx =
+        legacy_e801_low_kib(GET_GLOBAL(LegacyExtendedRam));
+    // The cached range is intentionally limited to contiguous RAM below 4 GiB.
+    regs->ebx = regs->edx = GET_GLOBAL(LegacyRamAbove16M) / 65536u;
+    set_success(regs);
+}
+
 static void
 handle_15e820(struct bregs *regs)
 {
@@ -505,6 +526,7 @@ handle_15e8(struct bregs *regs)
     switch (regs->al) {
     case 0x01: handle_15e801(regs); break;
     case 0x20: handle_15e820(regs); break;
+    case 0x81: handle_15e881(regs); break;
     default:   handle_15e8XX(regs); break;
     }
 }
@@ -531,6 +553,7 @@ handle_15(struct bregs *regs)
     case 0x86: handle_1586(regs); break;
     case 0x87: handle_1587(regs); break;
     case 0x88: handle_1588(regs); break;
+    case 0x8a: handle_158a(regs); break;
     case 0x90: handle_1590(regs); break;
     case 0x91: handle_1591(regs); break;
     case 0xc0: handle_15c0(regs); break;
