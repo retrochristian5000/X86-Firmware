@@ -241,6 +241,12 @@ static void storage_ide_setup(struct pci_device *pci, void *arg)
 static void piix_ide_setup(struct pci_device *pci, void *arg)
 {
     u16 bdf = pci->bdf;
+    // Start with compatible timing, not stale UDMA settings from a prior boot.
+    // PIIX3 does not implement these PIIX4 registers.
+    if (pci->device == PCI_DEVICE_ID_INTEL_82371AB) {
+        pci_config_writeb(bdf, 0x48, 0);
+        pci_config_writew(bdf, 0x4a, 0);
+    }
     pci_config_writew(bdf, 0x40, 0x8000); // enable IDE0
     pci_config_writew(bdf, 0x42, 0x8000); // enable IDE1
 
