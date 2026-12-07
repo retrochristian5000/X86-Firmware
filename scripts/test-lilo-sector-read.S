@@ -11,10 +11,16 @@ start:
     movw %ax, %ss
     movw $0x7c00, %sp
     sti
+    cmpb $0x80, %dl
+    jne fail
     movb %dl, drive
+    cmpl $expected_boot_id, 0x7db8
+    jne fail
     movw $0x0800, %ax
     int $0x13
     jc fail
+    cmpb $2, %dl
+    jne fail
     andb $63, %cl
     cmpb $63, %cl
     jne fail
@@ -29,6 +35,16 @@ start:
     jne fail
     testw $1, %cx
     jz fail
+
+    /* LILO 22.5-style volume identification. */
+    movb $0x80, %dl
+    movl $expected_boot_id, %eax
+    movl $expected_boot_sectors, %ecx
+    call check_volume
+    movb $0x81, %dl
+    movl $other_id, %eax
+    movl $other_sectors, %ecx
+    call check_volume
 
     /* Track boundary: LBA 62 then 63. */
     movw $0x003f, chs_cx
@@ -46,6 +62,50 @@ start:
 
     movb $0x10, %al
     jmp exit
+check_volume:
+    movb %dl, scan_drive
+    movl %eax, scan_id
+    movl %ecx, scan_capacity
+    xorw %ax, %ax
+    movw %ax, %es
+    movw $0x8000, %bx
+    movw $0x0201, %ax
+    movw $1, %cx
+    xorb %dh, %dh
+    int $0x13
+    jc fail
+    movl scan_id, %eax
+    cmpl %eax, 0x81b8
+    jne fail
+    movw $1, dap_count
+    movl $0, dap_lba
+    movw $dap, %si
+    movw $0x4200, %ax
+    movb scan_drive, %dl
+    int $0x13
+    jc fail
+    cmpw $1, dap_count
+    jne fail
+    movl scan_id, %eax
+    cmpl %eax, 0x85b8
+    jne fail
+    movw $26, edd
+    movw $edd, %si
+    movw $0x4800, %ax
+    movb scan_drive, %dl
+    int $0x13
+    jc fail
+    cmpw $26, edd
+    jne fail
+    movl scan_capacity, %eax
+    cmpl %eax, edd+16
+    jne fail
+    cmpl $0, edd+20
+    jne fail
+    cmpw $512, edd+24
+    jne fail
+    ret
+
 compare_reads:
     xorw %ax, %ax
     movw %ax, %es
@@ -104,5 +164,12 @@ dap:
 dap_count: .word 2
     .word 0x8400, 0
 dap_lba: .quad 0
+scan_drive: .byte 0
+scan_id: .long 0
+scan_capacity: .long 0
+.balign 4
+edd: .space 26
+.org 440
+.long 0
 .org 510
 .word 0xaa55

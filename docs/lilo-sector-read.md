@@ -28,3 +28,30 @@ References:
   https://lists.debian.org/debian-boot/2003/07/msg00083.html
 - BIOS INT 13h disk access and partial reads:
   https://wiki.osdev.org/Disk_access_using_the_BIOS_%28INT_13h%29
+
+## LILO release coverage
+
+LILO 21.3/21.4 introduced and refined EDD lba32 addressing;
+version 22 made it the default. Version 22.5 introduced runtime
+BIOS disk identification using 32-bit MBR volume IDs, and 22.5.7
+revised first-stage I/O and geometry diagnostics. LILO 24.2 retains
+the legacy addressing choices. These are loader changes, not new
+ATA opcodes.
+
+The synthetic sector probe now uses two IDE disks with distinct
+disk IDs at offset 1B8h and distinct capacities. It boots each
+physical disk in turn via bootindex, checks DL=80h and the
+AH=08h drive count, and compares sector-zero IDs from CHS and
+EDD reads on BIOS drives 80h and 81h. AH=48h must report the
+matching capacity and 512-byte sector size. The original track
+and cylinder boundary checks remain. This models the disk
+identity dependency of LILO 22.5; it does not execute LILO itself.
+All images are disposable.
+
+References:
+- LILO 21.3 release announcement:
+  https://groups.google.com/g/comp.os.linux.hardware/c/Hl1cfWvIo9g
+- LILO configuration manual:
+  https://manpages.debian.org/unstable/lilo/lilo.conf.5.en.html
+- LILO historical changelog, 22.5 and 22.5.7:
+  https://github.com/deepin-community/lilo/blob/master/CHANGELOG_old
