@@ -701,6 +701,16 @@ process_op(struct disk_op_s *op)
         ret = process_op_16(op);
     else
         ret = process_op_32(op);
+    // A successful data transfer must complete the entire request.
+    // Never publish an impossible count, even on backend error.
+    if (op->command == CMD_READ || op->command == CMD_WRITE) {
+        if (op->count > origcount) {
+            op->count = 0;
+            return DISK_RET_ECONTROLLER;
+        }
+        if (!ret && op->count != origcount)
+            return DISK_RET_ECONTROLLER;
+    }
     if (ret && op->count == origcount)
         // If the count hasn't changed on error, assume no data transferred.
         op->count = 0;

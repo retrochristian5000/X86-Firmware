@@ -148,6 +148,9 @@ jobs:
       - name: Verify host BIOS geometry handoff for legacy loaders
         run: python3 scripts/test-host-bios-geometry.py
 
+      - name: Verify complete BIOS sector transfer reporting
+        run: python3 scripts/test-sector-completion.py
+
       - name: Verify legacy disk bootloader handoff
         run: python3 scripts/test-boot-handoff.py
 
@@ -317,6 +320,9 @@ jobs:
 
       - name: Verify AMI-compatible PATA discovery with three disks
         run: python3 scripts/test-ami-pata.py --bios out/bios.bin
+
+      - name: Verify matching LILO-style CHS and EDD sector contents
+        run: python3 scripts/test-lilo-sector-read.py --bios out/bios.bin
 
       - name: Verify DOS real-mode interrupt stack preservation (no VGA)
         run: python3 scripts/test-dos-stack.py --bios out/bios.bin
