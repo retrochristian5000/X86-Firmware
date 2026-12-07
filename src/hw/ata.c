@@ -27,6 +27,7 @@
 #include "x86.h" // inb
 
 #define IDE_TIMEOUT 32000 //32 seconds max for IDE ops
+#define IDE_FLUSH_TIMEOUT 60000 // Cache flush can exceed 30 seconds
 
 
 /****************************************************************
@@ -270,7 +271,13 @@ ata_cmd_nondata(struct atadrive_s *adrive_gf, struct ata_pio_command *cmd)
     int ret = send_cmd(adrive_gf, cmd);
     if (ret)
         goto fail;
-    ret = ndelay_await_not_bsy(iobase1);
+    if (cmd->command == ATA_CMD_FLUSH_CACHE
+        || cmd->command == ATA_CMD_FLUSH_CACHE_EXT) {
+        ndelay(400);
+        ret = await_ide(ATA_CB_STAT_BSY, 0, iobase1, IDE_FLUSH_TIMEOUT);
+    } else {
+        ret = ndelay_await_not_bsy(iobase1);
+    }
     if (ret < 0)
         goto fail;
 
@@ -615,6 +622,24 @@ ata_readwrite(struct disk_op_s *op, int iswrite)
         ret = ata_dma_cmd_data(op, &cmd);
     if (ret)
         return DISK_RET_EBADTRACK;
+
+    // Make BIOS writes to sector zero durable before reporting success.
+    // Other writes retain the existing cache policy.
+    if (iswrite && !op->lba) {
+        struct atadrive_s *adrive_gf = container_of(
+            op->drive_fl, struct atadrive_s, drive);
+        u8 flush = GET_GLOBALFLAT(adrive_gf->flush_command);
+        if (flush) {
+            memset(&cmd, 0, sizeof(cmd));
+            cmd.command = flush;
+            ret = ata_cmd_nondata(adrive_gf, &cmd);
+            if (ret) {
+                // Persistence is uncertain; do not report a successful write.
+                op->count = 0;
+                return ret == -1 ? DISK_RET_ETIMEOUT : DISK_RET_ECONTROLLER;
+            }
+        }
+    }
     return DISK_RET_SUCCESS;
 }
 
@@ -986,6 +1011,7 @@ init_drive_ata(struct atadrive_s *dummy, u16 *buffer)
     adrive->drive.type = DTYPE_ATA;
     adrive->drive.blksize = DISK_SECTOR_SIZE;
     adrive->dma_supported = !!(buffer[49] & (1 << 8));
+    adrive->flush_command = ata_flush_command(buffer[83]);
     // Report IDENTIFY mode words, not a claim of BIOS timing negotiation.
     dprintf(3, "ata%d-%d DMA: capable=%d MWDMA=%04x UDMA=%04x valid=%d\n",
             adrive->chan_gf->ataid, adrive->slave, adrive->dma_supported,

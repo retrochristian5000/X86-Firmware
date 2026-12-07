@@ -13,10 +13,24 @@ ata_is_lba48_command(unsigned char command)
     case ATA_CMD_READ_DMA_EXT:
     case ATA_CMD_WRITE_DMA_EXT:
     case ATA_CMD_READ_VERIFY_SECTORS_EXT:
+    case ATA_CMD_FLUSH_CACHE_EXT:
         return 1;
     default:
         return 0;
     }
+}
+
+// Word 83 advertises cache flush and 48-bit addressing support.
+static inline unsigned char
+ata_flush_command(unsigned short word83)
+{
+    if ((word83 & 0xc000) != 0x4000)
+        return 0;
+    if ((word83 & 0x2400) == 0x2400)
+        return ATA_CMD_FLUSH_CACHE_EXT;
+    if (word83 & 0x1000)
+        return ATA_CMD_FLUSH_CACHE;
+    return 0;
 }
 
 static inline int

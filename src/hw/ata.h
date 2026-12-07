@@ -21,6 +21,7 @@ struct atadrive_s {
     struct ata_channel_s *chan_gf;
     u8 slave;
     u8 dma_supported; // IDENTIFY DEVICE word 49, bit 8
+    u8 flush_command; // IDENTIFY DEVICE word 83
     u8 packet_size; // IDENTIFY PACKET DEVICE word 0, bits 1:0
     u8 packet_irq_drq; // IDENTIFY PACKET DEVICE word 0, bits 6:5
 };
@@ -173,6 +174,7 @@ void ata_setup(void);
 #define ATA_CMD_SLEEP                        0xE6
 #define ATA_CMD_FLUSH_CACHE                  0xE7
 #define ATA_CMD_WRITE_BUFFER                 0xE8
+#define ATA_CMD_FLUSH_CACHE_EXT              0xEA
 #define ATA_CMD_IDENTIFY_DEVICE              0xEC
 #define ATA_CMD_SET_FEATURES                 0xEF
 #define ATA_CMD_READ_NATIVE_MAX_ADDRESS      0xF8

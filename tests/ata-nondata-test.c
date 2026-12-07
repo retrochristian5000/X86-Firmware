@@ -5,7 +5,7 @@ int main(void)
 {
     for (unsigned cmd = 0; cmd < 256; cmd++) {
         int expected = cmd == 0x24 || cmd == 0x25 || cmd == 0x34
-            || cmd == 0x35 || cmd == 0x42;
+            || cmd == 0x35 || cmd == 0x42 || cmd == 0xea;
         if (ata_is_lba48_command(cmd) != expected)
             return 1;
     }
@@ -29,5 +29,16 @@ int main(void)
         || ata_smart_enabled(0xffff, 0xffff, 0xffff, 0xffff)
         || ata_smart_enabled(1, 0x4000, 1, 0))
         return 4;
+    for (unsigned word = 0; word < 65536; word++) {
+        unsigned expected = 0;
+        if ((word >> 14) == 1) {
+            if ((word & (1u << 13)) && (word & (1u << 10)))
+                expected = 0xea;
+            else if (word & (1u << 12))
+                expected = 0xe7;
+        }
+        if (ata_flush_command(word) != expected)
+            return 5;
+    }
     return 0;
 }
