@@ -10,6 +10,8 @@ root = Path(__file__).resolve().parents[1]
 kbd = (root / "src/kbd.c").read_text()
 ring = kbd[kbd.index("#define KBD_BUF_START"):kbd.index("static int\nkbd_command")]
 ctrl = kbd[kbd.index("static void\nkbd_set_flag"):kbd.index("static void\nkbd_sysreq")]
+table = kbd[kbd.index("#define none 0"):kbd.index("u16 ascii_to_keycode")]
+translate = kbd[kbd.index("static void\n__process_key"):kbd.index("void\nprocess_key(")]
 bda = (root / "src/std/bda.h").read_text()
 defines = "\n".join(line for line in bda.splitlines()
                     if line.startswith(("#define KF0_", "#define KF1_",
@@ -23,6 +25,9 @@ typedef uint8_t u8;
 typedef uint16_t u16;
 typedef uint32_t u32;
 #define VARLOW
+#define VAR16
+#define GET_GLOBAL(x) (x)
+#define ARRAY_SIZE(x) (sizeof(x) / sizeof((x)[0]))
 struct bios_data_area_s {
     u8 prefix[0x17];
     u16 kbd_flag0;
@@ -53,6 +58,9 @@ static union {
 struct bregs { u16 flags, ax; };
 static void yield(void) {}
 static void yield_toirq(void) { assert(0); }
+static void kbd_prtscr(int release) { (void)release; assert(0); }
+static void kbd_sysreq(int release) { (void)release; assert(0); }
+static void reset(void) { assert(0); }
 static int breaks;
 static void call16_int(int n, struct bregs *r)
 {
@@ -121,6 +129,51 @@ static void check_console_keys(void)
     assert(GET_BDA(kbd_flag0) & KF0_CTRLACTIVE);
     kbd_set_modifier(1, 1, KF0_CTRLACTIVE, KF0_LCTRL, KF1_RCTRL);
     assert(!(GET_BDA(kbd_flag0) & KF0_CTRLACTIVE));
+}
+
+static void check_startup_keys(void)
+{
+    static const u8 scans[] = {0x3f, 0x42};
+    static const u16 expected[][3] = {
+        {0x3f00, 0x5800, 0x6200}, {0x4200, 0x5b00, 0x6500}
+    };
+    for (unsigned i = 0; i < sizeof(scans); i++) {
+        for (int modifier = 0; modifier < 4; modifier++) {
+            for (int mode = 0; mode <= 1; mode++) {
+                struct bregs r = {F_ZF, 0};
+                kbd_init();
+                SET_BDA(kbd_flag0, 0);
+                if (modifier == 1)
+                    __process_key(0x2a);
+                if (modifier == 2)
+                    __process_key(0x1d);
+                if (modifier == 3) {
+                    __process_key(0xe0);
+                    __process_key(0x1d);
+                }
+                __process_key(scans[i]);
+                __process_key(scans[i] | 0x80);
+                if (modifier == 1)
+                    __process_key(0xaa);
+                if (modifier == 2)
+                    __process_key(0x9d);
+                if (modifier == 3) {
+                    __process_key(0xe0);
+                    __process_key(0x9d);
+                }
+                u16 head = GET_BDA(kbd_buf_head);
+                u16 want = expected[i][modifier == 3 ? 2 : modifier];
+                assert(!(GET_BDA(kbd_flag0) & (KF0_LSHIFT | KF0_CTRLACTIVE)));
+                dequeue_key(&r, 0, mode);
+                assert(!(r.flags & F_ZF) && r.ax == want);
+                assert(GET_BDA(kbd_buf_head) == head);
+                dequeue_key(&r, 1, mode);
+                assert(r.ax == want);
+                dequeue_key(&r, 0, mode);
+                assert(r.flags & F_ZF);
+            }
+        }
+    }
 }
 
 int main(void)
@@ -210,6 +263,7 @@ int main(void)
     kbd_init();
     assert(GET_BDA(break_flag) == 0);
     check_console_keys();
+    check_startup_keys();
     return 0;
 }
 """
@@ -219,10 +273,10 @@ if not cc:
 with tempfile.TemporaryDirectory(prefix="seabios-kbd-ring-") as tmp:
     source = Path(tmp) / "test.c"
     binary = Path(tmp) / "test"
-    source.write_text(defines + "\n" + stub + ring + ctrl + checks)
+    source.write_text(defines + "\n" + stub + ring + table + ctrl + translate + checks)
     # Firmware offsets are 16-bit integers; the host pointer is wider.
     subprocess.run([cc, "-std=gnu11", "-Wall", "-Wextra", "-Werror",
                     "-Wno-int-to-pointer-cast", str(source), "-o", str(binary)],
                    check=True)
     subprocess.run([str(binary)], check=True)
-print("SeaBIOS BDA keyboard ring: wrap, full, empty, malformed, relocated, break and console-key checks passed")
+print("SeaBIOS BDA keyboard ring: wrap, full, empty, malformed, relocated, break and console-key and startup-key checks passed")

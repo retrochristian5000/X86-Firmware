@@ -103,6 +103,9 @@ jobs:
       - name: Verify bounded SMBIOS table traversal
         run: python3 scripts/test-smbios-tables.py
 
+      - name: Verify DOS startup and console BIOS keyboard paths
+        run: python3 scripts/test-kbd-ring.py
+
       - name: Verify SeaBIOS boot-menu F9 scancode and prompt
         run: python3 scripts/test-boot-menu-f9.py
 
