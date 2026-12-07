@@ -168,6 +168,7 @@ void smm_setup(void);
 
 // fw/smp.c
 extern u32 MaxCountCPUs;
+int smp_msr_available(u32 count);
 void wrmsr_smp(u32 index, u64 val);
 void smp_setup(void);
 void smp_resume(void);

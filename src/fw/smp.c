@@ -24,17 +24,26 @@
 #define MSR_LOCAL_APIC_ID 0x802
 #define MSR_IA32_APICBASE_EXTD (1ULL << 10) /* Enable x2APIC mode */
 
-static struct { u32 index; u64 val; } smp_msr[32];
+// Up to 40 non-overlapping variable MTRR pairs, 15 other MTRR
+// writes, and one feature-control write. Preserve ordering and repeats.
+static struct { u32 index; u64 val; } smp_msr[96];
 static u32 smp_msr_count;
+
+int
+smp_msr_available(u32 count)
+{
+    return count <= ARRAY_SIZE(smp_msr) - smp_msr_count;
+}
 
 void
 wrmsr_smp(u32 index, u64 val)
 {
-    wrmsr(index, val);
-    if (smp_msr_count >= ARRAY_SIZE(smp_msr)) {
+    // Never apply a write to the BSP that cannot be replayed.
+    if (!smp_msr_available(1)) {
         warn_noalloc();
         return;
     }
+    wrmsr(index, val);
     smp_msr[smp_msr_count].index = index;
     smp_msr[smp_msr_count].val = val;
     smp_msr_count++;
@@ -44,7 +53,7 @@ static void
 smp_write_msrs(void)
 {
     // MTRR and MSR_IA32_FEATURE_CONTROL setup
-    int i;
+    u32 i;
     for (i=0; i<smp_msr_count; i++)
         wrmsr(smp_msr[i].index, smp_msr[i].val);
 }
@@ -67,7 +76,7 @@ apic_id_init(void)
     u32 apic_id = ebx>>24;
     if (MaxCountCPUs < 256) { // xAPIC mode
         // Track found apic id for use in legacy internal bios tables
-        FoundAPICIDs[apic_id/32] |= 1 << (apic_id % 32);
+        FoundAPICIDs[apic_id/32] |= 1u << (apic_id % 32);
     } else if (ecx & CPUID_X2APIC) {
         // switch to x2APIC mode
         u64 apic_base = rdmsr(MSR_IA32_APIC_BASE);

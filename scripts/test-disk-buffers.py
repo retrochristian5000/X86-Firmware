@@ -34,6 +34,7 @@ typedef uint64_t u64;
 #define GET_LOW(x) (x)
 #define GET_GLOBAL(x) (x)
 #define memcpy_fl memcpy
+#define dprintf(...) ((void)0)
 
 struct drive_s { int unused; };
 struct disk_op_s {

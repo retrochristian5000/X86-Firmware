@@ -70,7 +70,16 @@ void mtrr_setup(void)
     int vcnt = mtrr_cap & 0xff;
     int fix = mtrr_cap & 0x100;
     if (!vcnt || !fix)
-       return;
+        return;
+
+    // Variable pairs must not run into the fixed MTRR register bank.
+    // Reserve the entire ordered sequence, including the final enable,
+    // before altering any MTRR, plus one later feature-control write.
+    if (vcnt > (MSR_MTRRfix64K_00000 - MTRRphysBase_MSR(0)) / 2
+        || !smp_msr_available(16u + 2u * vcnt)) {
+        warn_noalloc();
+        return;
+    }
 
     unsigned int phys_bits = mtrr_phys_bits(eax);
     if (!phys_bits) {
