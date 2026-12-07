@@ -43,10 +43,12 @@ static void
 mouse_15c20000(struct bregs *regs)
 {
     int ret = mouse_command(PSMOUSE_CMD_DISABLE, NULL);
-    if (ret)
+    if (ret) {
         set_code_invalid(regs, RET_ENEEDRESEND);
-    else
-        set_code_success(regs);
+        return;
+    }
+    SET_EBDA(get_ebda_seg(), mouse_flag1, 0);
+    set_code_success(regs);
 }
 
 // Enable Mouse
@@ -95,6 +97,11 @@ mouse_15c201(struct bregs *regs)
         return;
     }
     SET_EBDA(get_ebda_seg(), mouse_flag1, 0);
+    // A completed transaction is not necessarily a successful self-test.
+    if (param[0] != 0xaa) {
+        set_code_invalid(regs, RET_EINTERFACE);
+        return;
+    }
     regs->bl = param[0];
     regs->bh = param[1];
     set_code_success(regs);

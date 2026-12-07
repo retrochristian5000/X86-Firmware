@@ -409,6 +409,9 @@ handle_mouse(struct mouseevent *data)
     process_mouse(y);
 }
 
+// BIOS reporting state for the USB-to-PS/2 compatibility path.
+u8 UsbMouseReporting VARLOW;
+
 // Check if a USB mouse event is pending and process it if so.
 static void
 usb_check_mouse(void)
@@ -426,7 +429,10 @@ usb_check_mouse(void)
             int ret = usb_poll_intr(pipe, data);
             if (ret)
                 break;
-            handle_mouse((void*)data);
+            // Drain reports even while disabled, but do not call the
+            // installed BIOS pointing-device handler in that state.
+            if (GET_LOW(UsbMouseReporting))
+                handle_mouse((void*)data);
         }
     }
 }
@@ -450,7 +456,11 @@ usb_mouse_command(int command, u8 *param)
     dprintf(9, "usb mouse cmd=%x\n", command);
     switch (command) {
     case PSMOUSE_CMD_ENABLE:
+        SET_LOW(UsbMouseReporting, 1);
+        return 0;
     case PSMOUSE_CMD_DISABLE:
+        SET_LOW(UsbMouseReporting, 0);
+        return 0;
     case PSMOUSE_CMD_SETSCALE11:
         return 0;
     case PSMOUSE_CMD_SETSCALE21:
@@ -459,6 +469,7 @@ usb_mouse_command(int command, u8 *param)
         // XXX
         return 0;
     case PSMOUSE_CMD_RESET_BAT:
+        SET_LOW(UsbMouseReporting, 0);
         param[0] = 0xaa;
         param[1] = 0x00;
         return 0;
@@ -468,8 +479,8 @@ usb_mouse_command(int command, u8 *param)
         return 0;
 
     case PSMOUSE_CMD_GETINFO:
-        param[0] = 0x00;
-        param[1] = 4;
+        param[0] = GET_LOW(UsbMouseReporting) ? 0x20 : 0;
+        param[1] = 2; // resolution code for four counts/mm
         param[2] = 100;
         return 0;
 

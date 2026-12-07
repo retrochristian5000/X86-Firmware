@@ -77,6 +77,9 @@ jobs:
       - name: Verify Phoenix extended-memory query ABI
         run: python3 scripts/test-phoenix-memory.py
 
+      - name: Verify IBM EBDA and pointing-device services
+        run: python3 scripts/test-ibm-bios.py
+
       - name: Verify ISA fixed-node and NE2000 resource encoding
         run: |
           test_bin="$(mktemp)"

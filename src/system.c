@@ -453,8 +453,21 @@ handle_15c0(struct bregs *regs)
 static void
 handle_15c1(struct bregs *regs)
 {
-    regs->es = get_ebda_seg();
-    set_success(regs);
+    u16 seg = get_ebda_seg();
+    // Use the current BDA pointer, including a DOS-relocated EBDA.
+    // Never report the IVT/BDA or a video/ROM segment as the EBDA.
+    u32 base = (u32)seg << 4;
+    if (base < 0x500 || base >= BUILD_LOWRAM_END) {
+        set_code_invalid_silent(regs, RET_EUNSUPPORTED);
+        return;
+    }
+    u32 bytes = (u32)GET_EBDA(seg, size) * 1024;
+    if (!bytes || bytes > BUILD_LOWRAM_END - base) {
+        set_code_invalid_silent(regs, RET_EUNSUPPORTED);
+        return;
+    }
+    regs->es = seg;
+    set_code_success(regs);
 }
 
 static void
