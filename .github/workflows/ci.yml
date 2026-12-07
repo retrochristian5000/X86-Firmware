@@ -74,6 +74,13 @@ jobs:
       - name: Verify QEMU SeaBIOS memory reporting contract
         run: python3 scripts/test-memory-report.py
 
+      - name: Verify ISA fixed-node and NE2000 resource encoding
+        run: |
+          test_bin="$(mktemp)"
+          trap 'rm -f "$test_bin"' EXIT
+          cc -std=c99 -Wall -Wextra -Werror tests/pnp-fixed-nodes-test.c -o "$test_bin"
+          "$test_bin"
+
       - name: Verify bounded SMM acknowledgement
         run: |
           test_bin="$(mktemp)"

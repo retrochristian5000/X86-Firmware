@@ -79,6 +79,12 @@ pnp_nodes_setup(int acpi_present)
         file && file->size == 1)
         PnpNodeMask = pnp_pic_alias_mask(PnpNodeMask,
                                         romfile_loadint(PNP_PIC_ALIAS_FILE, 0));
+    if (CONFIG_AMI_BIOS_EXTENSIONS) {
+        file = romfile_find(PNP_NE2000_FILE);
+        if (file && file->size == 4
+            && pnp_ne2000_configure(romfile_loadint(PNP_NE2000_FILE, 0)))
+            PnpNodeMask |= 1U << PNP_NE2000_HANDLE;
+    }
     return 1;
 #else
     return 0;
@@ -138,6 +144,7 @@ pnp_get_node(u16 *args)
     case 3: data = PnpDmaNode; break;
     case 4: data = PnpPitNode; break;
     case 5: data = PnpRtcNode; break;
+    case PNP_NE2000_HANDLE: data = PnpNe2000Node; break;
     default: return PNP_INVALID_HANDLE;
     }
     u16 size = pnp_core_node_size(node, mask);

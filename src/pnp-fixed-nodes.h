@@ -6,8 +6,10 @@
 #define PNP_CORE_FILE "etc/isa-pnp-core-v1"
 #define PNP_CORE_BITS 0x0f
 #define PNP_PIC_ALIAS_FILE "etc/piix3-pic-aliases-v1"
-#define PNP_PIC_ALIAS_FLAG 0x40
-#define PNP_HANDLE_LIMIT 6
+#define PNP_PIC_ALIAS_FLAG 0x80
+#define PNP_NE2000_FILE "etc/isa-ne2000-fixed-v1"
+#define PNP_NE2000_HANDLE 6
+#define PNP_HANDLE_LIMIT 7
 
 #define PNP_IO(base, len) \
     0x47, 1, (base) & 0xff, (base) >> 8, \
@@ -63,6 +65,31 @@ u8 PnpRtcNode[] PNP_NODE_STORAGE = {
     PNP_IO(0x70, 2), PNP_IRQ(8), PNP_END_BLOCKS,
 };
 
+// Fixed NE2000-compatible Ethernet adapter, not an ISA PnP CSN.
+u8 PnpNe2000Node[] PNP_NODE_STORAGE = {
+    29, 0, PNP_NE2000_HANDLE, 0x41, 0xd0, 0x80, 0xd6,
+    0x02, 0x00, 0x00, 0x03, 0,
+    PNP_IO(0, 32), PNP_IRQ(0), PNP_END_BLOCKS,
+};
+
+// Wire record: little-endian I/O base, IRQ, reserved zero.
+static inline int
+pnp_ne2000_configure(unsigned long long record)
+{
+    unsigned int base = record & 0xffff;
+    unsigned int irq = (record >> 16) & 0xff;
+    const unsigned int valid_irqs = 0xde38;
+    if (record >> 24 || base < 0x100 || base > 0xffe0
+        || (base & 31) || irq >= 16 || !(valid_irqs & (1U << irq)))
+        return 0;
+
+    PnpNe2000Node[14] = PnpNe2000Node[16] = base & 0xff;
+    PnpNe2000Node[15] = PnpNe2000Node[17] = base >> 8;
+    PnpNe2000Node[21] = (1U << irq) & 0xff;
+    PnpNe2000Node[22] = (1U << irq) >> 8;
+    return 1;
+}
+
 static inline unsigned int
 pnp_core_node_mask(unsigned long long reported)
 {
@@ -89,6 +116,7 @@ pnp_core_node_size(unsigned int handle, unsigned int mask)
     case 3: return sizeof(PnpDmaNode);
     case 4: return sizeof(PnpPitNode);
     case 5: return sizeof(PnpRtcNode);
+    case PNP_NE2000_HANDLE: return sizeof(PnpNe2000Node);
     default: return 0;
     }
 }

@@ -413,6 +413,8 @@ menu "BIOS interfaces"
         help
             Support the read-only INT 15h/DA88h extended-memory query
             and INT 13h/08h fixed-disk parameter pointers for PATA disks.
+            With PNPBIOS_RUNTIME, also report a fixed NE2000 ISA node
+            when QEMU supplies an unambiguous resource record.
             Does not emulate proprietary AMI firmware or chipset controls.
 
     config APMBIOS
@@ -433,7 +435,8 @@ menu "BIOS interfaces"
             Expose a partial PnP BIOS installation structure on supported
             PIIX platforms only when no ACPI RSDP is published.
             Functions 00h and 01h describe fixed buses and motherboard
-            resources; configuration writes are rejected. Function 40h
+            resources and optional fixed ISA devices; configuration writes
+            are rejected. Function 40h
             reports zero assigned ISA PnP card select numbers. This is not
             a complete motherboard inventory. Leave disabled for normal guests.
     config OPTIONROMS

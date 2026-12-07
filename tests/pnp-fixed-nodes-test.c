@@ -46,7 +46,7 @@ int main(void)
     for (unsigned int mask = 0; mask < 64; mask++) {
         for (unsigned int report = 0; report < 256; report++) {
             assert(pnp_pic_alias_mask(mask, report) ==
-                   (mask | ((mask & 4) && report == 1 ? 64 : 0)));
+                   (mask | ((mask & 4) && report == 1 ? PNP_PIC_ALIAS_FLAG : 0)));
         }
     }
     check_node(PnpDmaNode, sizeof(PnpDmaNode), 3);
@@ -64,5 +64,27 @@ int main(void)
         }
         assert(seen == mask);
     }
+    check_node(PnpNe2000Node, sizeof(PnpNe2000Node), PNP_NE2000_HANDLE);
+    const unsigned int irqs[] = {3, 4, 5, 9, 10, 11, 12, 14, 15};
+    for (unsigned int i = 0; i < sizeof(irqs) / sizeof(irqs[0]); i++) {
+        unsigned int irq = irqs[i];
+        assert(pnp_ne2000_configure(0x300 | (irq << 16)));
+        assert(PnpNe2000Node[14] == 0 && PnpNe2000Node[15] == 3);
+        assert(PnpNe2000Node[16] == 0 && PnpNe2000Node[17] == 3);
+        assert(PnpNe2000Node[19] == 32);
+        assert((unsigned int)(PnpNe2000Node[21] | (PnpNe2000Node[22] << 8)) ==
+               (1U << irq));
+    }
+    assert(pnp_ne2000_configure(0x320 | (3U << 16)));
+    assert(PnpNe2000Node[14] == 0x20 && PnpNe2000Node[15] == 3);
+    assert(!pnp_ne2000_configure(0x301 | (3U << 16)));
+    assert(!pnp_ne2000_configure(0x300 | (2U << 16)));
+    assert(!pnp_ne2000_configure(0x300 | (16U << 16)));
+    assert(!pnp_ne2000_configure(0x1000000 | 0x30300));
+    assert(!pnp_ne2000_configure(0));
+    assert(pnp_next_node(3 | (1U << PNP_NE2000_HANDLE) |
+                         PNP_PIC_ALIAS_FLAG, 1) == PNP_NE2000_HANDLE);
+    assert(pnp_next_node(0xff, PNP_NE2000_HANDLE) == 0xff);
+    assert(pnp_core_node_size(PNP_NE2000_HANDLE, 0) == 29);
     return 0;
 }
