@@ -131,6 +131,8 @@ void ata_setup(void);
 #define ATA_CMD_IDLE2                        0x97
 #define ATA_CMD_CHECK_POWER_MODE2            0x98
 #define ATA_CMD_SLEEP2                       0x99
+#define ATA_CMD_SMART                        0xB0
+#define ATA_SMART_RETURN_STATUS              0xDA
 #define ATA_CMD_PACKET                       0xA0
 #define ATA_CMD_IDENTIFY_PACKET_DEVICE       0xA1
 #define ATA_CMD_CFA_ERASE_SECTORS            0xC0

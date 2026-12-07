@@ -149,6 +149,14 @@ menu "Hardware support"
         default y
         help
             Support for IDE disk code.
+    config ATA_SMART_POST
+        depends on ATA
+        bool "ATA SMART status at POST"
+        default n
+        help
+            Log SMART RETURN STATUS for drives advertising enabled SMART.
+            Do not enable SMART or run self-tests; never reject a boot disk
+            solely because of SMART status.
     config ATA_DMA
         depends on ATA
         bool "ATA DMA"

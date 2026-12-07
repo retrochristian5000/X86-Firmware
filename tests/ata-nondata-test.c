@@ -15,5 +15,19 @@ int main(void)
         if (ata_nondata_result(status) != expected)
             return 2;
     }
+    for (unsigned low = 0; low < 256; low++) {
+        for (unsigned high = 0; high < 256; high++) {
+            int expected = low == 0x4f && high == 0xc2 ? 0 :
+                low == 0xf4 && high == 0x2c ? 1 : -1;
+            if (ata_smart_status(low, high) != expected)
+                return 3;
+        }
+    }
+    if (!ata_smart_enabled(1, 0x4000, 1, 0x4000)
+        || ata_smart_enabled(1, 0x4000, 0, 0x4000)
+        || ata_smart_enabled(0, 0x4000, 1, 0x4000)
+        || ata_smart_enabled(0xffff, 0xffff, 0xffff, 0xffff)
+        || ata_smart_enabled(1, 0x4000, 1, 0))
+        return 4;
     return 0;
 }

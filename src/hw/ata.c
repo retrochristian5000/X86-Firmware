@@ -918,6 +918,33 @@ init_drive_atapi(struct atadrive_s *dummy, u16 *buffer)
     return adrive;
 }
 
+// Optional read-only SMART status check; do not change device settings.
+static void
+ata_smart_post(struct atadrive_s *adrive, u16 *id)
+{
+    if (!CONFIG_ATA_SMART_POST
+        || !ata_smart_enabled(id[82], id[83], id[85], id[87]))
+        return;
+
+    struct ata_pio_command cmd;
+    memset(&cmd, 0, sizeof(cmd));
+    cmd.command = ATA_CMD_SMART;
+    cmd.feature = ATA_SMART_RETURN_STATUS;
+    cmd.lba_mid = 0x4f;
+    cmd.lba_high = 0xc2;
+    int ret = ata_cmd_nondata(adrive, &cmd);
+    int health = -1;
+    if (!ret) {
+        u16 base = adrive->chan_gf->iobase1;
+        health = ata_smart_status(inb(base + ATA_CB_CL),
+                                  inb(base + ATA_CB_CH));
+    }
+    dprintf(1, "ata%d-%d: SMART status %s\n",
+            adrive->chan_gf->ataid, adrive->slave,
+            health == 0 ? "threshold not exceeded" :
+            health == 1 ? "threshold exceeded" : "unavailable");
+}
+
 // Detect if the given drive is a regular ata drive - initialize it if so.
 static struct atadrive_s *
 init_drive_ata(struct atadrive_s *dummy, u16 *buffer)
@@ -968,6 +995,8 @@ init_drive_ata(struct atadrive_s *dummy, u16 *buffer)
                               adrive->chan_gf->chanid,
                               adrive->slave,
                               &(adrive->drive.lchs));
+    ata_smart_post(adrive, buffer);
+
     // Register with bcv system.
     boot_add_hd(&adrive->drive, desc, prio);
 

@@ -31,4 +31,25 @@ ata_nondata_result(int status)
     return 0;
 }
 
+/* IDENTIFY words 83 and 87 mark command-set support/enabled validity. */
+static inline int
+ata_smart_enabled(unsigned short support, unsigned short valid_support,
+                  unsigned short enabled, unsigned short valid_enabled)
+{
+    return (valid_support & 0xc000) == 0x4000
+        && (valid_enabled & 0xc000) == 0x4000
+        && (support & enabled & 1);
+}
+
+/* Return 0 for healthy, 1 for threshold exceeded, -1 for unknown. */
+static inline int
+ata_smart_status(unsigned char low, unsigned char high)
+{
+    if (low == 0x4f && high == 0xc2)
+        return 0;
+    if (low == 0xf4 && high == 0x2c)
+        return 1;
+    return -1;
+}
+
 #endif
