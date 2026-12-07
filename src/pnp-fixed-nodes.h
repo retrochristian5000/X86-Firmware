@@ -6,10 +6,12 @@
 #define PNP_CORE_FILE "etc/isa-pnp-core-v1"
 #define PNP_CORE_BITS 0x0f
 #define PNP_PIC_ALIAS_FILE "etc/piix3-pic-aliases-v1"
-#define PNP_PIC_ALIAS_FLAG 0x80
+#define PNP_PIC_ALIAS_FLAG 0x100
 #define PNP_NE2000_FILE "etc/isa-ne2000-fixed-v1"
 #define PNP_NE2000_HANDLE 6
-#define PNP_HANDLE_LIMIT 7
+#define PNP_SB16_FILE "etc/isa-sb16-fixed-v1"
+#define PNP_SB16_HANDLE 7
+#define PNP_HANDLE_LIMIT 8
 
 #define PNP_IO(base, len) \
     0x47, 1, (base) & 0xff, (base) >> 8, \
@@ -90,6 +92,46 @@ pnp_ne2000_configure(unsigned long long record)
     return 1;
 }
 
+// PNPB003: Sound Blaster 16 compatible DSP/mixer resource node.
+// Describe only the implemented I/O ranges, not unimplemented options.
+u8 PnpSb16Node[] PNP_NODE_STORAGE = {
+    51, 0, PNP_SB16_HANDLE, 0x41, 0xd0, 0xb0, 0x03,
+    0x04, 0x01, 0x00, 0x03, 0,
+    PNP_IO(0, 3), PNP_IO(0, 1), PNP_IO(0, 4), PNP_IRQ(0),
+    0x2a, 0, 0x00, // 8-bit DMA, compatibility mode
+    0x2a, 0, 0x02, // 16-bit DMA, compatibility mode
+    PNP_END_BLOCKS,
+};
+
+// Eight-byte record: LE base, IRQ, low DMA, high DMA, three zero bytes.
+static inline int
+pnp_sb16_configure(unsigned long long record)
+{
+    unsigned int base = record & 0xffff;
+    unsigned int irq = (record >> 16) & 0xff;
+    unsigned int low = (record >> 24) & 0xff;
+    unsigned int high = (record >> 32) & 0xff;
+    if (record >> 40 || (base != 0x220 && base != 0x240
+        && base != 0x260 && base != 0x280)
+        || (irq != 5 && irq != 7 && irq != 9 && irq != 10)
+        || (low != 0 && low != 1 && low != 3)
+        || high < 5 || high > 7)
+        return 0;
+
+    const unsigned int offsets[] = {4, 10, 12};
+    for (unsigned int i = 0; i < 3; i++) {
+        unsigned int port = base + offsets[i];
+        unsigned int pos = 12 + i * 8;
+        PnpSb16Node[pos + 2] = PnpSb16Node[pos + 4] = port & 0xff;
+        PnpSb16Node[pos + 3] = PnpSb16Node[pos + 5] = port >> 8;
+    }
+    PnpSb16Node[37] = (1U << irq) & 0xff;
+    PnpSb16Node[38] = (1U << irq) >> 8;
+    PnpSb16Node[40] = 1U << low;
+    PnpSb16Node[43] = 1U << high;
+    return 1;
+}
+
 static inline unsigned int
 pnp_core_node_mask(unsigned long long reported)
 {
@@ -117,6 +159,7 @@ pnp_core_node_size(unsigned int handle, unsigned int mask)
     case 4: return sizeof(PnpPitNode);
     case 5: return sizeof(PnpRtcNode);
     case PNP_NE2000_HANDLE: return sizeof(PnpNe2000Node);
+    case PNP_SB16_HANDLE: return sizeof(PnpSb16Node);
     default: return 0;
     }
 }

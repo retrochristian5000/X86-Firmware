@@ -413,8 +413,8 @@ menu "BIOS interfaces"
         help
             Support the read-only INT 15h/DA88h extended-memory query
             and INT 13h/08h fixed-disk parameter pointers for PATA disks.
-            With PNPBIOS_RUNTIME, also report a fixed NE2000 ISA node
-            when QEMU supplies an unambiguous resource record.
+            With PNPBIOS_RUNTIME, also report fixed ISA NE2000 and SB16
+            resource nodes when QEMU supplies unambiguous records.
             Does not emulate proprietary AMI firmware or chipset controls.
 
     config APMBIOS

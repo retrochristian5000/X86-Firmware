@@ -15,7 +15,7 @@
 #if CONFIG_PNPBIOS_RUNTIME
 #define PNP_NODE_STORAGE VARFSEG
 #include "pnp-fixed-nodes.h"
-u8 PnpNodeMask VARFSEG;
+u16 PnpNodeMask VARFSEG;
 
 // PNP0A03: PCI bus, type 06h/04h/00h. Fixed, non-disableable.
 // Only conventional PCI configuration I/O is claimed. Do not invent
@@ -84,6 +84,10 @@ pnp_nodes_setup(int acpi_present)
         if (file && file->size == 4
             && pnp_ne2000_configure(romfile_loadint(PNP_NE2000_FILE, 0)))
             PnpNodeMask |= 1U << PNP_NE2000_HANDLE;
+        file = romfile_find(PNP_SB16_FILE);
+        if (file && file->size == 8
+            && pnp_sb16_configure(romfile_loadint(PNP_SB16_FILE, 0)))
+            PnpNodeMask |= 1U << PNP_SB16_HANDLE;
     }
     return 1;
 #else
@@ -97,7 +101,7 @@ pnp_get_node_count(u16 *args)
 #if CONFIG_PNPBIOS_RUNTIME && MODE16
     // Function, NumNodes (far byte pointer), NodeSize (far word
     // pointer), BIOS data segment or selector.
-    u8 mask = GET_FARVAR(args[5], PnpNodeMask);
+    u16 mask = GET_FARVAR(args[5], PnpNodeMask);
     if (!mask)
         return FUNCTION_NOT_SUPPORTED;
     if (args[3] == 0xffff)
@@ -127,7 +131,7 @@ pnp_get_node(u16 *args)
 #if CONFIG_PNPBIOS_RUNTIME && MODE16
     // Function, Node (far byte pointer), Buffer (far pointer),
     // Control, BIOS data segment or selector.
-    u8 mask = GET_FARVAR(args[6], PnpNodeMask);
+    u16 mask = GET_FARVAR(args[6], PnpNodeMask);
     if (!mask)
         return FUNCTION_NOT_SUPPORTED;
     if (args[5] != 1 && args[5] != 2)
@@ -145,6 +149,7 @@ pnp_get_node(u16 *args)
     case 4: data = PnpPitNode; break;
     case 5: data = PnpRtcNode; break;
     case PNP_NE2000_HANDLE: data = PnpNe2000Node; break;
+    case PNP_SB16_HANDLE: data = PnpSb16Node; break;
     default: return PNP_INVALID_HANDLE;
     }
     u16 size = pnp_core_node_size(node, mask);
@@ -168,7 +173,7 @@ pnp_set_node(u16 *args)
 #if CONFIG_PNPBIOS_RUNTIME && MODE16
     // Function, Node (by value), Buffer (far pointer), Control,
     // BIOS data segment or selector.
-    u8 mask = GET_FARVAR(args[5], PnpNodeMask);
+    u16 mask = GET_FARVAR(args[5], PnpNodeMask);
     if (!mask)
         return FUNCTION_NOT_SUPPORTED;
     if (!args[4] || args[4] > 3)

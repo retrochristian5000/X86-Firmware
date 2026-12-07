@@ -84,7 +84,37 @@ int main(void)
     assert(!pnp_ne2000_configure(0));
     assert(pnp_next_node(3 | (1U << PNP_NE2000_HANDLE) |
                          PNP_PIC_ALIAS_FLAG, 1) == PNP_NE2000_HANDLE);
-    assert(pnp_next_node(0xff, PNP_NE2000_HANDLE) == 0xff);
+    assert(pnp_next_node(0x7f, PNP_NE2000_HANDLE) == 0xff);
     assert(pnp_core_node_size(PNP_NE2000_HANDLE, 0) == 29);
+    check_node(PnpSb16Node, sizeof(PnpSb16Node), PNP_SB16_HANDLE);
+    const unsigned int sb_irqs[] = {5, 7, 9, 10};
+    const unsigned int sb_low[] = {0, 1, 3};
+    for (unsigned int base = 0x220; base <= 0x280; base += 0x20)
+        for (unsigned int i = 0; i < 4; i++)
+            for (unsigned int j = 0; j < 3; j++)
+                for (unsigned int high = 5; high <= 7; high++) {
+                    unsigned int irq = sb_irqs[i], low = sb_low[j];
+                    uint64_t record = base | (irq << 16) |
+                        ((uint64_t)low << 24) | ((uint64_t)high << 32);
+                    assert(pnp_sb16_configure(record));
+                    assert((unsigned)(PnpSb16Node[14] |
+                        (PnpSb16Node[15] << 8)) == base + 4);
+                    assert((unsigned)(PnpSb16Node[22] |
+                        (PnpSb16Node[23] << 8)) == base + 10);
+                    assert((unsigned)(PnpSb16Node[30] |
+                        (PnpSb16Node[31] << 8)) == base + 12);
+                    assert((unsigned)(PnpSb16Node[37] |
+                        (PnpSb16Node[38] << 8)) == (1U << irq));
+                    assert(PnpSb16Node[40] == (1U << low));
+                    assert(PnpSb16Node[43] == (1U << high));
+                }
+    assert(!pnp_sb16_configure(0));
+    assert(!pnp_sb16_configure(0x0501020220ULL)); // IRQ2
+    assert(!pnp_sb16_configure(0x0401050220ULL)); // DMA cascade
+    assert(!pnp_sb16_configure(0x0504050220ULL)); // invalid low DMA
+    assert(!pnp_sb16_configure(0x010501050220ULL)); // reserved
+    assert(pnp_next_node(0x180, 6) == PNP_SB16_HANDLE);
+    assert(pnp_next_node(0x180, 7) == 0xff);
+    assert(pnp_core_node_size(PNP_SB16_HANDLE, 0) == sizeof(PnpSb16Node));
     return 0;
 }
