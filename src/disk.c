@@ -142,7 +142,8 @@ basic_access(struct bregs *regs, struct drive_s *drive_fl, u16 command)
     u16 nlc=chs.cylinder, nlh=chs.head, nls=chs.sector;
 
     // sanity check on cyl heads, sec
-    if (cylinder >= nlc || head >= nlh || sector > nls) {
+    if (!nlc || nlc > 1024 || !nlh || nlh > 256 || !nls || nls > 63
+        || cylinder >= nlc || head >= nlh || sector > nls) {
         warn_invalid(regs);
         regs->al = 0;
         disk_ret(regs, DISK_RET_EPARAM);
@@ -156,6 +157,9 @@ basic_access(struct bregs *regs, struct drive_s *drive_fl, u16 command)
     // Check the entire request against the BIOS-visible CHS geometry.
     // The first sector can be valid while the last one lies past the disk.
     u64 limit = (u64)nlc * nlh * nls;
+    u64 sectors = GET_FLATPTR(drive_fl->sectors);
+    if (sectors < limit)
+        limit = sectors;
     if (dop.lba >= limit || count > limit - dop.lba) {
         regs->al = 0;
         disk_ret(regs, DISK_RET_EPARAM);

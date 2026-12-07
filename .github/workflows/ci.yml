@@ -133,6 +133,9 @@ jobs:
       - name: Verify INT 13h drive dispatch and EDD handshake
         run: python3 scripts/test-int13-dispatch.py
 
+      - name: Verify LILO-style CHS reads and media boundaries
+        run: python3 scripts/test-lilo-chs.py
+
       - name: Verify legacy disk bootloader handoff
         run: python3 scripts/test-boot-handoff.py
 
