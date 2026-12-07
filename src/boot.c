@@ -1037,9 +1037,9 @@ boot_disk(u8 bootdrv)
 {
     u16 bootseg = 0x07c0;
 
-    // Do not accept a signature left by a previous boot attempt.
+    // Do not inherit boot code or partition data from a previous attempt.
     struct mbr_s *mbr = (void*)0;
-    SET_FARVAR(bootseg, mbr->signature, 0);
+    memset_fl(MAKE_FLATPTR(bootseg, 0), 0, DISK_SECTOR_SIZE);
 
     // Read sector. Require the INT 13h handler to report success.
     struct bregs br;
@@ -1065,7 +1065,7 @@ boot_disk(u8 bootdrv)
         dprintf(1, "Floppy boot: missing signature accepted by CMOS policy\n");
     }
 
-    tpm_add_bcv(bootdrv, MAKE_FLATPTR(bootseg, 0), 512);
+    tpm_add_bcv(bootdrv, MAKE_FLATPTR(bootseg, 0), DISK_SECTOR_SIZE);
 
     /* Canonicalize bootseg:bootip */
     u16 bootip = (bootseg & 0x0fff) << 4;
