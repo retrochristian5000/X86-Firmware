@@ -109,6 +109,19 @@ class CPUProfileTests(unittest.TestCase):
             self.assertEqual(len((work / "log").read_text().splitlines()), 5)
             self.assertIn("CFLAGS32FLAT=-m32 -Oz",
                           (work / "out/bios-cpu.profile").read_text())
+            for count, cpu in enumerate(("k6", "k6-2", "k6-3", "athlon"), 6):
+                for _ in range(2):
+                    result = build(cpu)
+                    self.assertEqual(result.returncode, 0,
+                                     result.stdout + result.stderr)
+                    self.assertEqual(len((work / "log").read_text().splitlines()),
+                                     count)
+                    stamp = profile.read_text()
+                    self.assertIn("BIOS_CPU=" + cpu, stamp)
+                    self.assertIn("-march=" + cpu, stamp)
+                    for flag in ("-mno-mmx", "-mno-sse", "-mno-sse2",
+                                 "-mno-3dnow", "-mno-3dnowa"):
+                        self.assertIn(flag, stamp)
             self.assertNotEqual(build("i686").returncode, 0)
             self.assertNotEqual(build("pentium-mmx", "false").returncode, 0)
 

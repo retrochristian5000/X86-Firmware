@@ -8,11 +8,13 @@ else ifeq ($(BIOS_CPU),pentium)
 BIOS_CPU_CFLAGS := -march=pentium -mtune=pentium -mno-mmx -mno-sse -mno-sse2
 else ifeq ($(BIOS_CPU),pentium-mmx)
 BIOS_CPU_CFLAGS := -march=pentium-mmx -mtune=pentium-mmx -mno-mmx -mno-sse -mno-sse2
+else ifneq ($(filter $(BIOS_CPU),k6 k6-2 k6-3 athlon),)
+BIOS_CPU_CFLAGS := -march=$(BIOS_CPU) -mtune=$(BIOS_CPU) -mno-mmx -mno-sse -mno-sse2 -mno-3dnow -mno-3dnowa
 else
-$(error Unsupported BIOS_CPU: use i386, pentium or pentium-mmx)
+$(error Unsupported BIOS_CPU: use i386, pentium, pentium-mmx, k6, k6-2, k6-3 or athlon)
 endif
 
-# Keep compiler-generated code from implicitly using MMX/SSE state in BIOS
+# Keep compiler-generated code from implicitly using MMX/SSE/3DNow! state in BIOS
 # interrupt services. Preserve the existing stack and calling conventions.
 ifneq ($(config-only),y)
 ifneq ($(BIOS_CPU),i386)

@@ -124,7 +124,8 @@ static int process_op(struct disk_op_s *op)
         if (mode == IO_ERROR)
             return 1;
         if (requested >= 4) {
-            assert(op->count == requested / 4 && buf == image);
+            assert(op->count >= 0 && (unsigned int)op->count == requested / 4
+                   && buf == image);
             memset(buf, 0x5a, op->count * CDROM_SECTOR_SIZE);
             if (mode == SHORT_IMAGE)
                 op->count = 1;
