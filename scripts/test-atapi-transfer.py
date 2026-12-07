@@ -277,3 +277,134 @@ with tempfile.TemporaryDirectory(prefix="seabios-atapi-cdb-") as temp:
                     str(test), "-o", str(binary)], check=True)
     subprocess.run([str(binary)], check=True)
 print("ATAPI CDB length checks passed")
+
+# Verify negotiated lengths and the actual PACKET transmit path.
+packet_size_func = header = (ROOT / "src/hw/ata.h").read_text(encoding="utf-8")
+packet_size_func = header[header.index("static inline unsigned int\nata_packet_size("):
+                          header.index("// ata.c")]
+start = ata.index("int\nata_atapi_process_op(")
+end = ata.index("\n\n/****************************************************************", start)
+packet_test = r"""
+#include <assert.h>
+#include <stdint.h>
+#include <stddef.h>
+#include <string.h>
+typedef uint8_t u8;
+typedef uint16_t u16;
+typedef uint32_t u32;
+#define CONFIG_ATA 1
+#define CMD_READ 2
+#define CMD_WRITE 3
+#define CMD_FORMAT 5
+#define DISK_RET_EPARAM 1
+#define DISK_RET_EWRITEPROTECT 3
+#define DISK_RET_EBADTRACK 12
+#define DISK_RET_SUCCESS 0
+#define ATA_CMD_PACKET 0xa0
+#define ATAPI_PIO_LIMIT 0xf800
+#define ATAPI_REASON_MASK 7
+#define GET_GLOBALFLAT(x) (x)
+#define GET_SEG(x) 0
+#define MAKE_FLATPTR(seg, x) (x)
+#define container_of(p, t, m) ((t *)((char *)(p) - offsetof(t, m)))
+#define dprintf(...) ((void)0)
+""" + regs + packet_size_func + r"""
+struct drive_s { int unused; };
+struct ata_channel_s { u16 iobase1, iobase2; };
+struct atadrive_s {
+    struct drive_s drive;
+    struct ata_channel_s *chan_gf;
+    u8 packet_size;
+};
+struct disk_op_s {
+    struct drive_s *drive_fl;
+    u16 command, count;
+    void *buf_fl;
+};
+struct ata_pio_command { u8 lba_mid, lba_high, command; };
+static unsigned expected, sent, writes, phases;
+static int scsi_fill_cmd(struct disk_op_s *op, void *buf, int len)
+{
+    (void)op;
+    assert((unsigned)len == expected);
+    memset(buf, 0, len);
+    ((u8 *)buf)[0] = 0x28;
+    return 2048;
+}
+static int default_process_op(struct disk_op_s *op)
+{
+    (void)op;
+    return DISK_RET_EPARAM;
+}
+static void outb(u8 v, u16 port)
+{
+    assert(port == 0x376);
+    assert(v == (writes ? ATA_CB_DC_HD15 :
+                 ATA_CB_DC_HD15 | ATA_CB_DC_NIEN));
+    writes++;
+}
+static int send_cmd(struct atadrive_s *d, struct ata_pio_command *c)
+{
+    (void)d;
+    assert(c->command == ATA_CMD_PACKET && c->lba_high == 8);
+    return 0;
+}
+static int ata_wait_data(u16 port)
+{
+    assert(port == 0x170);
+    return 0;
+}
+static u8 inb(u16 port)
+{
+    assert(port == 0x170 + ATA_CB_SC);
+    return ATA_CB_SC_P_CD;
+}
+static void outsw_fl(u16 port, void *buf, unsigned words)
+{
+    assert(port == 0x170 && words * 2 == expected);
+    assert(((u8 *)buf)[0] == 0x28);
+    for (unsigned i = 1; i < expected; i++)
+        assert(((u8 *)buf)[i] == 0);
+    sent = words * 2;
+}
+static int atapi_read_phases(struct disk_op_s *op, int size, u16 limit,
+                             u16 p1, u16 p2)
+{
+    assert(op->count == 1 && size == 2048 && limit == 2048);
+    assert(p1 == 0x170 && p2 == 0x374);
+    phases++;
+    return 0;
+}
+""" + ata[start:end] + r"""
+int main(void)
+{
+    for (unsigned word = 0; word < 65536; word++) {
+        unsigned size = (word & 3) == 0 ? 12 :
+                        (word & 3) == 1 ? 16 : 0;
+        assert(ata_packet_size(word) == size);
+    }
+    struct ata_channel_s channel = { 0x170, 0x374 };
+    struct atadrive_s drive = { .chan_gf = &channel };
+    u8 buffer[2048];
+    struct disk_op_s op = { &drive.drive, CMD_READ, 1, buffer };
+    for (expected = 12; expected <= 16; expected += 4) {
+        drive.packet_size = expected;
+        sent = writes = phases = 0;
+        assert(ata_atapi_process_op(&op) == 0);
+        assert(sent == expected && writes == 2 && phases == 1);
+    }
+    drive.packet_size = 0;
+    sent = writes = phases = 0;
+    assert(ata_atapi_process_op(&op) == DISK_RET_EPARAM);
+    assert(!sent && !writes && !phases);
+    return 0;
+}
+"""
+with tempfile.TemporaryDirectory(prefix="seabios-atapi-packet-") as temp:
+    test = Path(temp) / "test.c"
+    binary = Path(temp) / "test"
+    test.write_text(packet_test, encoding="utf-8")
+    subprocess.run([cc, "-std=gnu11", "-Wall", "-Wextra", "-Werror",
+                    str(test), "-o", str(binary)], check=True)
+    subprocess.run([str(binary)], check=True)
+print("ATAPI negotiated packet size checks passed")

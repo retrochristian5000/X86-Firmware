@@ -752,13 +752,16 @@ ata_atapi_process_op(struct disk_op_s *op)
 
     if (op->command == CMD_WRITE || op->command == CMD_FORMAT)
         return DISK_RET_EWRITEPROTECT;
-    u8 cdbcmd[CDROM_CDB_SIZE];
-    int blocksize = scsi_fill_cmd(op, cdbcmd, sizeof(cdbcmd));
+    struct atadrive_s *adrive_gf = container_of(
+        op->drive_fl, struct atadrive_s, drive);
+    u8 packet_size = GET_GLOBALFLAT(adrive_gf->packet_size);
+    u8 cdbcmd[16];
+    if (packet_size != 12 && packet_size != sizeof(cdbcmd))
+        return DISK_RET_EPARAM;
+    int blocksize = scsi_fill_cmd(op, cdbcmd, packet_size);
     if (blocksize < 0)
         return default_process_op(op);
 
-    struct atadrive_s *adrive_gf = container_of(
-        op->drive_fl, struct atadrive_s, drive);
     struct ata_channel_s *chan_gf = GET_GLOBALFLAT(adrive_gf->chan_gf);
     u16 iobase1 = GET_GLOBALFLAT(chan_gf->iobase1);
     u16 iobase2 = GET_GLOBALFLAT(chan_gf->iobase2);
@@ -793,7 +796,7 @@ ata_atapi_process_op(struct disk_op_s *op)
     }
 
     // Send command to device, then follow its reported data phases.
-    outsw_fl(iobase1, MAKE_FLATPTR(GET_SEG(SS), cdbcmd), CDROM_CDB_SIZE / 2);
+    outsw_fl(iobase1, MAKE_FLATPTR(GET_SEG(SS), cdbcmd), packet_size / 2);
     ret = atapi_read_phases(op, blocksize, limit, iobase1, iobase2);
 
 fail:
@@ -886,10 +889,19 @@ init_drive_atapi(struct atadrive_s *dummy, u16 *buffer)
     if (ret)
         return NULL;
 
+    // Do not send a guessed packet format to a device with reserved encoding.
+    unsigned int packet_size = ata_packet_size(buffer[0]);
+    if (!packet_size) {
+        dprintf(1, "ATAPI: unsupported packet size encoding %x\n",
+                buffer[0] & 3);
+        return NULL;
+    }
+
     // Success - setup as ATAPI.
     struct atadrive_s *adrive = init_atadrive(dummy, buffer);
     if (!adrive)
         return NULL;
+    adrive->packet_size = packet_size;
     adrive->drive.type = DTYPE_ATA_ATAPI;
     adrive->drive.blksize = CDROM_SECTOR_SIZE;
     adrive->drive.sectors = (u64)-1;

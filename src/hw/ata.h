@@ -21,7 +21,19 @@ struct atadrive_s {
     struct ata_channel_s *chan_gf;
     u8 slave;
     u8 dma_supported; // IDENTIFY DEVICE word 49, bit 8
+    u8 packet_size; // IDENTIFY PACKET DEVICE word 0, bits 1:0
 };
+
+// ATA/ATAPI IDENTIFY PACKET DEVICE word 0: reserved encodings are invalid.
+static inline unsigned int
+ata_packet_size(unsigned int identify_word)
+{
+    switch (identify_word & 3) {
+    case 0: return 12;
+    case 1: return 16;
+    default: return 0;
+    }
+}
 
 // ata.c
 char *ata_extract_model(char *model, u32 size, u16 *buffer);
