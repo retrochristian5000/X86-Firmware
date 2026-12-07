@@ -73,4 +73,14 @@ legacy_e801_high_blocks(u32 contiguous)
     return blocks > 0xffffu ? 0xffffu : blocks;
 }
 
+// Early OS/2 loaders compare AH=88h against E801h's low range.
+// Apply the historical compatibility option only beyond 64 MiB.
+static inline u16
+legacy_88_os2_kib(u32 contiguous, u32 above16, int enabled)
+{
+    if (enabled && legacy_e801_high_blocks(above16) > 48u * 16)
+        return legacy_e801_low_kib(contiguous);
+    return legacy_88_kib(contiguous);
+}
+
 #endif

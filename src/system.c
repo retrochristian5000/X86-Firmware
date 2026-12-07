@@ -348,8 +348,10 @@ handle_1587(struct bregs *regs)
 static void
 handle_1588(struct bregs *regs)
 {
-    // Preserve the historical 63 MiB ceiling, but never span a hole.
-    regs->ax = legacy_88_kib(GET_GLOBAL(LegacyExtendedRam));
+    // Keep the default ceiling unless the legacy OS/2 option is selected.
+    regs->ax = legacy_88_os2_kib(GET_GLOBAL(LegacyExtendedRam),
+                                 GET_GLOBAL(LegacyRamAbove16M),
+                                 GET_GLOBAL(LegacyOs2Memory));
     set_success(regs);
 }
 

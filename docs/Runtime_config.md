@@ -508,3 +508,18 @@ floppy support. Assemble with GNU binutils and boot with the rebuilt BIOS:
 Exit 33 indicates success; 35 indicates failure. The test enters BIOS
 ISR vectors via software INT instructions and does not test physical
 IRQ generation, DMA or actual disk transfer completion.
+
+Early OS/2 memory detection
+===========================
+
+The optional **opt/org.seabios/os2-legacy-memory** boolean is off by
+default. For OS/2 2.11 and early Warp 3 loaders that compare INT 15h
+AH=88h with E801h AX, enable it with:
+
+    -fw_cfg name=opt/org.seabios/os2-legacy-memory,string=1
+
+When the E801h range above 16 MiB contains more than 768 complete
+64 KiB blocks, AH=88h reports the same low-memory count as E801h.
+No E820 entries, actual guest RAM, or E801h/E881h/8Ah results are
+changed. Do not enable this indiscriminately for DOS, Windows 9x,
+updated Warp or newer systems. See docs/os2-bios.md for provenance.

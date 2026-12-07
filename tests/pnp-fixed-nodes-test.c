@@ -37,7 +37,7 @@ int main(void)
             i < 16 ? 0xa0 + 4 * (i - 8) : 0x4d0;
         assert(PnpPicAliasNode[pos] == 0x47);
         assert(PnpPicAliasNode[pos + 1] == 1);
-        assert((PnpPicAliasNode[pos + 2] |
+        assert((unsigned int)(PnpPicAliasNode[pos + 2] |
                 (PnpPicAliasNode[pos + 3] << 8)) == base);
         assert(PnpPicAliasNode[pos + 2] == PnpPicAliasNode[pos + 4]);
         assert(PnpPicAliasNode[pos + 3] == PnpPicAliasNode[pos + 5]);

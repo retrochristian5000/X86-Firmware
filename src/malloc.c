@@ -504,6 +504,7 @@ malloc_csm_preinit(u32 low_pmm, u32 low_pmm_size, u32 hi_pmm, u32 hi_pmm_size)
 // Legacy calls cannot describe arbitrary holes in the E820 map.
 u32 LegacyExtendedRam VARFSEG;
 u32 LegacyRamAbove16M VARFSEG;
+u8 LegacyOs2Memory VARFSEG;
 
 static void
 calcRamSize(void)

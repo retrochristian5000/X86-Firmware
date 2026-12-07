@@ -306,6 +306,9 @@ jobs:
       - name: Verify BIOS image
         run: test "$(wc -c < out/bios.bin)" -eq 262144
 
+      - name: Verify OS/2 legacy memory option in a guest
+        run: python3 scripts/test-os2-memory.py --bios out/bios.bin
+
       - name: Verify AMI-compatible PATA discovery with three disks
         run: python3 scripts/test-ami-pata.py --bios out/bios.bin
 

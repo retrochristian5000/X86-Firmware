@@ -81,6 +81,13 @@ int main(void)
     CHECK(legacy_e801_high_blocks(65535) == 0);
     CHECK(legacy_e801_high_blocks(65536) == 1);
     CHECK(legacy_e801_high_blocks(0xffffffffu) == 0xffff);
+    CHECK(legacy_88_os2_kib(0x7f00000, 0x7000000, 0) == 64512);
+    CHECK(legacy_88_os2_kib(0x7f00000, 0x7000000, 1) == 15360);
+    CHECK(legacy_88_os2_kib(0x3f00000, 0x3000000, 1) == 64512);
+    CHECK(legacy_88_os2_kib(0x3ffffff, 0x300ffff, 1) == 64512);
+    CHECK(legacy_88_os2_kib(0x4000000, 0x3010000, 1) == 15360);
+    CHECK(legacy_88_os2_kib(0xe00000, 0x7000000, 1) == 14336);
+    CHECK(legacy_88_os2_kib(0, 0x7000000, 1) == 0);
 
     // Reclaim relocated init bytes, but never touch resident BIOS code.
     CHECK(umb_rom_window_valid(0xc0000, 0xc0000, 0xe0000, 0xe4000));

@@ -29,6 +29,7 @@ struct bregs {
     int cf;
 };
 static u32 LegacyExtendedRam, LegacyRamAbove16M;
+static u8 LegacyOs2Memory;
 static int e820_calls;
 static void set_success(struct bregs *r) { r->cf = 0; }
 static void set_code_unimplemented(struct bregs *r, unsigned code)
@@ -71,11 +72,34 @@ static void check(const struct e820entry *map, int count,
     r = dirty(0x8800);
     handle_1588(&r);
     assert(!r.cf && r.ax == (total > 64512 ? 64512 : total));
+    LegacyOs2Memory = 1;
+    r = dirty(0x8800);
+    handle_1588(&r);
+    assert(!r.cf && r.ax == (high > 768 ? low :
+                            (total > 64512 ? 64512 : total)));
+    r = dirty(0xe801);
+    handle_15e8(&r);
+    assert(!r.cf && r.ax == low && r.bx == high);
+    r = dirty(0xe881);
+    handle_15e8(&r);
+    assert(!r.cf && r.eax == low && r.ebx == high);
+    r = dirty(0x8a00);
+    handle_158a(&r);
+    assert(!r.cf && ((u32)r.dx << 16 | r.ax) == total);
+    LegacyOs2Memory = 0;
 }
 int main(void)
 {
     const struct e820entry normal[] = {{0x100000, 0x3f00000, E820_RAM}};
     check(normal, 1, 15360, 768, 64512);
+    const struct e820entry large[] = {{0x100000, 0x7f00000, E820_RAM}};
+    check(large, 1, 15360, 1792, 130048);
+    const struct e820entry large_hole[] = {
+        {0x100000, 0xe00000, E820_RAM},
+        {0xf00000, 0x100000, E820_RESERVED},
+        {0x1000000, 0x7000000, E820_RAM},
+    };
+    check(large_hole, 3, 14336, 1792, 14336);
     const struct e820entry hole[] = {
         {0x100000, 0xe00000, E820_RAM},
         {0xf00000, 0x100000, E820_RESERVED},

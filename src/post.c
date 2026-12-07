@@ -118,6 +118,8 @@ interface_init(void)
 
     // Setup romfile items.
     qemu_cfg_init();
+    LegacyOs2Memory = CONFIG_QEMU &&
+        romfile_loadbool("opt/org.seabios/os2-legacy-memory", 0);
     dprintf(1, "POST: fw_cfg initialization returned\n");
     coreboot_cbfs_init();
     multiboot_init();
