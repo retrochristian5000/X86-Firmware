@@ -6,6 +6,7 @@
 // This file may be distributed under the terms of the GNU LGPLv3 license.
 
 #include "ata.h" // ATA_CB_STAT
+#include "ata-capacity.h" // ata_identify_sectors
 #include "ata-bmdma-status.h" // ata_bmdma_ack_value
 #include "ata-prd.h" // ata_dma_prd_count
 #include "ata-nondata.h" // ata_is_lba48_command
@@ -1022,12 +1023,7 @@ init_drive_ata(struct atadrive_s *dummy, u16 *buffer)
     adrive->drive.pchs.head = buffer[3];
     adrive->drive.pchs.sector = buffer[6];
 
-    u64 sectors;
-    // Word 83 is valid only when bit 14 is set and bit 15 is clear.
-    if ((buffer[83] & 0xc400) == 0x4400)
-        sectors = *(u64*)&buffer[100]; // word 100-103
-    else
-        sectors = *(u32*)&buffer[60]; // word 60 and word 61
+    u64 sectors = ata_identify_sectors(buffer);
     adrive->drive.sectors = sectors;
     u64 adjsize = sectors >> 11;
     char adjprefix = 'M';

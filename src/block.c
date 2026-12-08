@@ -205,12 +205,12 @@ setup_translation(struct drive_s *drive)
     // clip to 1024 cylinders in lchs
     if (cylinders > 1024)
         cylinders = 1024;
-    dprintf(1, "drive %p: PCHS=%u/%d/%d translation=%s LCHS=%d/%d/%d s=%u\n"
+    dprintf(1, "drive %p: PCHS=%u/%d/%d translation=%s LCHS=%d/%d/%d s=%llu\n"
             , drive
             , drive->pchs.cylinder, drive->pchs.head, drive->pchs.sector
             , desc
             , cylinders, heads, spt
-            , (u32)sectors);
+            , sectors);
 
     drive->lchs.head = heads;
     drive->lchs.cylinder = cylinders;
@@ -378,8 +378,8 @@ fill_generic_edd(struct segoff_s edd, struct drive_s *drive_fl
     u64 lba     = GET_FLATPTR(drive_fl->sectors);
     u16 blksize = GET_FLATPTR(drive_fl->blksize);
 
-    dprintf(DEBUG_HDL_13, "disk_1348 size=%d t=%d chs=%d,%d,%d lba=%d bs=%d\n"
-            , size, type, npc, nph, nps, (u32)lba, blksize);
+    dprintf(DEBUG_HDL_13, "disk_1348 size=%d t=%d chs=%d,%d,%d lba=%llu bs=%d\n"
+            , size, type, npc, nph, nps, lba, blksize);
 
     SET_FARVAR(seg, param_far->size, 26);
     if (lba == (u64)-1) {

@@ -6,6 +6,7 @@
 
 #include "ahci.h" // CDB_CMD_READ_10
 #include "ata.h" // ATA_CB_STAT
+#include "ata-capacity.h" // ata_identify_sectors
 #include "biosvar.h" // GET_GLOBAL
 #include "blockcmd.h" // CDB_CMD_READ_10
 #include "malloc.h" // free
@@ -521,11 +522,7 @@ static int ahci_port_setup(struct ahci_port_s *port)
         port->drive.pchs.head = buffer[3];
         port->drive.pchs.sector = buffer[6];
 
-        u64 sectors;
-        if (buffer[83] & (1 << 10)) // word 83 - lba48 support
-            sectors = *(u64*)&buffer[100]; // word 100-103
-        else
-            sectors = *(u32*)&buffer[60]; // word 60 and word 61
+        u64 sectors = ata_identify_sectors(buffer);
         port->drive.sectors = sectors;
         u64 adjsize = sectors >> 11;
         char adjprefix = 'M';
