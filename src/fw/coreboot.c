@@ -10,6 +10,7 @@
 #include "e820map.h" // e820_add
 #include "hw/pcidevice.h" // pci_probe_devices
 #include "lzmadecode.h" // LzmaDecode
+#include "lzma-stream.h" // lzma_stream_size
 #include "malloc.h" // free
 #include "output.h" // dprintf
 #include "paravirt.h" // PlatformRunningOn
@@ -283,6 +284,11 @@ static int
 ulzma(u8 *dst, u32 maxlen, const u8 *src, u32 srclen)
 {
     dprintf(3, "Uncompressing data %d@%p to %d@%p\n", srclen, src, maxlen, dst);
+    u32 dstlen;
+    if (!lzma_stream_size(src, srclen, &dstlen) || dstlen > maxlen) {
+        dprintf(1, "Invalid LZMA stream size\n");
+        return -1;
+    }
     CLzmaDecoderState state;
     int ret = LzmaDecodeProperties(&state.Properties, src, LZMA_PROPERTIES_SIZE);
     if (ret != LZMA_RESULT_OK) {
@@ -297,15 +303,11 @@ ulzma(u8 *dst, u32 maxlen, const u8 *src, u32 srclen)
     }
     state.Probs = (CProb *)scratch;
 
-    u32 dstlen = *(u32*)(src + LZMA_PROPERTIES_SIZE);
-    if (dstlen > maxlen) {
-        dprintf(1, "LzmaDecode too large (max %d need %d)\n", maxlen, dstlen);
-        return -1;
-    }
     u32 inProcessed, outProcessed;
-    ret = LzmaDecode(&state, src + LZMA_PROPERTIES_SIZE + 8, srclen
-                     , &inProcessed, dst, dstlen, &outProcessed);
-    if (ret) {
+    ret = LzmaDecode(&state, src + LZMA_STREAM_HEADER_SIZE,
+                     srclen - LZMA_STREAM_HEADER_SIZE,
+                     &inProcessed, dst, dstlen, &outProcessed);
+    if (ret || outProcessed != dstlen) {
         dprintf(1, "LzmaDecode returned %d\n", ret);
         return -1;
     }
@@ -464,17 +466,22 @@ coreboot_cbfs_init(void)
         cfile->fhdr = fhdr;
         cfile->file.copy = cbfs_copyfile;
         cfile->data = (void*)fhdr + be32_to_cpu(fhdr->offset);
+        fhdr = (void*)ALIGN((u32)cfile->data + cfile->rawsize
+                            , be32_to_cpu(hdr->align));
+
         int len = strlen(cfile->file.name);
         if (len > 5 && strcmp(&cfile->file.name[len-5], ".lzma") == 0) {
             // Using compression.
+            if (!lzma_stream_size(cfile->data, cfile->rawsize,
+                                  &cfile->file.size)) {
+                dprintf(1, "Invalid LZMA stream size\n");
+                free(cfile);
+                continue;
+            }
             cfile->flags = 1;
             cfile->file.name[len-5] = '\0';
-            cfile->file.size = *(u32*)(cfile->data + LZMA_PROPERTIES_SIZE);
         }
         romfile_add(&cfile->file);
-
-        fhdr = (void*)ALIGN((u32)cfile->data + cfile->rawsize
-                            , be32_to_cpu(hdr->align));
     }
 
     process_links_file();
