@@ -8,19 +8,25 @@ import tempfile
 root = Path(__file__).resolve().parents[1]
 source = (root / "src/x86.c").read_text()
 body = source[source.index("void\ncpuid("):]
+header = (root / "src/x86.h").read_text()
+ac_probe = header[header.index("static inline int cpu_has_486("):
+                  header.index("static inline void cpu_relax(")]
 stub = r"""
 #include <assert.h>
 #include <stdint.h>
 typedef uint32_t u32;
 #define F_ID (1u << 21)
+#define F_AC (1u << 18)
 static u32 flags = 0x202, basic_max, ext_max;
-static unsigned supported = 1, calls;
+static unsigned supported = 1, ac_supported = 1, calls;
 static u32 last;
 static u32 save_flags(void) { return flags; }
 static void restore_flags(u32 value)
 {
     if (!supported)
         value = (value & ~F_ID) | (flags & F_ID);
+    if (!ac_supported)
+        value = (value & ~F_AC) | (flags & F_AC);
     flags = value;
 }
 static void __cpuid(u32 index, u32 *a, u32 *b, u32 *c, u32 *d)
@@ -47,7 +53,16 @@ static void query(u32 leaf, unsigned n, int valid)
 }
 int main(void)
 {
+    // A 386 has neither writable AC nor ID. An early 486 can have AC
+    // without CPUID. Newer CPUs may have both. Restore original flags.
+    ac_supported = 0;
     supported = 0;
+    assert(!cpu_has_486() && flags == 0x202);
+    ac_supported = 1;
+    assert(cpu_has_486() && flags == 0x202);
+    flags |= F_AC;
+    assert(cpu_has_486() && flags == (0x202 | F_AC));
+    flags = 0x202;
     query(0, 0, 0);
     query(1, 0, 0);
     supported = 1;
@@ -80,7 +95,7 @@ int main(void)
 with tempfile.TemporaryDirectory(prefix="seabios-cpuid-") as temp:
     program = Path(temp) / "test.c"
     binary = Path(temp) / "test"
-    program.write_text(stub + body + checks)
+    program.write_text(stub + ac_probe + body + checks)
     subprocess.run(["cc", "-std=gnu11", "-Wall", "-Wextra", "-Werror",
                     str(program), "-o", str(binary)], check=True)
     subprocess.run([str(binary)], check=True)
