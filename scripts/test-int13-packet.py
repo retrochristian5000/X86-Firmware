@@ -21,6 +21,8 @@ typedef uint64_t u64;
 #define DISK_RET_SUCCESS 0
 #define DISK_RET_EPARAM 1
 #define CMD_READ 2
+#define CMD_WRITE 3
+#define CMD_VERIFY 4
 #define CMD_SEEK 7
 struct segoff_s {
     union { struct { u16 offset, seg; }; u32 segoff; };
@@ -64,6 +66,8 @@ static int send_disk_op(struct disk_op_s *op)
 {
     calls++;
     assert(op->lba == expected_lba);
+    if (op->command == CMD_VERIFY || op->command == CMD_SEEK)
+        assert(op->buf_fl == NULL);
     op->count = backend_count;
     return backend_status;
 }
@@ -110,6 +114,20 @@ int main(void)
     run(0x100, 16, 0, 0xffffffffULL, 2, 0x1000, CMD_READ, 0, 2, 1);
     run(0x100, 16, 0, 0x100000000ULL, 2, 0x1000, CMD_READ, 0, 2, 1);
     run(0x100, 16, 0, capacity - 1, 2, 0x1000, CMD_READ, 1, 0, 0);
+    /* A 2 TB disk and the basic EDD count-field boundary. */
+    capacity = 3906250000ULL;
+    backend_count = 127;
+    run(0x100, 16, 0, capacity - 127, 127, 0x1000, CMD_READ, 0, 127, 1);
+    run(0x100, 16, 0, 0, 128, 0x1000, CMD_READ, 1, 0, 0);
+    run(0x100, 16, 0, 0, 255, 0x1000, CMD_READ, 1, 0, 0);
+    run(0x100, 16, 0, 0, 0x0100, 0x1000, CMD_READ, 1, 0, 0);
+    run(0x100, 16, 0, 0, 128, 0x1000, CMD_WRITE, 1, 0, 0);
+    backend_count = 2;
+    run(0x100, 16, 0, capacity - 2, 2, UINT32_MAX, CMD_VERIFY, 0, 2, 1);
+    run(0x100, 16, 0, capacity - 1, 2, UINT32_MAX, CMD_VERIFY, 1, 0, 0);
+    run(0x100, 16, 0, 0, 128, UINT32_MAX, CMD_VERIFY, 1, 0, 0);
+    run(0x100, 16, 0, 0, 2, UINT32_MAX, CMD_WRITE, 1, 0, 0);
+    run(0x100, 16, 0, 0, 2, UINT32_MAX, CMD_SEEK, 0, 2, 1);
     capacity = 100;
     backend_count = 1;
     backend_status = 0x20;

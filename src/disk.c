@@ -195,7 +195,9 @@ extended_access(struct bregs *regs, struct drive_s *drive_fl, u16 command)
     dop.drive_fl = drive_fl;
     u64 sectors = GET_FLATPTR(drive_fl->sectors);
     dop.count = GET_FARVAR(regs->ds, param_far->count);
-    if (dop.lba >= sectors
+    // EDD Table 4: the basic packet supports at most 127 blocks.
+    // The upper count byte is reserved; FFh extended counts are unsupported.
+    if (dop.count > 127 || dop.lba >= sectors
         || (command != CMD_SEEK && dop.count > sectors - dop.lba)) {
         warn_invalid(regs);
         SET_FARVAR(regs->ds, param_far->count, 0);
@@ -203,14 +205,18 @@ extended_access(struct bregs *regs, struct drive_s *drive_fl, u16 command)
         return;
     }
 
-    struct segoff_s data = GET_FARVAR(regs->ds, param_far->data);
-    // AH=41h does not advertise the optional flat-buffer extension.
-    if (command != CMD_SEEK && dop.count && data.segoff == 0xffffffffu) {
-        SET_FARVAR(regs->ds, param_far->count, 0);
-        disk_ret(regs, DISK_RET_EPARAM);
-        return;
+    // Only read and write transfer data to/from the caller's buffer.
+    dop.buf_fl = NULL;
+    if ((command == CMD_READ || command == CMD_WRITE) && dop.count) {
+        struct segoff_s data = GET_FARVAR(regs->ds, param_far->data);
+        // AH=41h does not advertise the optional flat-buffer extension.
+        if (data.segoff == 0xffffffffu) {
+            SET_FARVAR(regs->ds, param_far->count, 0);
+            disk_ret(regs, DISK_RET_EPARAM);
+            return;
+        }
+        dop.buf_fl = SEGOFF_TO_FLATPTR(data);
     }
-    dop.buf_fl = SEGOFF_TO_FLATPTR(data);
     if (! dop.count) {
         // Nothing to do.
         disk_ret(regs, DISK_RET_SUCCESS);
