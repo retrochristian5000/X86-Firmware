@@ -85,6 +85,9 @@ else
 $(error BIOS_DEBUG_INFO must be 0 or 1)
 endif
 
+# Firmware has no DWARF unwinder; suppress both compiler unwind modes.
+BIOS_UNWIND_CFLAGS := -fno-unwind-tables -fno-asynchronous-unwind-tables
+
 # Default compiler flags
 cc-option=$(shell if test -z "`$(1) $(2) -S -o /dev/null -xc /dev/null 2>&1`" \
     ; then echo "$(2)"; else echo "$(3)"; fi ;)
@@ -95,7 +98,7 @@ CPPFLAGS = -P -MD -MT $@
 
 # Kconfig uses HOSTCC, not the firmware compiler.
 ifneq ($(config-only),y)
-COMMONCFLAGS := -I$(OUT) -Isrc -Os -MD $(BIOS_DEBUG_CFLAGS) \
+COMMONCFLAGS := -I$(OUT) -Isrc -Os -MD $(BIOS_DEBUG_CFLAGS) $(BIOS_UNWIND_CFLAGS) \
     -Wall -Wno-strict-aliasing -Wold-style-definition \
     $(call cc-option,$(CC),-Wtype-limits,) \
     -m32 $(BIOS_CPU_CFLAGS) -mregparm=3 -mpreferred-stack-boundary=2 \

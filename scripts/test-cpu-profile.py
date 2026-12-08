@@ -13,6 +13,67 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class CPUProfileTests(unittest.TestCase):
+    def test_unwind_flags_on_x86_elf_objects(self):
+        source = (ROOT / "Makefile").read_text(encoding="utf-8")
+        flags = next(line.split(":=", 1)[1].split()
+                     for line in source.splitlines()
+                     if line.startswith("BIOS_UNWIND_CFLAGS :="))
+        self.assertEqual(flags, ["-fno-unwind-tables",
+                                 "-fno-asynchronous-unwind-tables"])
+        self.assertIn("$(BIOS_UNWIND_CFLAGS)", source)
+        objdump = shutil.which("objdump")
+        objcopy = shutil.which("objcopy")
+        compilers = [cc for name in ("gcc", "clang")
+                     if (cc := shutil.which(name))]
+        if not objdump or not objcopy or not compilers:
+            self.skipTest("x86 ELF compiler and binutils required")
+        checked = 0
+        with tempfile.TemporaryDirectory(prefix="seabios-unwind-") as tmp:
+            work = Path(tmp)
+            sample = work / "probe.c"
+            sample.write_text(
+                "extern unsigned peer(unsigned);\n"
+                "unsigned probe(unsigned x) { return peer(x + 3) + 7; }\n",
+                encoding="utf-8")
+            for cc in compilers:
+                for mode in ("-m16", "-m32"):
+                    with self.subTest(cc=cc, mode=mode):
+                        command = [cc, mode, "-march=i386", "-Os", "-g0",
+                                   "-ffreestanding", "-fno-pie",
+                                   "-fno-stack-protector", "-Werror",
+                                   "-c", str(sample)]
+                        enabled = work / "enabled.o"
+                        disabled = work / "disabled.o"
+                        result = subprocess.run(
+                            command + ["-fasynchronous-unwind-tables",
+                                       "-o", str(enabled)],
+                            capture_output=True)
+                        if result.returncode != 0:
+                            continue
+                        header = subprocess.run(
+                            [objdump, "-f", str(enabled)],
+                            capture_output=True, text=True)
+                        if header.returncode or "elf32-i386" not in header.stdout:
+                            continue
+                        subprocess.run(command + flags + ["-o", str(disabled)],
+                                       check=True, capture_output=True)
+                        before = subprocess.check_output(
+                            [objdump, "-h", str(enabled)], text=True)
+                        after = subprocess.check_output(
+                            [objdump, "-h", str(disabled)], text=True)
+                        self.assertIn(".eh_frame", before)
+                        self.assertNotIn(".eh_frame", after)
+                        for obj in (enabled, disabled):
+                            subprocess.run(
+                                [objcopy, "-j", ".text", "-O", "binary",
+                                 str(obj), str(obj.with_suffix(".bin"))],
+                                check=True, capture_output=True)
+                        self.assertEqual(enabled.with_suffix(".bin").read_bytes(),
+                                         disabled.with_suffix(".bin").read_bytes())
+                        checked += 1
+        if not checked:
+            self.skipTest("no usable x86 ELF compiler")
+
     def test_debug_info_default_and_opt_in(self):
         make = shutil.which("gmake") or shutil.which("make")
         if not make:

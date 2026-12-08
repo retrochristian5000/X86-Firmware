@@ -27,7 +27,7 @@ COMMONTRAILER = """
          */
         /DISCARD/ : {
                 *(.text*) *(.data*) *(.bss*) *(.rodata*)
-                *(COMMON) *(.discard*) *(.eh_frame) *(.note*)
+                *(COMMON) *(.discard*) *(.eh_frame) *(.eh_frame.*) *(.eh_frame_hdr) *(.note*)
                 }
 }
 """
