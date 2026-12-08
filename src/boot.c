@@ -540,6 +540,7 @@ struct bootentry_s {
         struct drive_s *drive;
     };
     int priority;
+    u16 rom_bdf;
     const char *description;
     struct hlist_node node;
 };
@@ -553,18 +554,19 @@ static struct hlist_head BootList VARVERIFY32INIT;
 #define IPL_TYPE_BCV         0x81
 #define IPL_TYPE_HALT        0xf0
 
-static void
+static struct bootentry_s *
 bootentry_add(int type, int prio, u32 data, const char *desc)
 {
     if (! CONFIG_BOOT)
-        return;
+        return NULL;
     struct bootentry_s *be = malloc_tmp(sizeof(*be));
     if (!be) {
         warn_noalloc();
-        return;
+        return NULL;
     }
     be->type = type;
     be->priority = prio;
+    be->rom_bdf = 0;
     be->data = data;
     be->description = desc ?: "?";
     dprintf(3, "Registering bootable: %s (type:%d prio:%d data:%x)\n"
@@ -589,6 +591,7 @@ bootentry_add(int type, int prio, u32 data, const char *desc)
             break;
     }
     hlist_add(&be->node, pprev);
+    return be;
 }
 
 // Return the given priority if it's set - defaultprio otherwise.
@@ -608,11 +611,20 @@ boot_add_bev(u16 seg, u16 bev, u16 desc, int prio)
 
 // Add a bcv entry for an expansion card harddrive or legacy option rom
 void
+boot_add_bcv_bdf(u16 seg, u16 ip, u16 desc, int prio, u16 bdf)
+{
+    struct bootentry_s *be =
+        bootentry_add(IPL_TYPE_BCV, defPrio(prio, DefaultHDPrio)
+                      , SEGOFF(seg, ip).segoff
+                      , desc ? MAKE_FLATPTR(seg, desc) : "Legacy option rom");
+    if (be)
+        be->rom_bdf = bdf;
+}
+
+void
 boot_add_bcv(u16 seg, u16 ip, u16 desc, int prio)
 {
-    bootentry_add(IPL_TYPE_BCV, defPrio(prio, DefaultHDPrio)
-                  , SEGOFF(seg, ip).segoff
-                  , desc ? MAKE_FLATPTR(seg, desc) : "Legacy option rom");
+    boot_add_bcv_bdf(seg, ip, desc, prio, 0);
 }
 
 void
@@ -986,7 +998,7 @@ bcv_prepboot(void)
     hlist_for_each_entry(pos, &BootList, node) {
         switch (pos->type) {
         case IPL_TYPE_BCV:
-            call_bcv(pos->vector.seg, pos->vector.offset);
+            call_bcv(pos->vector.seg, pos->vector.offset, pos->rom_bdf);
             add_bev(IPL_TYPE_HARDDISK, 0);
             break;
         case IPL_TYPE_FLOPPY:

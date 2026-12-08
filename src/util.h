@@ -28,6 +28,7 @@ int pcx_show(struct pcx_decdata *pcx, unsigned char *pic, int width
 void boot_init(void);
 void boot_add_bev(u16 seg, u16 bev, u16 desc, int prio);
 void boot_add_bcv(u16 seg, u16 ip, u16 desc, int prio);
+void boot_add_bcv_bdf(u16 seg, u16 ip, u16 desc, int prio, u16 bdf);
 struct drive_s;
 void boot_add_floppy(struct drive_s *drive_g, const char *desc, int prio);
 void boot_add_hd(struct drive_s *drive_g, const char *desc, int prio);
@@ -246,7 +247,7 @@ void process_mouse(u8 data);
 // optionroms.c
 struct rom_header;
 void callrom(struct rom_header *rom, u16 bdf);
-void call_bcv(u16 seg, u16 ip);
+void call_bcv(u16 seg, u16 ip, u16 bdf);
 int is_pci_vga(struct pci_device *pci);
 void optionrom_setup(void);
 void vgarom_setup(void);

@@ -62,9 +62,9 @@ callrom(struct rom_header *rom, u16 bdf)
 
 // Execute a BCV option rom registered via add_bcv().
 void
-call_bcv(u16 seg, u16 ip)
+call_bcv(u16 seg, u16 ip, u16 bdf)
 {
-    __callrom(MAKE_FLATPTR(seg, 0), ip, 0);
+    __callrom(MAKE_FLATPTR(seg, 0), ip, bdf);
 }
 
 // Check the header before accessing the image body.
@@ -229,6 +229,16 @@ setRomSource(u64 *sources, struct rom_header *rom, u64 source)
 {
     if (sources)
         sources[((u32)rom - BUILD_ROM_START) / OPTION_ROM_ALIGN] = source;
+}
+
+static u16
+getRomBDF(u64 *sources, struct rom_header *rom)
+{
+    u64 source = sources[((u32)rom - BUILD_ROM_START) / OPTION_ROM_ALIGN];
+
+    if (source & RS_PCIROM)
+        return ((struct pci_device*)(u32)source)->bdf;
+    return 0;
 }
 
 static int
@@ -534,8 +544,9 @@ optionrom_setup(void)
         struct pnp_data *pnp = get_pnp_rom(rom);
         if (! pnp) {
             // Legacy rom.
-            boot_add_bcv(FLATPTR_TO_SEG(rom), OPTION_ROM_INITVECTOR, 0
-                         , getRomPriority(sources, rom, 0));
+            boot_add_bcv_bdf(FLATPTR_TO_SEG(rom), OPTION_ROM_INITVECTOR, 0
+                             , getRomPriority(sources, rom, 0)
+                             , getRomBDF(sources, rom));
             continue;
         }
         // PnP rom - check for BEV and BCV boot capabilities.
@@ -550,8 +561,7 @@ optionrom_setup(void)
             else if (pnp->bcv && pnp->bcv < len)
                 boot_add_bcv(FLATPTR_TO_SEG(rom), pnp->bcv, desc
                              , getRomPriority(sources, rom, instance++));
-            else
-                break;
+            // A non-bootable function may precede a bootable function.
             if (pnp->nextoffset == (u8*)pnp - (u8*)rom)
                 break;
             pnp = get_pnp_at(rom, pnp->nextoffset);
