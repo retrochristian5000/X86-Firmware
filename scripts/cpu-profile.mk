@@ -4,6 +4,8 @@ BIOS_CPU ?= i386
 
 ifeq ($(BIOS_CPU),i386)
 BIOS_CPU_CFLAGS := -march=i386
+else ifneq ($(filter $(BIOS_CPU),i486 i586 i686),)
+BIOS_CPU_CFLAGS := -march=$(BIOS_CPU) -mtune=$(BIOS_CPU) -mno-mmx -mno-sse -mno-sse2
 else ifeq ($(BIOS_CPU),pentium)
 BIOS_CPU_CFLAGS := -march=pentium -mtune=pentium -mno-mmx -mno-sse -mno-sse2
 else ifeq ($(BIOS_CPU),pentium-mmx)
@@ -11,7 +13,13 @@ BIOS_CPU_CFLAGS := -march=pentium-mmx -mtune=pentium-mmx -mno-mmx -mno-sse -mno-
 else ifneq ($(filter $(BIOS_CPU),k6 k6-2 k6-3 athlon c3 c3-2),)
 BIOS_CPU_CFLAGS := -march=$(BIOS_CPU) -mtune=$(BIOS_CPU) -mno-mmx -mno-sse -mno-sse2 -mno-3dnow -mno-3dnowa
 else
-$(error Unsupported BIOS_CPU: use i386, pentium, pentium-mmx, k6, k6-2, k6-3, athlon, c3 or c3-2)
+$(error Unsupported BIOS_CPU: use i386, i486, i586, i686, pentium, pentium-mmx, k6, k6-2, k6-3, athlon, c3 or c3-2)
+endif
+
+# Inline assembly must obey the selected ISA too. Only 486+ profiles may
+# use the single-instruction byte swap.
+ifneq ($(BIOS_CPU),i386)
+BIOS_CPU_CFLAGS += -DBIOS_CPU_HAS_BSWAP=1
 endif
 
 # Keep compiler-generated code from implicitly using MMX/SSE/3DNow! state in BIOS

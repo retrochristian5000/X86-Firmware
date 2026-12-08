@@ -201,7 +201,10 @@ smm_relocate_and_restore(void)
 
     // Setup code entry point.
     smm->codeentry = SMI_INSN;
-    wbinvd();
+    // This is emulator-only SMM code; never issue a 486 instruction on
+    // a 386 even if the platform exposes an SMM interface.
+    if (cpu_has_486())
+        wbinvd();
 }
 
 // This code is hardcoded for PIIX4 Power Management device.

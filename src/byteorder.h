@@ -13,7 +13,14 @@ static inline u64 __swab64_constant(u64 val) {
     return ((u64)__swab32_constant(val) << 32) | __swab32_constant(val>>32);
 }
 static inline u32 __swab32(u32 val) {
+#ifdef BIOS_CPU_HAS_BSWAP
     asm("bswapl %0" : "+r"(val));
+#else
+    // Explicit 386-safe sequence: some compilers lower a bswap builtin to
+    // the 486 instruction even with -march=i386.
+    asm("xchgb %b0, %h0; roll $16, %0; xchgb %b0, %h0"
+        : "+a"(val) : : "cc");
+#endif
     return val;
 }
 static inline u64 __swab64(u64 val) {

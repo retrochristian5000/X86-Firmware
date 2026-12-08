@@ -6,6 +6,7 @@
 #define F_CF (1<<0)
 #define F_ZF (1<<6)
 #define F_IF (1<<9)
+#define F_AC (1<<18)
 #define F_ID (1<<21)
 
 // CR0 flags
@@ -43,6 +44,17 @@ static inline u32 save_flags(void)
 static inline void restore_flags(u32 flags)
 {
     asm volatile("pushl %0 ; popfl" : : "g" (flags) : "memory", "cc");
+}
+
+// The AC bit in EFLAGS is writable on 486 and later CPUs.  It is
+// reserved on the 386.  Test the running CPU, not the compiler profile.
+static inline int cpu_has_486(void)
+{
+    u32 flags = save_flags();
+    restore_flags(flags ^ F_AC);
+    u32 changed = save_flags();
+    restore_flags(flags);
+    return !!((flags ^ changed) & F_AC);
 }
 
 static inline void cpu_relax(void)

@@ -13,6 +13,58 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class CPUProfileTests(unittest.TestCase):
+    def test_byte_swap_matches_cpu_profile(self):
+        make = shutil.which("gmake") or shutil.which("make")
+        objdump = shutil.which("objdump")
+        if not make or not objdump:
+            self.skipTest("GNU make and objdump required")
+        checked = 0
+        with tempfile.TemporaryDirectory(prefix="seabios-isa-") as tmp:
+            work = Path(tmp)
+            shutil.copyfile(ROOT / "scripts/cpu-profile.mk",
+                            work / "cpu-profile.mk")
+            (work / "Makefile").write_text(
+                "config-only=y\ninclude cpu-profile.mk\n"
+                'flags: ; @printf "%s\\n" "$(BIOS_CPU_CFLAGS)"\n')
+            sample = work / "probe.c"
+            sample.write_text(
+                '#include "byteorder.h"\n'
+                'u32 probe(u32 x) { return swab32(x); }\n'
+                'u64 probe64(u64 x) { return swab64(x); }\n')
+            for name in ("gcc", "clang"):
+                cc = shutil.which(name)
+                if not cc:
+                    continue
+                for cpu in ("i386", "i486", "i586", "i686"):
+                    flags = subprocess.check_output(
+                        [make, "--no-print-directory", "flags",
+                         "BIOS_CPU=" + cpu], cwd=work, text=True).split()
+                    for mode in ("-m16", "-m32"):
+                        with self.subTest(cc=name, cpu=cpu, mode=mode):
+                            obj = work / "probe.o"
+                            result = subprocess.run(
+                                [cc, mode, *flags, "-Os", "-ffreestanding",
+                                 "-fno-pie", "-I" + str(ROOT / "src"),
+                                 "-c", str(sample), "-o", str(obj)],
+                                capture_output=True)
+                            if result.returncode:
+                                continue
+                            header = subprocess.check_output(
+                                [objdump, "-f", str(obj)], text=True)
+                            if "elf32-i386" not in header:
+                                continue
+                            asm = subprocess.check_output(
+                                [objdump, "-d", "-mi8086" if mode == "-m16"
+                                 else "-mi386", str(obj)], text=True)
+                            if cpu == "i386":
+                                self.assertNotIn("bswap", asm)
+                                self.assertIn("xchg", asm)
+                            else:
+                                self.assertIn("bswap", asm)
+                            checked += 1
+        if not checked:
+            self.skipTest("no usable x86 ELF compiler")
+
     def test_unwind_flags_on_x86_elf_objects(self):
         source = (ROOT / "Makefile").read_text(encoding="utf-8")
         flags = next(line.split(":=", 1)[1].split()
@@ -232,7 +284,13 @@ class CPUProfileTests(unittest.TestCase):
                         count += 1
                     self.assertEqual(len((work / "log").read_text().splitlines()),
                                      count)
-            self.assertNotEqual(build("i686").returncode, 0)
+            for cpu in ("i486", "i586", "i686"):
+                result = build(cpu)
+                self.assertEqual(result.returncode, 0,
+                                 result.stdout + result.stderr)
+                self.assertIn("-march=" + cpu, profile.read_text())
+                self.assertIn("-DBIOS_CPU_HAS_BSWAP=1", profile.read_text())
+            self.assertNotEqual(build("i786").returncode, 0)
             self.assertNotEqual(build("pentium-mmx", "false").returncode, 0)
 
 

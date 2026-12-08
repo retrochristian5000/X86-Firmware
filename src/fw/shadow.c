@@ -76,8 +76,10 @@ make_bios_writable_intel(u16 bdf, u32 pam0)
 static void
 make_bios_readonly_intel(u16 bdf, u32 pam0)
 {
-    // Flush any pending writes before locking memory.
-    wbinvd();
+    // The emulated 386 has no on-chip write-back cache or WBINVD.
+    // Newer CPUs still require the flush before locking shadow memory.
+    if (cpu_has_486())
+        wbinvd();
 
     // Classify every 16 KiB block, including the final partial
     // ROM/runtime boundary. A larger BIOS may contain code below F0000h.
