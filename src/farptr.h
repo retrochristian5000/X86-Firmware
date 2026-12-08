@@ -13,32 +13,28 @@
 extern u16 __segment_ES, __segment_CS, __segment_DS, __segment_SS;
 extern u16 __segment_FS, __segment_GS;
 
-// Low level macros for reading/writing memory via a segment selector.
-#define READ8_SEG(prefix, SEG, value, var) do {                 \
-        u8 __read8_value;                                       \
-        __asm__(prefix "movb %%" #SEG ":%1, %b0"               \
-                : "=Q"(__read8_value)                           \
-                : "m"(var), "m"(__segment_ ## SEG));           \
-        *(u8 *)&(value) = __read8_value;                        \
-    } while (0)
+// Use scalar operands of exactly the instruction width, not the C field type.
+struct farptr_words {
+    u32 lo, hi;
+} __attribute__((packed, may_alias));
+
+#define READ8_SEG(prefix, SEG, value, var)                      \
+    __asm__(prefix "movb %%" #SEG ":%1, %b0" : "=Q"(value)      \
+            : "m"(var), "m"(__segment_ ## SEG))
 #define READ16_SEG(prefix, SEG, value, var)                     \
-    __asm__(prefix "movw %%" #SEG ":%1, %w0" : "=ri"(value)     \
+    __asm__(prefix "movw %%" #SEG ":%1, %w0" : "=r"(value)      \
             : "m"(var), "m"(__segment_ ## SEG))
 #define READ32_SEG(prefix, SEG, value, var)                     \
-    __asm__(prefix "movl %%" #SEG ":%1, %0" : "=ri"(value)      \
+    __asm__(prefix "movl %%" #SEG ":%1, %0" : "=r"(value)       \
             : "m"(var), "m"(__segment_ ## SEG))
 #define READ64_SEG(prefix, SEG, value, var) do {                \
-        union u64_u32_u __value;                                \
-        union u64_u32_u *__r64_ptr = (union u64_u32_u *)&(var); \
-        READ32_SEG(prefix, SEG, __value.lo, __r64_ptr->lo);     \
-        READ32_SEG(prefix, SEG, __value.hi, __r64_ptr->hi);     \
-        *(u64*)&(value) = __value.val;                          \
+        const struct farptr_words *__r64_ptr = (const void *)&(var); \
+        READ32_SEG(prefix, SEG, (value).lo, __r64_ptr->lo);      \
+        READ32_SEG(prefix, SEG, (value).hi, __r64_ptr->hi);      \
     } while (0)
-#define WRITE8_SEG(prefix, SEG, var, value) do {                \
-        u8 __write8_value = *(u8 *)&(value);                    \
-        __asm__(prefix "movb %b1, %%" #SEG ":%0" : "=m"(var)   \
-                : "Q"(__write8_value), "m"(__segment_ ## SEG)); \
-    } while (0)
+#define WRITE8_SEG(prefix, SEG, var, value)                     \
+    __asm__(prefix "movb %b1, %%" #SEG ":%0" : "=m"(var)        \
+            : "Q"(value), "m"(__segment_ ## SEG))
 #define WRITE16_SEG(prefix, SEG, var, value)                    \
     __asm__(prefix "movw %w1, %%" #SEG ":%0" : "=m"(var)        \
             : "r"(value), "m"(__segment_ ## SEG))
@@ -46,43 +42,41 @@ extern u16 __segment_FS, __segment_GS;
     __asm__(prefix "movl %1, %%" #SEG ":%0" : "=m"(var)         \
             : "r"(value), "m"(__segment_ ## SEG))
 #define WRITE64_SEG(prefix, SEG, var, value) do {               \
-        union u64_u32_u __value;                                \
-        union u64_u32_u *__w64_ptr = (union u64_u32_u *)&(var); \
-        typeof(var) __value_tmp = (value);                      \
-        __value.val = *(u64*)&__value_tmp;                      \
-        WRITE32_SEG(prefix, SEG, __w64_ptr->lo, __value.lo);    \
-        WRITE32_SEG(prefix, SEG, __w64_ptr->hi, __value.hi);    \
+        struct farptr_words *__w64_ptr = (void *)&(var);       \
+        WRITE32_SEG(prefix, SEG, __w64_ptr->lo, (value).lo);    \
+        WRITE32_SEG(prefix, SEG, __w64_ptr->hi, (value).hi);    \
     } while (0)
 
-// Macros for automatically choosing the appropriate memory size
-// access method.
+// GNU C union representation preserves pointers and small packed structures.
+#define SEG_VALUE(var) union { typeof(var) typed; u8 b; u16 w; u32 l; \
+                               union u64_u32_u q; }
 extern void __force_link_error__unknown_type(void);
+#define __GET_VAR(prefix, seg, var) ({                          \
+    SEG_VALUE(var) __val;                                      \
+    if (sizeof(var) == 1)                                      \
+        READ8_SEG(prefix, seg, __val.b, var);                   \
+    else if (sizeof(var) == 2)                                 \
+        READ16_SEG(prefix, seg, __val.w, var);                  \
+    else if (sizeof(var) == 4)                                 \
+        READ32_SEG(prefix, seg, __val.l, var);                  \
+    else if (sizeof(var) == 8)                                 \
+        READ64_SEG(prefix, seg, __val.q, var);                  \
+    else                                                      \
+        __force_link_error__unknown_type();                    \
+    __val.typed; })
 
-#define __GET_VAR(prefix, seg, var) ({          \
-    typeof(var) __val;                          \
-    if (sizeof(__val) == 1)                     \
-        READ8_SEG(prefix, seg, __val, var);     \
-    else if (sizeof(__val) == 2)                \
-        READ16_SEG(prefix, seg, __val, var);    \
-    else if (sizeof(__val) == 4)                \
-        READ32_SEG(prefix, seg, __val, var);    \
-    else if (sizeof(__val) == 8)                \
-        READ64_SEG(prefix, seg, __val, var);    \
-    else                                        \
-        __force_link_error__unknown_type();     \
-    __val; })
-
-#define __SET_VAR(prefix, seg, var, val) do {           \
-        if (sizeof(var) == 1)                           \
-            WRITE8_SEG(prefix, seg, var, (val));        \
-        else if (sizeof(var) == 2)                      \
-            WRITE16_SEG(prefix, seg, var, (val));       \
-        else if (sizeof(var) == 4)                      \
-            WRITE32_SEG(prefix, seg, var, (val));       \
-        else if (sizeof(var) == 8)                      \
-            WRITE64_SEG(prefix, seg, var, (val));       \
-        else                                            \
-            __force_link_error__unknown_type();         \
+#define __SET_VAR(prefix, seg, var, val) do {                   \
+        SEG_VALUE(var) __sv = { .typed = (val) };              \
+        if (sizeof(var) == 1)                                  \
+            WRITE8_SEG(prefix, seg, var, __sv.b);               \
+        else if (sizeof(var) == 2)                             \
+            WRITE16_SEG(prefix, seg, var, __sv.w);              \
+        else if (sizeof(var) == 4)                             \
+            WRITE32_SEG(prefix, seg, var, __sv.l);              \
+        else if (sizeof(var) == 8)                             \
+            WRITE64_SEG(prefix, seg, var, __sv.q);              \
+        else                                                  \
+            __force_link_error__unknown_type();                \
     } while (0)
 
 #define DECL_SEGFUNCS(SEG)                              \
