@@ -1087,6 +1087,15 @@ boot_disk(u8 bootdrv)
 }
 
 // Boot from a CD-ROM
+// Measure and enter a CD boot image using the caller's CS:IP convention.
+static void noinline
+boot_cdrom_entry(struct segoff_s entry, u8 drive)
+{
+    tpm_add_cdrom(drive, SEGOFF_TO_FLATPTR(entry), DISK_SECTOR_SIZE);
+    call_boot_entry(entry, drive);
+}
+
+// Load the default CD image.
 static void
 boot_cdrom(struct drive_s *drive)
 {
@@ -1103,13 +1112,11 @@ boot_cdrom(struct drive_s *drive)
     u8 bootdrv = CDEmu.emulated_drive;
     u16 bootseg = CDEmu.load_segment;
 
-    tpm_add_cdrom(bootdrv, MAKE_FLATPTR(bootseg, 0), 512);
-
     /* Canonicalize bootseg:bootip */
     u16 bootip = (bootseg & 0x0fff) << 4;
     bootseg &= 0xf000;
 
-    call_boot_entry(SEGOFF(bootseg, bootip), bootdrv);
+    boot_cdrom_entry(SEGOFF(bootseg, bootip), bootdrv);
 }
 
 // Boot from a CBFS payload
@@ -1234,8 +1241,7 @@ handle_19(void)
         u8 drive = CDEmu.emulated_drive;
         void *dest = MAKE_FLATPTR(seg, 0);
         memcpy(dest, bounce_buf_fl, CDEmu.sector_count * DISK_SECTOR_SIZE);
-        tpm_add_cdrom(drive, dest, DISK_SECTOR_SIZE);
-        call_boot_entry(SEGOFF(seg, 0), drive);
+        boot_cdrom_entry(SEGOFF(seg, 0), drive);
         cdemu_terminate();
     }
     BootSequence = 0;

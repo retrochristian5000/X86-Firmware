@@ -8,7 +8,7 @@ import tempfile
 
 source = (Path(__file__).resolve().parents[1] / "src/disk.c").read_text()
 start = source.index("void\ncdemu_terminate(")
-end = source.index("// El Torito 4Ch:", start)
+end = source.index("// Common El Torito transfer checks", start)
 stub = r"""
 #include <assert.h>
 #include <stdint.h>

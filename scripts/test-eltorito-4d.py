@@ -11,7 +11,9 @@ disk = (root / "src/disk.c").read_text()
 header = (root / "src/std/disk.h").read_text()
 packet = header[header.index("struct eltorito_command_s {"):
                 header.index("} PACKED;", header.index("struct eltorito_command_s {")) + 9]
-handler = disk[disk.index("// El Torito 4Dh returns optical blocks"):
+helper = disk[disk.index("// Common El Torito transfer checks"):
+              disk.index("// El Torito 4Ch:")]
+handler = helper + disk[disk.index("// El Torito 4Dh returns optical blocks"):
                disk.index("// INT 13h Fixed Disk Services Entry Point")]
 handler = handler.replace("(void*)(regs->si+0)", "(void*)(uintptr_t)regs->si")
 handler = handler.replace("(u32)SEGOFF_TO_FLATPTR", "(uintptr_t)SEGOFF_TO_FLATPTR")
@@ -27,6 +29,7 @@ typedef uint16_t u16;
 typedef uint32_t u32;
 typedef uint64_t u64;
 #define PACKED __attribute__((packed))
+#define noinline __attribute__((noinline))
 #define VAR16
 #define GET_SEG(x) 0x2000
 #define GET_BDA(x) (x)

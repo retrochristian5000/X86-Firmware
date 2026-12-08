@@ -10,10 +10,10 @@ root = Path(__file__).resolve().parents[1]
 disk = (root / "src/disk.c").read_text()
 header = (root / "src/std/disk.h").read_text()
 packet = header[header.index("struct eltorito_s {"):
-                header.index("#endif // disk.h")]
+                header.index("} PACKED;", header.index("struct eltorito_s {")) + 9]
 stop = disk[disk.index("void\ncdemu_terminate("):
             disk.index("// ElTorito - Terminate disk emu")]
-handler = disk[disk.index("static void\ncdemu_134c("):
+handler = disk[disk.index("// Common El Torito transfer checks"):
                disk.index("\n/****************************************************************\n * Entry points")]
 handler = handler.replace("(void*)(regs->si+0)", "(void*)(uintptr_t)regs->si")
 handler = handler.replace("(u32)bounce", "(uintptr_t)bounce")
@@ -27,6 +27,7 @@ typedef uint8_t u8;
 typedef uint16_t u16;
 typedef uint32_t u32;
 #define PACKED __attribute__((packed))
+#define noinline __attribute__((noinline))
 #define __noreturn __attribute__((noreturn))
 #define CONFIG_CDROM_BOOT 1
 #define BUILD_MAX_EXTDRIVE 16
@@ -38,6 +39,7 @@ typedef uint32_t u32;
 #define DISK_SECTOR_SIZE 512
 #define CDROM_SECTOR_SIZE 2048
 #define CMD_READ 2
+#define DISK_RET_SUCCESS 0
 #define DISK_RET_EPARAM 1
 #define DISK_RET_ECONTROLLER 0x20
 #define SEG_LOW 0x9000

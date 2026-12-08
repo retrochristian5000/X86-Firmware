@@ -814,6 +814,32 @@ cdemu_134b(struct bregs *regs)
 }
 
 
+// Common El Torito transfer checks and complete optical reads.
+static int noinline
+cdemu_buffer_fits(u32 start, u32 bytes, u8 *bounce)
+{
+    u32 limit = (u32)GET_BDA(mem_size_kb) * 1024;
+    u32 end = start + bytes;
+    return start < limit && bytes <= limit - start
+        && end <= BUILD_LOWRAM_END
+        && (end <= (u32)bounce || start >= (u32)bounce + CDROM_SECTOR_SIZE);
+}
+
+static int noinline
+cdemu_read_blocks(struct drive_s *drive, u32 lba, u16 count, void *buf)
+{
+    struct disk_op_s dop;
+    dop.drive_fl = drive;
+    dop.command = CMD_READ;
+    dop.lba = lba;
+    dop.count = count;
+    dop.buf_fl = buf;
+    int status = send_disk_op(&dop);
+    if (status)
+        return status;
+    return dop.count == count ? DISK_RET_SUCCESS : DISK_RET_ECONTROLLER;
+}
+
 // El Torito 4Ch: stage one optical block before abandoning the caller.
 static void
 cdemu_134c(struct bregs *regs)
@@ -859,26 +885,19 @@ cdemu_134c(struct bregs *regs)
     if (!spec.load_segment)
         spec.load_segment = 0x07c0;
     u32 start = (u32)spec.load_segment << 4;
-    u32 end = start + (u32)spec.sector_count * DISK_SECTOR_SIZE;
-    u32 limit = (u32)GET_BDA(mem_size_kb) * 1024;
     u8 *bounce = GET_GLOBAL(bounce_buf_fl);
-    if (!bounce || start < 0x7c00 || end > limit || end > BUILD_LOWRAM_END
-        || (start < (u32)bounce + CDROM_SECTOR_SIZE && (u32)bounce < end))
+    if (!bounce || start < 0x7c00
+        || !cdemu_buffer_fits(start, (u32)spec.sector_count * DISK_SECTOR_SIZE,
+                              bounce))
         goto invalid;
 
     if (spec.media == 4 && GET_BDA(hdcount) >= EXTSTART_CD - EXTSTART_HD
         && GET_LOW(CDEmu.media) != 4)
         goto invalid;
 
-    struct disk_op_s dop;
-    dop.drive_fl = drive;
-    dop.command = CMD_READ;
-    dop.lba = spec.ilba;
-    dop.count = 1;
-    dop.buf_fl = bounce;
-    int status = send_disk_op(&dop);
-    if (status || dop.count != 1) {
-        disk_ret(regs, status ?: DISK_RET_ECONTROLLER);
+    int status = cdemu_read_blocks(drive, spec.ilba, 1, bounce);
+    if (status) {
+        disk_ret(regs, status);
         return;
     }
 
@@ -969,15 +988,12 @@ cdemu_134d(struct bregs *regs)
         || !legacy_buffer_fits(packet.data.offset, bytes))
         goto invalid;
     u32 dest = (u32)SEGOFF_TO_FLATPTR(packet.data);
-    u32 limit = (u32)GET_BDA(mem_size_kb) * 1024;
     u8 *bounce = GET_GLOBAL(bounce_buf_fl);
     if (!bounce) {
         disk_ret(regs, DISK_RET_ENOTREADY);
         return;
     }
-    if (dest < 0x500 || dest >= limit || bytes > limit - dest
-        || dest + bytes > BUILD_LOWRAM_END
-        || (dest < (u32)bounce + CDROM_SECTOR_SIZE && (u32)bounce < dest + bytes))
+    if (dest < 0x500 || !cdemu_buffer_fits(dest, bytes, bounce))
         goto invalid;
 
     struct drive_s *drive = NULL;
@@ -989,14 +1005,8 @@ cdemu_134d(struct bregs *regs)
         goto invalid;
 
     // Re-read the descriptor for each call; media may have changed.
-    struct disk_op_s dop;
-    dop.drive_fl = drive;
-    dop.command = CMD_READ;
-    dop.lba = 0x11;
-    dop.count = 1;
-    dop.buf_fl = bounce;
-    int status = send_disk_op(&dop);
-    if (status || dop.count != 1)
+    int status = cdemu_read_blocks(drive, 0x11, 1, bounce);
+    if (status)
         goto io_error;
     if (GET_FLATPTR(bounce[0]))
         goto invalid;
@@ -1014,17 +1024,14 @@ cdemu_134d(struct bregs *regs)
         || lba >= sectors || packet.count > sectors - lba)
         goto invalid;
 
-    dop.lba = lba;
-    dop.count = packet.count;
-    dop.buf_fl = (void*)dest;
-    status = send_disk_op(&dop);
-    if (status || dop.count != packet.count)
+    status = cdemu_read_blocks(drive, lba, packet.count, (void*)dest);
+    if (status)
         goto io_error;
     disk_ret(regs, DISK_RET_SUCCESS);
     return;
 
 io_error:
-    disk_ret(regs, status ?: DISK_RET_ECONTROLLER);
+    disk_ret(regs, status);
     return;
 invalid:
     disk_ret(regs, DISK_RET_EPARAM);
