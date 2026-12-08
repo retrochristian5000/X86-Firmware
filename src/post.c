@@ -27,6 +27,7 @@
 #include "string.h" // memset
 #include "util.h" // kbd_init
 #include "tcgbios.h" // tpm_*
+#include "x86.h" // outb
 
 
 /****************************************************************
@@ -302,9 +303,17 @@ maininit(void)
 
     dprintf(1, "POST: internal interfaces initialized\n");
 
+    // These are WHP SeaBIOS codes, not AwardBIOS compatibility codes.
+    int postcard = CONFIG_QEMU
+        && romfile_loadbool("opt/org.seabios/whp-postcard", 0);
+    if (postcard)
+        outb(0x10, 0x80);
+
     // Setup platform devices (including the calibrated firmware timer).
     platform_hardware_setup();
     dprintf(1, "POST: platform hardware setup returned\n");
+    if (postcard)
+        outb(0x20, 0x80);
 
     // Leave normal boots untouched: request timings explicitly through QEMU
     // with -fw_cfg name=opt/org.seabios/whp-post-timing,string=1.  The file's presence,
@@ -328,15 +337,21 @@ maininit(void)
         && romfile_loadbool("opt/org.seabios/whp-early-display", 0);
 
     if (parallel && !early_display) {
+        if (postcard)
+            outb(0x30, 0x80);
         device_hardware_setup();
         post_timing_log(post_timing, &post_last, "early device setup");
     }
 
     // Run VGA option ROM and establish the first usable console.
+    if (postcard)
+        outb(0x40, 0x80);
     dprintf(1, "POST: starting VGA option ROM\n");
     vgarom_setup();
     dprintf(1, "POST: VGA option ROM scan returned\n");
     post_timing_log(post_timing, &post_last, "VGA option ROM");
+    if (postcard)
+        outb(0x41, 0x80);
     dprintf(1, "POST: setting up console\n");
     sercon_setup();
     post_timing_log(post_timing, &post_last, "serial console");
@@ -348,18 +363,25 @@ maininit(void)
 
     // Start deferred hardware discovery exactly once. Only the normal
     // non-preemptive path must wait here before executing option ROMs.
-    if (!parallel || early_display)
+    if (!parallel || early_display) {
+        if (postcard)
+            outb(0x30, 0x80);
         device_hardware_setup();
+    }
     if (!parallel)
         wait_threads();
     post_timing_log(post_timing, &post_last, "device setup");
 
     // Run option roms
+    if (postcard)
+        outb(0x50, 0x80);
     optionrom_setup();
     dprintf(1, "POST: option ROM setup returned\n");
     post_timing_log(post_timing, &post_last, "option ROMs");
 
     // Allow user to modify overall boot order.
+    if (postcard)
+        outb(0x60, 0x80);
     dprintf(1, "POST: entering boot menu\n");
     interactive_bootmenu();
     dprintf(1, "POST: boot menu returned\n");
@@ -369,6 +391,8 @@ maininit(void)
 
     // Test only after parallel device setup and option ROMs have finished,
     // and before prepboot returns temporary memory to the operating system.
+    if (postcard)
+        outb(0x70, 0x80);
     if (extended_post)
         whp_extended_post();
     post_timing_log(post_timing, &post_last, "extended POST");
@@ -379,6 +403,8 @@ maininit(void)
 
     // Prepare for boot. malloc_prepboot() has already returned unused
     // whole pages of ZoneHigh to E820 before reporting retained storage.
+    if (postcard)
+        outb(0x80, 0x80);
     dprintf(1, "POST: preparing boot handoff\n");
     prepareboot();
     if (memory_report)
@@ -390,6 +416,8 @@ maininit(void)
     dprintf(1, "POST: BIOS write protection returned\n");
 
     // Invoke int 19 to start boot process.
+    if (postcard)
+        outb(0x90, 0x80);
     startBoot();
 }
 

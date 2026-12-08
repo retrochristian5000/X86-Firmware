@@ -538,3 +538,31 @@ The result is logged through the firmware debug output. A failed
 sample warns but does not disable the FPU or halt boot. A successful
 sample is not an exhaustive arithmetic certification. See
 docs/intel-fdiv.md.
+
+## WHP POSTcard checkpoints
+
+On QEMU, enable the optional SeaBIOS checkpoint stream using
+`-fw_cfg name=opt/org.seabios/whp-postcard,string=1`. With QEMU's
+`-device isa-postcard,id=post`, the device captures byte writes to port
+0x80. Enable `-trace enable=isa_postcard_code` to record the sequence.
+The codes below are specific to this firmware fork; do not interpret
+them using an AwardBIOS or AMI code table.
+
+| Code | Checkpoint |
+| --- | --- |
+| 10 | Internal interfaces initialized; platform setup next |
+| 20 | Platform setup returned |
+| 30 | Device hardware setup starting |
+| 40 | VGA option ROM starting |
+| 41 | VGA scan returned; console setup next |
+| 50 | Other option ROM setup starting |
+| 60 | Interactive boot menu starting |
+| 70 | Device threads joined; optional extended POST next |
+| 80 | Boot preparation starting |
+| 90 | INT 19h boot handoff starting |
+
+Codes may appear out of numerical order when display-first or parallel
+initialization is selected. These are progress markers, not proof that
+every device has passed a self-test. Other firmware or guest software
+may write to port 0x80. The stream is disabled by default and begins
+only after the firmware has initialized its internal interfaces.
