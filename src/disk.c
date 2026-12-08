@@ -951,6 +951,85 @@ handle_40(struct bregs *regs)
     handle_legacy_disk(regs, regs->dl);
 }
 
+// El Torito 4Dh returns optical blocks, even for a 512-byte emulated disk.
+static const char catalog_signature[] VAR16 = "CD001\001EL TORITO SPECIFICATION";
+
+static void
+cdemu_134d(struct bregs *regs)
+{
+    struct eltorito_command_s packet;
+    if (regs->al || !legacy_buffer_fits(regs->si, sizeof(packet)))
+        goto invalid;
+    memcpy_far(GET_SEG(SS), &packet, regs->ds, (void*)(regs->si+0),
+               sizeof(packet));
+
+    // Keep each request within the disk layer's 64 KiB transfer limit.
+    u32 bytes = (u32)packet.count * CDROM_SECTOR_SIZE;
+    if (packet.size != sizeof(packet) || !packet.count
+        || !legacy_buffer_fits(packet.data.offset, bytes))
+        goto invalid;
+    u32 dest = (u32)SEGOFF_TO_FLATPTR(packet.data);
+    u32 limit = (u32)GET_BDA(mem_size_kb) * 1024;
+    u8 *bounce = GET_GLOBAL(bounce_buf_fl);
+    if (!bounce) {
+        disk_ret(regs, DISK_RET_ENOTREADY);
+        return;
+    }
+    if (dest < 0x500 || dest >= limit || bytes > limit - dest
+        || dest + bytes > BUILD_LOWRAM_END
+        || (dest < (u32)bounce + CDROM_SECTOR_SIZE && (u32)bounce < dest + bytes))
+        goto invalid;
+
+    struct drive_s *drive = NULL;
+    if (regs->dl >= EXTSTART_CD)
+        drive = getDrive(EXTTYPE_CD, regs->dl - EXTSTART_CD);
+    else if (GET_LOW(CDEmu.media) && regs->dl == GET_LOW(CDEmu.emulated_drive))
+        drive = GET_LOW(emulated_drive_gf);
+    if (!drive || GET_FLATPTR(drive->blksize) != CDROM_SECTOR_SIZE)
+        goto invalid;
+
+    // Re-read the descriptor for each call; media may have changed.
+    struct disk_op_s dop;
+    dop.drive_fl = drive;
+    dop.command = CMD_READ;
+    dop.lba = 0x11;
+    dop.count = 1;
+    dop.buf_fl = bounce;
+    int status = send_disk_op(&dop);
+    if (status || dop.count != 1)
+        goto io_error;
+    if (GET_FLATPTR(bounce[0]))
+        goto invalid;
+    unsigned int i;
+    for (i = 0; i < sizeof(catalog_signature); i++)
+        if (GET_FLATPTR(bounce[i+1]) != GET_GLOBAL(catalog_signature[i]))
+            goto invalid;
+
+    u32 base = 0;
+    for (i = 0; i < 4; i++)
+        base |= (u32)GET_FLATPTR(bounce[0x47+i]) << (8*i);
+    u64 lba = (u64)base + packet.start;
+    u64 sectors = GET_FLATPTR(drive->sectors);
+    if (!base || lba + packet.count > 0x100000000ULL
+        || lba >= sectors || packet.count > sectors - lba)
+        goto invalid;
+
+    dop.lba = lba;
+    dop.count = packet.count;
+    dop.buf_fl = (void*)dest;
+    status = send_disk_op(&dop);
+    if (status || dop.count != packet.count)
+        goto io_error;
+    disk_ret(regs, DISK_RET_SUCCESS);
+    return;
+
+io_error:
+    disk_ret(regs, status ?: DISK_RET_ECONTROLLER);
+    return;
+invalid:
+    disk_ret(regs, DISK_RET_EPARAM);
+}
+
 // INT 13h Fixed Disk Services Entry Point
 void VISIBLE16
 handle_13(struct bregs *regs)
@@ -965,6 +1044,10 @@ handle_13(struct bregs *regs)
         }
         if (regs->ah == 0x4c) {
             cdemu_134c(regs);
+            return;
+        }
+        if (regs->ah == 0x4d) {
+            cdemu_134d(regs);
             return;
         }
         if (GET_LOW(CDEmu.media)) {

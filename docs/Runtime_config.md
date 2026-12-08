@@ -587,3 +587,22 @@ This is not yet full El Torito 4Ch support: larger initial loads,
 non-ATA optical transports, nonstandard emulated drive numbers and
 driver-dependent media flags are not supported. The bootstrap
 transition does not perform a complete hardware POST/reset.
+
+## El Torito boot catalog (INT 13h AX=4D00h)
+
+With CD emulation support enabled, the BIOS accepts the eight-byte
+command packet described in El Torito 1.0 section 6.4, Figure 8:
+https://pdos.csail.mit.edu/6.828/2017/readings/boot-cdrom.pdf
+
+DL selects a mapped optical drive or an active emulated drive.
+The firmware reads the boot record at optical LBA 17 on each call,
+then reads the requested catalog-relative range as 2048-byte blocks.
+Requests are limited to 1–32 blocks fitting in a single 64 KiB
+segment in conventional RAM. Invalid parameters and incomplete
+reads return an error. No emulation state is changed.
+
+The service returns raw catalog-relative sectors, not parsed entries;
+it checks the known optical media capacity but does not infer the
+catalog's independent extent from section headers. It does not scan
+for boot records at other descriptor LBAs. It requires the existing
+optical bounce buffer allocated during CD boot preparation.

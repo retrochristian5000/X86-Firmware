@@ -176,4 +176,12 @@ struct eltorito_s {
     } PACKED chs;
 } PACKED;
 
+// El Torito 1.0, Figure 8: boot catalog command packet.
+struct eltorito_command_s {
+    u8 size;
+    u8 count;
+    struct segoff_s data;
+    u16 start;
+} PACKED;
+
 #endif // disk.h
