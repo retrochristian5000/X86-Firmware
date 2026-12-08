@@ -38,6 +38,7 @@ endif
 LD=$(CROSS_PREFIX)ld
 OBJCOPY=$(CROSS_PREFIX)objcopy
 OBJDUMP=$(CROSS_PREFIX)objdump
+NM=$(CROSS_PREFIX)nm
 STRIP=$(CROSS_PREFIX)strip
 PYTHON?=python3
 CPP=$(CROSS_PREFIX)cpp
@@ -383,6 +384,11 @@ $(OUT)bios.bin.elf: $(OUT)rom.o $(OUT)bios.bin.prep
 	@echo "  Creating $@"
 	$(Q)$(STRIP) -R .comment $< -o $(OUT)bios.bin.elf
 
+
+# Inspect the linked ELF before conversion to a raw ROM.
+.PHONY: rom-symbols
+rom-symbols: $(OUT)rom.o
+	$(Q)$(NM) -n -S "$<"
 
 # Compare the actual ROM payload, not the ELF container, without modifying
 # rom.o or requiring checkrom.py to accept an oversized image first.
