@@ -151,6 +151,9 @@ class CPUProfileTests(unittest.TestCase):
                 "OUT=out/\nQ=@\nconfig-only=n\n"
                 "CFLAGS16=-m16\nCFLAGS32SEG=-m32\n"
                 "CFLAGS32FLAT=-m32\nCFLAGSWHOLE=\n"
+                "CPPFLAGS=-P -MT $@\nLD32BIT_FLAG=-melf_i386\n"
+                "LD_NOEXECSTACK=-z noexecstack\nEXTRAVERSION=\nPYTHON=python3\n"
+                "BIOS_IRQ_ASM=gas\nNASM=nasm\nNASMFLAGS=\n"
                 "include cpu-profile.mk\n"
                 "all: $(OUT)sample.o\n.PHONY: all FORCE\n"
                 + source[start:end] +
@@ -215,6 +218,20 @@ class CPUProfileTests(unittest.TestCase):
                     for flag in ("-mno-mmx", "-mno-sse", "-mno-sse2",
                                  "-mno-3dnow", "-mno-3dnowa"):
                         self.assertIn(flag, stamp)
+            # A changed metadata or linker flag must invalidate existing objects.
+            count = len((work / "log").read_text().splitlines())
+            for setting in ("CFLAGS16=-m16 -g0 -fno-unwind-tables",
+                            "CPPFLAGS=-P -DNEW_LAYOUT",
+                            "LD_NOEXECSTACK=-z execstack",
+                            "SEABIOS_CLANG_SIZE_OPT=Oz"):
+                for repeat in range(2):
+                    result = build("i386", cc, setting)
+                    self.assertEqual(result.returncode, 0,
+                                     result.stdout + result.stderr)
+                    if repeat == 0:
+                        count += 1
+                    self.assertEqual(len((work / "log").read_text().splitlines()),
+                                     count)
             self.assertNotEqual(build("i686").returncode, 0)
             self.assertNotEqual(build("pentium-mmx", "false").returncode, 0)
 

@@ -246,6 +246,15 @@ $(OUT)bios-cpu.profile: FORCE
 			$(call profile-quote,STRIP=$(STRIP)) \
 			$(call profile-quote,AS=$(AS)) \
 			$(call profile-quote,LD=$(LD)) \
+			$(call profile-quote,CPPFLAGS=$(CPPFLAGS)) \
+			$(call profile-quote,LD32BIT_FLAG=$(LD32BIT_FLAG)) \
+			$(call profile-quote,LD_NOEXECSTACK=$(LD_NOEXECSTACK)) \
+			$(call profile-quote,EXTRAVERSION=$(EXTRAVERSION)) \
+			$(call profile-quote,PYTHON=$(PYTHON)) \
+			$(call profile-quote,SEABIOS_CLANG_SIZE_OPT=$(value SEABIOS_CLANG_SIZE_OPT)) \
+			$(call profile-quote,SEABIOS_CLANG_ELF_SPLIT=$(value SEABIOS_CLANG_ELF_SPLIT)) \
+			$(call profile-quote,SEABIOS_CLANG_INLINE_PROFILE=$(value SEABIOS_CLANG_INLINE_PROFILE)) \
+			$(call profile-quote,SEABIOS_CLANG_PADDING_PROFILE=$(value SEABIOS_CLANG_PADDING_PROFILE)) \
 			$(call profile-quote,BIOS_IRQ_ASM=$(BIOS_IRQ_ASM)) \
 			$(call profile-quote,NASM=$(NASM)) \
 			$(call profile-quote,NASMFLAGS=$(NASMFLAGS)) \
@@ -265,12 +274,12 @@ $(OUT)%.o: %.c $(OUT)autoconf.h $(OUT)bios-cpu.profile
 
 # NASM sources are explicitly .asm so GAS-oriented .S and compiler-generated
 # assembly keep their existing toolchain. SeaBIOS objects are always ELF32/i386.
-$(OUT)%.o: %.asm
+$(OUT)%.o: %.asm $(OUT)bios-cpu.profile
 	@echo "  Assembling (NASM) $@"
 	$(Q)mkdir -p $(dir $@)
 	$(Q)$(NASM) -f elf32 $(NASMFLAGS) -o $@ $<
 
-$(OUT)%.lds: %.lds.S
+$(OUT)%.lds: %.lds.S $(OUT)bios-cpu.profile
 	@echo "  Precompiling $@"
 	$(Q)$(CPP) $(CPPFLAGS) -D__ASSEMBLY__ $< -o $@
 
