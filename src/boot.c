@@ -1214,6 +1214,8 @@ void VISIBLE32FLAT
 handle_18(void)
 {
     debug_enter(NULL, DEBUG_HDL_18);
+    if (CONFIG_CDROM_EMU)
+        cdemu_terminate();
     int seq = BootSequence + 1;
     BootSequence = seq;
     do_boot(seq);
@@ -1225,6 +1227,17 @@ handle_19(void)
 {
     debug_enter(NULL, DEBUG_HDL_19);
     dprintf(1, "INT 19h: bootstrap entered\n");
+    if (CONFIG_CDROM_EMU && CDEmuBootPending) {
+        CDEmuBootPending = 0;
+        BootSequence = -1;
+        u16 seg = CDEmu.load_segment;
+        u8 drive = CDEmu.emulated_drive;
+        void *dest = MAKE_FLATPTR(seg, 0);
+        memcpy(dest, bounce_buf_fl, CDEmu.sector_count * DISK_SECTOR_SIZE);
+        tpm_add_cdrom(drive, dest, DISK_SECTOR_SIZE);
+        call_boot_entry(SEGOFF(seg, 0), drive);
+        cdemu_terminate();
+    }
     BootSequence = 0;
     do_boot(0);
 }

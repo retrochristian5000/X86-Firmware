@@ -168,7 +168,12 @@ struct eltorito_s {
     u16 buffer_segment;
     u16 load_segment;
     u16 sector_count;
-    struct packed_chs_s chs;
+    // INT 13h specification packet uses CH, CL, DH order, unlike an MBR.
+    struct {
+        u8 cyllow;
+        u8 sptcyl;
+        u8 heads;
+    } PACKED chs;
 } PACKED;
 
 #endif // disk.h

@@ -7,8 +7,8 @@ import subprocess
 import tempfile
 
 source = (Path(__file__).resolve().parents[1] / "src/disk.c").read_text()
-start = source.index("static void\ncdemu_134b(")
-end = source.index("\n\n/****************************************************************", start)
+start = source.index("void\ncdemu_terminate(")
+end = source.index("// El Torito 4Ch:", start)
 stub = r"""
 #include <assert.h>
 #include <stdint.h>

@@ -24,6 +24,7 @@
 
 struct eltorito_s CDEmu VARLOW = { .size=sizeof(CDEmu) };
 u16 CDEmuSavedEquipment VARLOW;
+u8 CDEmuBootPending VARLOW;
 struct drive_s *emulated_drive_gf VARLOW;
 struct drive_s *cdemu_drive_gf VARFSEG;
 
@@ -300,7 +301,9 @@ cdrom_boot(struct drive_s *drive)
 
         // Peak at partition table to get chs.
         struct mbr_s *mbr = MAKE_FLATPTR(boot_segment, 0);
-        CDEmu.chs = mbr->partitions[0].last;
+        CDEmu.chs.cyllow = mbr->partitions[0].last.cyllow;
+        CDEmu.chs.sptcyl = mbr->partitions[0].last.sptcyl;
+        CDEmu.chs.heads = mbr->partitions[0].last.heads;
     }
 
     // everything is ok, so from now on, the emulation is active

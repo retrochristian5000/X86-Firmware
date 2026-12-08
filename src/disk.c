@@ -17,6 +17,7 @@
 #include "std/disk.h" // DISK_RET_SUCCESS
 #include "string.h" // memset
 #include "util.h" // CDRom_locks
+#include "x86.h" // irq_disable
 
 
 /****************************************************************
@@ -778,6 +779,23 @@ floppy_13(struct bregs *regs, struct drive_s *drive_fl)
     }
 }
 
+// Restore the original drive numbering before trying another boot device.
+void
+cdemu_terminate(void)
+{
+    u8 media = GET_LOW(CDEmu.media);
+    if (!media)
+        return;
+    if (media == 4) {
+        u8 count = GET_BDA(hdcount);
+        if (count)
+            SET_BDA(hdcount, count - 1);
+    } else {
+        set_equipment_flags(0xc1, GET_LOW(CDEmuSavedEquipment));
+    }
+    SET_LOW(CDEmu.media, 0);
+}
+
 // ElTorito - Terminate disk emu
 static void
 cdemu_134b(struct bregs *regs)
@@ -789,21 +807,106 @@ cdemu_134b(struct bregs *regs)
     memcpy_far(regs->ds, (void*)(regs->si+0), SEG_LOW, &CDEmu, sizeof(CDEmu));
 
     // Return the old status packet before restoring normal drive numbering.
-    u8 media = GET_LOW(CDEmu.media);
-    if (regs->al == 0x00 && media) {
-        if (media == 4) {
-            u8 count = GET_BDA(hdcount);
-            if (count)
-                SET_BDA(hdcount, count - 1);
-        } else {
-            set_equipment_flags(0xc1, GET_LOW(CDEmuSavedEquipment));
-        }
-        SET_LOW(CDEmu.media, 0);
-    }
+    if (regs->al == 0x00)
+        cdemu_terminate();
 
     disk_ret(regs, DISK_RET_SUCCESS);
 }
 
+
+// El Torito 4Ch: stage one optical block before abandoning the caller.
+static void
+cdemu_134c(struct bregs *regs)
+{
+    struct eltorito_s spec;
+    if (!CONFIG_CDROM_BOOT || regs->al
+        || !legacy_buffer_fits(regs->si, sizeof(spec)))
+        goto invalid;
+    memcpy_far(GET_SEG(SS), &spec, regs->ds, (void*)(regs->si+0),
+               sizeof(spec));
+
+    // The initial implementation supports one staged 2048-byte CD block.
+    // Do not modify the current emulation or caller's load area on error.
+    if (spec.size != sizeof(spec) || spec.media > 4 || !spec.ilba
+        || !spec.sector_count || spec.sector_count > 4
+        || spec.device_spec > 1)
+        goto invalid;
+    if (spec.media && !GET_GLOBAL(cdemu_drive_gf))
+        goto invalid;
+
+    struct drive_s *drive = NULL;
+    int i;
+    for (i = 0; i < BUILD_MAX_EXTDRIVE; i++) {
+        struct drive_s *candidate = getDrive(EXTTYPE_CD, i);
+        if (!candidate || GET_FLATPTR(candidate->type) != DTYPE_ATA_ATAPI)
+            continue;
+        u32 id = GET_FLATPTR(candidate->cntl_id);
+        if (id / 2 == spec.controller_index && id % 2 == spec.device_spec) {
+            drive = candidate;
+            break;
+        }
+    }
+    if (!drive)
+        goto invalid;
+
+    u8 bootdrv = spec.media == 0 ? EXTSTART_CD + i
+        : spec.media == 4 ? EXTSTART_HD : 0;
+    if (spec.emulated_drive != bootdrv)
+        goto invalid;
+    if (spec.media == 4 && !(spec.chs.sptcyl & 0x3f))
+        goto invalid;
+
+    if (!spec.load_segment)
+        spec.load_segment = 0x07c0;
+    u32 start = (u32)spec.load_segment << 4;
+    u32 end = start + (u32)spec.sector_count * DISK_SECTOR_SIZE;
+    u32 limit = (u32)GET_BDA(mem_size_kb) * 1024;
+    u8 *bounce = GET_GLOBAL(bounce_buf_fl);
+    if (!bounce || start < 0x7c00 || end > limit || end > BUILD_LOWRAM_END
+        || (start < (u32)bounce + CDROM_SECTOR_SIZE && (u32)bounce < end))
+        goto invalid;
+
+    if (spec.media == 4 && GET_BDA(hdcount) >= EXTSTART_CD - EXTSTART_HD
+        && GET_LOW(CDEmu.media) != 4)
+        goto invalid;
+
+    struct disk_op_s dop;
+    dop.drive_fl = drive;
+    dop.command = CMD_READ;
+    dop.lba = spec.ilba;
+    dop.count = 1;
+    dop.buf_fl = bounce;
+    int status = send_disk_op(&dop);
+    if (status || dop.count != 1) {
+        disk_ret(regs, status ?: DISK_RET_ECONTROLLER);
+        return;
+    }
+
+    // Only commit the replacement emulation after the complete staged read.
+    cdemu_terminate();
+    if (spec.media && spec.media < 4) {
+        spec.chs.cyllow = 79;
+        spec.chs.heads = 1;
+        spec.chs.sptcyl = spec.media == 1 ? 15 : spec.media == 2 ? 18 : 36;
+        SET_LOW(CDEmuSavedEquipment, GET_BDA(equipment_list_flags) & 0xc1);
+        set_equipment_flags(0xc1, GET_GLOBAL(FloppyCount) ? 0x41 : 0x01);
+    } else if (spec.media == 4) {
+        SET_BDA(hdcount, GET_BDA(hdcount) + 1);
+    }
+    // The firmware uses its own cache rather than the optional user buffer.
+    spec.buffer_segment = 0;
+    memcpy_far(SEG_LOW, &CDEmu, GET_SEG(SS), &spec, sizeof(spec));
+    SET_LOW(emulated_drive_gf, drive);
+    SET_LOW(CDEmuBootPending, 1);
+
+    // INT 19's internal entry resets the stack; do not return on success.
+    irq_disable();
+    extern void entry_19(void) __noreturn;
+    entry_19();
+
+invalid:
+    disk_ret(regs, DISK_RET_EPARAM);
+}
 
 /****************************************************************
  * Entry points
@@ -858,6 +961,10 @@ handle_13(struct bregs *regs)
     if (CONFIG_CDROM_EMU) {
         if (regs->ah == 0x4b) {
             cdemu_134b(regs);
+            return;
+        }
+        if (regs->ah == 0x4c) {
+            cdemu_134c(regs);
             return;
         }
         if (GET_LOW(CDEmu.media)) {

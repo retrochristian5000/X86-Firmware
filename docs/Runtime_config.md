@@ -569,3 +569,21 @@ every device has passed a self-test. Other firmware or guest software
 may write to port 0x80. The firmware stream defaults to disabled unless requested by the host;
 Cocoa requests it automatically on PC machines. The first checkpoint is
 after fw_cfg initialization, before IVT/BDA setup.
+
+## El Torito alternate boot image (INT 13h AX=4C00h)
+
+The initial runtime implementation accepts a 19-byte CD Specification
+Packet for a mapped legacy ATA/ATAPI optical drive. It supports
+no-emulation, floppy and hard-disk emulation with the conventional
+boot drive number, an initial load of 1–4 virtual 512-byte sectors,
+and a load area from physical 0x7c00 to the end of conventional RAM.
+The firmware stages one 2048-byte optical block in its existing
+bounce buffer before replacing emulation state and entering the
+bootstrap on a fresh stack. The caller's optional caching buffer
+is not used. Unsupported requests fail rather than silently booting
+the default catalog entry.
+
+This is not yet full El Torito 4Ch support: larger initial loads,
+non-ATA optical transports, nonstandard emulated drive numbers and
+driver-dependent media flags are not supported. The bootstrap
+transition does not perform a complete hardware POST/reset.
