@@ -75,6 +75,16 @@ config-only := $(if $(MAKECMDGOALS),$(if $(filter-out %onfig menuconfig-build he
 
 include $(dir $(lastword $(MAKEFILE_LIST)))scripts/cpu-profile.mk
 
+# Debug symbols are useful for diagnostics, not production ROM generation.
+BIOS_DEBUG_INFO ?= 0
+ifeq ($(BIOS_DEBUG_INFO),0)
+BIOS_DEBUG_CFLAGS := -g0
+else ifeq ($(BIOS_DEBUG_INFO),1)
+BIOS_DEBUG_CFLAGS := -g
+else
+$(error BIOS_DEBUG_INFO must be 0 or 1)
+endif
+
 # Default compiler flags
 cc-option=$(shell if test -z "`$(1) $(2) -S -o /dev/null -xc /dev/null 2>&1`" \
     ; then echo "$(2)"; else echo "$(3)"; fi ;)
@@ -85,7 +95,7 @@ CPPFLAGS = -P -MD -MT $@
 
 # Kconfig uses HOSTCC, not the firmware compiler.
 ifneq ($(config-only),y)
-COMMONCFLAGS := -I$(OUT) -Isrc -Os -MD -g \
+COMMONCFLAGS := -I$(OUT) -Isrc -Os -MD $(BIOS_DEBUG_CFLAGS) \
     -Wall -Wno-strict-aliasing -Wold-style-definition \
     $(call cc-option,$(CC),-Wtype-limits,) \
     -m32 $(BIOS_CPU_CFLAGS) -mregparm=3 -mpreferred-stack-boundary=2 \

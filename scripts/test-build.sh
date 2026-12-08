@@ -27,7 +27,7 @@ SECTIONS
      }
 }
 EOF
-$CC -m32 -O -g -c $TMPFILE1 -o $TMPFILE1o > /dev/null 2>&1
+$CC -m32 -O -g0 -c $TMPFILE1 -o $TMPFILE1o > /dev/null 2>&1
 if [ $? -ne 0 ]; then
     echo "Unable to execute the C compiler ($CC)." >&2
     echo "" >&2

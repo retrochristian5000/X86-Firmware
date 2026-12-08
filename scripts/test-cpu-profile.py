@@ -13,6 +13,37 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class CPUProfileTests(unittest.TestCase):
+    def test_debug_info_default_and_opt_in(self):
+        make = shutil.which("gmake") or shutil.which("make")
+        if not make:
+            self.skipTest("GNU make required")
+        source = (ROOT / "Makefile").read_text(encoding="utf-8")
+        start = source.index("BIOS_DEBUG_INFO ?=")
+        end = source.index("# Default compiler flags", start)
+        with tempfile.TemporaryDirectory(prefix="seabios-debug-") as tmp:
+            work = Path(tmp)
+            (work / "Makefile").write_text(
+                source[start:end] +
+                'flags: ; @printf "%s\\n" "$(BIOS_DEBUG_CFLAGS)"\n',
+                encoding="utf-8")
+            command = [make, "--no-print-directory", "flags"]
+            env = dict(os.environ)
+            env.pop("BIOS_DEBUG_INFO", None)
+            env.pop("MAKEFLAGS", None)
+            self.assertEqual(subprocess.check_output(
+                command, cwd=work, env=env, text=True).strip(), "-g0")
+            for value, flag in (("0", "-g0"), ("1", "-g")):
+                self.assertEqual(subprocess.check_output(
+                    command + ["BIOS_DEBUG_INFO=" + value], cwd=work,
+                    env=env, text=True).strip(), flag)
+            self.assertNotEqual(subprocess.run(
+                command + ["BIOS_DEBUG_INFO=2"], cwd=work, env=env,
+                capture_output=True).returncode, 0)
+        self.assertIn("-MD $(BIOS_DEBUG_CFLAGS)", source)
+        self.assertIn("CFLAGS16=$(CFLAGS16)", source)
+        self.assertIn("CFLAGS32SEG=$(CFLAGS32SEG)", source)
+        self.assertIn("CFLAGS32FLAT=$(CFLAGS32FLAT)", source)
+
     def test_config_only_skips_guest_compiler_probes(self):
         make = shutil.which("gmake") or shutil.which("make")
         if not make:
