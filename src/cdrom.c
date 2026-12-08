@@ -23,6 +23,7 @@
  ****************************************************************/
 
 struct eltorito_s CDEmu VARLOW = { .size=sizeof(CDEmu) };
+u16 CDEmuSavedEquipment VARLOW;
 struct drive_s *emulated_drive_gf VARLOW;
 struct drive_s *cdemu_drive_gf VARFSEG;
 
@@ -271,8 +272,9 @@ cdrom_boot(struct drive_s *drive)
     if (media < 4) {
         // Floppy emulation
         CDEmu.emulated_drive = 0x00;
-        // XXX - get and set actual floppy count.
-        set_equipment_flags(0x41, 0x41);
+        // Save only floppy presence/count bits, preserving other equipment.
+        CDEmuSavedEquipment = GET_BDA(equipment_list_flags) & 0xc1;
+        set_equipment_flags(0xc1, FloppyCount ? 0x41 : 0x01);
 
         switch (media) {
         case 0x01:  // 1.2M floppy

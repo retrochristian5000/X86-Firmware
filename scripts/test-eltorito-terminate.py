@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: LGPL-3.0-or-later
+"""Exercise actual El Torito INT 13h status/termination handler."""
+from pathlib import Path
+import os
+import subprocess
+import tempfile
+
+source = (Path(__file__).resolve().parents[1] / "src/disk.c").read_text()
+start = source.index("static void\ncdemu_134b(")
+end = source.index("\n\n/****************************************************************", start)
+stub = r"""
+#include <assert.h>
+#include <stdint.h>
+#include <string.h>
+typedef uint8_t u8;
+typedef uint16_t u16;
+#define SEG_LOW 0x9000
+#define GET_LOW(x) (x)
+#define SET_LOW(x, v) ((x) = (v))
+#define GET_BDA(x) (x)
+#define SET_BDA(x, v) ((x) = (v))
+#define DISK_RET_EPARAM 1
+#define DISK_RET_SUCCESS 0
+struct bregs { u8 al; u16 ds, si; int status; };
+struct __attribute__((packed)) packet { u8 size, media, drive, rest[16]; };
+static struct packet CDEmu, returned;
+static u16 CDEmuSavedEquipment, equipment_list_flags;
+static u8 hdcount;
+static int copies;
+static int legacy_buffer_fits(u16 offset, unsigned size)
+{ return size <= 0x10000u - offset; }
+static void set_equipment_flags(u16 mask, u16 value)
+{ equipment_list_flags = (equipment_list_flags & ~mask) | value; }
+static void disk_ret(struct bregs *regs, int status)
+{ regs->status = status; }
+static void memcpy_far(u16 ds, void *dst, u16 seg, void *src, unsigned n)
+{
+    assert(ds == 0x1000 && (uintptr_t)dst <= 0xffed);
+    assert(seg == SEG_LOW && src == &CDEmu && n == sizeof(CDEmu));
+    memcpy(&returned, src, n);
+    copies++;
+}
+"""
+checks = r"""
+static void call(u8 al, u16 si, int expected)
+{
+    struct bregs regs = {al, 0x1000, si, -1};
+    int before = copies;
+    cdemu_134b(&regs);
+    assert(regs.status == expected && copies == before + !expected);
+}
+int main(void)
+{
+    CDEmu = (struct packet){19, 4, 0x80, {0}};
+    hdcount = 3;
+    call(1, 0x100, 0);
+    assert(CDEmu.media == 4 && hdcount == 3 && returned.media == 4);
+    call(2, 0x100, 1);
+    call(0, 0xffee, 1);
+    assert(CDEmu.media == 4 && hdcount == 3);
+    call(0, 0xffed, 0);
+    assert(!CDEmu.media && hdcount == 2 && returned.media == 4);
+    call(0, 0x100, 0);
+    assert(hdcount == 2 && !returned.media);
+    for (unsigned i = 0; i < 3; i++) {
+        CDEmu.media = i + 1;
+        CDEmuSavedEquipment = i == 0 ? 0 : i == 1 ? 1 : 0x41;
+        equipment_list_flags = 0x4241;
+        call(1, 0x100, 0);
+        assert(equipment_list_flags == 0x4241);
+        call(0, 0x100, 0);
+        assert(!CDEmu.media && hdcount == 2);
+        assert(equipment_list_flags == (0x4200 | CDEmuSavedEquipment));
+    }
+    CDEmu.media = 4;
+    hdcount = 0;
+    call(0, 0x100, 0);
+    assert(!hdcount && !CDEmu.media);
+    return 0;
+}
+"""
+with tempfile.TemporaryDirectory() as temp:
+    c = Path(temp) / "test.c"
+    exe = Path(temp) / "test"
+    c.write_text(stub + source[start:end].replace(
+        "(void*)(regs->si+0)", "(void*)(uintptr_t)(regs->si+0)") + checks)
+    subprocess.run([os.environ.get("CC", "cc"), "-std=c11", "-Wall",
+                    "-Wextra", "-Werror", str(c), "-o", str(exe)], check=True)
+    subprocess.run([str(exe)], check=True)
+print("El Torito INT 13h termination: passed")

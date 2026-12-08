@@ -29,8 +29,8 @@ typedef uint32_t u32;
 #define CONFIG_CDROM_EMU 1
 #define GET_SEG(x) 0
 #define DIV_ROUND_UP(n, d) (((n) + (d) - 1) / (d))
-#define GET_BDA(x) (hdcount)
-#define SET_BDA(x, v) (hdcount = (v))
+#define GET_BDA(x) (x)
+#define SET_BDA(x, v) ((x) = (v))
 
 struct drive_s { int cntl_id; };
 struct disk_op_s {
@@ -49,6 +49,8 @@ static struct {
 } CDEmu;
 static struct drive_s drive, *emulated_drive_gf, *cdemu_drive_gf = &drive;
 static int hdcount;
+static u16 equipment_list_flags, CDEmuSavedEquipment;
+static u8 FloppyCount, requested_media;
 static u8 image[2 * CDROM_SECTOR_SIZE];
 static int reads, measured;
 static unsigned requested;
@@ -81,8 +83,7 @@ static void tpm_add_cdrom_catalog(void *buf, size_t size)
 }
 static void set_equipment_flags(int mask, int value)
 {
-    (void)mask;
-    (void)value;
+    equipment_list_flags = (equipment_list_flags & ~mask) | value;
 }
 static int process_op(struct disk_op_s *op)
 {
@@ -115,7 +116,7 @@ static int process_op(struct disk_op_s *op)
         if (mode == BAD_SUM)
             buf[0x1c]++;
         buf[0x20] = 0x88;
-        buf[0x21] = mode == BAD_MEDIA ? 5 : 0;
+        buf[0x21] = mode == BAD_MEDIA ? 5 : requested_media;
         buf[0x26] = mode == EMPTY ? 0 : requested;
         buf[0x28] = 0x30;
         return 0;
@@ -188,8 +189,36 @@ static void run_partial(unsigned count, enum mode m)
         assert(CDEmu.sector_count == count);
 }
 
+static void run_emulation(u8 media, u8 floppies, u16 flags)
+{
+    mode = GOOD;
+    requested = 8;
+    requested_media = media;
+    FloppyCount = floppies;
+    hdcount = 2;
+    equipment_list_flags = flags;
+    reads = measured = 0;
+    memset(&CDEmu, 0, sizeof(CDEmu));
+    assert(cdrom_boot(&drive) == 0);
+    assert(CDEmu.media == media && reads == 3 && measured == 1);
+    if (media < 4) {
+        assert(CDEmu.emulated_drive == 0 && hdcount == 2);
+        assert(CDEmuSavedEquipment == (flags & 0xc1));
+        assert(equipment_list_flags == ((flags & ~0xc1) |
+                                       (floppies ? 0x41 : 0x01)));
+    } else {
+        assert(CDEmu.emulated_drive == 0x80 && hdcount == 3);
+        assert(equipment_list_flags == flags);
+    }
+    requested_media = 0;
+}
+
 int main(void)
 {
+    run_emulation(1, 0, 0x220);
+    run_emulation(2, 1, 0x221);
+    run_emulation(3, 2, 0x261);
+    run_emulation(4, 2, 0x261);
     run_case(GOOD, 0, 3, 1);
     run_case(BAD_SUM, 10, 2, 0);
     run_case(BAD_MEDIA, 11, 2, 0);
@@ -240,4 +269,4 @@ assert "free(labelled);" in menu[label:]
 assert "buffer[40 + 32] = 0;" in source[end:]
 assert "if (volume)\n        nullTrailingSpace(volume);" in source[end:]
 
-print("SeaBIOS El Torito handoff: 15 cases passed; lazy menu labels checked")
+print("SeaBIOS El Torito handoff: 19 cases passed; lazy menu labels checked")

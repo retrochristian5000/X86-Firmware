@@ -170,9 +170,12 @@ int main(void)
     check(0x81, 1024, 16, 63, 1, 1022, 2);
     CDEmu.media = 4;
     CDEmu.emulated_drive = 0x80;
+    hdcount = 3; // Includes the emulated disk, as set by cdrom_boot().
+    check(0x80, 1024, 16, 63, 1, 1022, 3);
     check(0x81, 1024, 16, 63, 1, 1022, 3);
     check(0x01, 80, 2, 18, 1, 79, 2);
     CDEmu.media = 0;
+    hdcount = 2;
     for (unsigned i = 0; i < sizeof(bad)/sizeof(*bad); i++)
         check_capacity(0x80, bad[i][0], bad[i][1], bad[i][2], 0);
     check_capacity(0x80, 1, 1, 1, 1);

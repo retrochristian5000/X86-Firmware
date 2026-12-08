@@ -378,8 +378,8 @@ disk_1308(struct bregs *regs, struct drive_s *drive_fl)
 
     if (CONFIG_CDROM_EMU && GET_LOW(CDEmu.media)) {
         u8 emudrive = GET_LOW(CDEmu.emulated_drive);
-        if (((emudrive ^ regs->dl) & 0x80) == 0)
-            // Note extra drive due to emulation.
+        if (regs->dl < EXTSTART_HD && emudrive < EXTSTART_HD)
+            // FloppyCount excludes the emulated drive; BDA hdcount includes it.
             count++;
         if (regs->dl < EXTSTART_HD && count > 2)
             // Max of two floppy drives.
@@ -782,14 +782,23 @@ floppy_13(struct bregs *regs, struct drive_s *drive_fl)
 static void
 cdemu_134b(struct bregs *regs)
 {
+    if (regs->al > 1 || !legacy_buffer_fits(regs->si, sizeof(CDEmu))) {
+        disk_ret(regs, DISK_RET_EPARAM);
+        return;
+    }
     memcpy_far(regs->ds, (void*)(regs->si+0), SEG_LOW, &CDEmu, sizeof(CDEmu));
 
-    // If we have to terminate emulation
-    if (regs->al == 0x00) {
-        // FIXME ElTorito Various. Should be handled accordingly to spec
-        SET_LOW(CDEmu.media, 0x00); // bye bye
-
-        // XXX - update floppy/hd count.
+    // Return the old status packet before restoring normal drive numbering.
+    u8 media = GET_LOW(CDEmu.media);
+    if (regs->al == 0x00 && media) {
+        if (media == 4) {
+            u8 count = GET_BDA(hdcount);
+            if (count)
+                SET_BDA(hdcount, count - 1);
+        } else {
+            set_equipment_flags(0xc1, GET_LOW(CDEmuSavedEquipment));
+        }
+        SET_LOW(CDEmu.media, 0);
     }
 
     disk_ret(regs, DISK_RET_SUCCESS);

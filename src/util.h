@@ -64,6 +64,7 @@ void disable_bootsplash(void);
 
 // cdrom.c
 extern struct eltorito_s CDEmu;
+extern u16 CDEmuSavedEquipment;
 extern struct drive_s *cdemu_drive_gf;
 struct disk_op_s;
 int cdemu_process_op(struct disk_op_s *op);
