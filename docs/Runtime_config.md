@@ -550,6 +550,8 @@ them using an AwardBIOS or AMI code table.
 
 | Code | Checkpoint |
 | --- | --- |
+| 08 | fw_cfg initialized; firmware tables and IVT/BDA setup next |
+| 09 | IVT and BDA initialized; remaining interfaces next |
 | 10 | Internal interfaces initialized; platform setup next |
 | 20 | Platform setup returned |
 | 30 | Device hardware setup starting |
@@ -564,5 +566,6 @@ them using an AwardBIOS or AMI code table.
 Codes may appear out of numerical order when display-first or parallel
 initialization is selected. These are progress markers, not proof that
 every device has passed a self-test. Other firmware or guest software
-may write to port 0x80. The stream is disabled by default and begins
-only after the firmware has initialized its internal interfaces.
+may write to port 0x80. The firmware stream defaults to disabled unless requested by the host;
+Cocoa requests it automatically on PC machines. The first checkpoint is
+after fw_cfg initialization, before IVT/BDA setup.

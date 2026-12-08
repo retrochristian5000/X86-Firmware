@@ -122,6 +122,10 @@ interface_init(void)
     LegacyOs2Memory = CONFIG_QEMU &&
         romfile_loadbool("opt/org.seabios/os2-legacy-memory", 0);
     dprintf(1, "POST: fw_cfg initialization returned\n");
+    int postcard = CONFIG_QEMU
+        && romfile_loadbool("opt/org.seabios/whp-postcard", 0);
+    if (postcard)
+        outb(0x08, 0x80);
     coreboot_cbfs_init();
     multiboot_init();
 
@@ -129,6 +133,8 @@ interface_init(void)
     ivt_init();
     bda_init();
     dprintf(1, "POST: IVT and BDA initialized\n");
+    if (postcard)
+        outb(0x09, 0x80);
 
     // Other interfaces
     boot_init();
