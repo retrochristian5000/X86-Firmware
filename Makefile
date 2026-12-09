@@ -445,8 +445,9 @@ SRCVGA=$(SRCVGA_SUPPORT) $(SRCVGA_INTERFACE) $(SRCVGA_STANDARD) \
 ifeq "$(CONFIG_VGA_FIXUP_ASM)" "y"
 $(OUT)vgaccode16.raw.s: $(OUT)autoconf.h $(OUT)bios-cpu.profile $(patsubst %.c, $(OUT)%.o,$(SRCVGA)) ; $(call whole-compile, $(filter-out -fomit-frame-pointer,$(CFLAGS16)) -fno-omit-frame-pointer -S -Isrc, $(SRCVGA),$@)
 
-$(OUT)vgaccode16.o: $(OUT)vgaccode16.raw.s scripts/vgafixup.py
+$(OUT)vgaccode16.o: $(OUT)vgaccode16.raw.s scripts/vgafixup.py src/code16gcc.s scripts/test-gas.sh $(OUT)bios-cpu.profile
 	@echo "  Fixup VGA rom assembler"
+	$(Q)AS="$(AS)" OBJCOPY="$(OBJCOPY)" sh scripts/test-gas.sh
 	$(Q)$(PYTHON) ./scripts/vgafixup.py $< $(OUT)vgaccode16.s
 	$(Q)$(AS) --32 src/code16gcc.s $(OUT)vgaccode16.s -o $@
 else
