@@ -207,7 +207,7 @@ all: $(target-y)
 # Verify the build environment works for firmware builds only.
 CFLAGSWHOLE ?=
 ifneq ($(config-only),y)
-TESTGCC:=$(shell OUT="$(OUT)" CC="$(CC)" LD="$(LD)" scripts/test-build.sh)
+TESTGCC:=$(shell OUT="$(OUT)" CC="$(CC)" LD="$(LD)" OBJCOPY="$(OBJCOPY)" PYTHON="$(PYTHON)" scripts/test-build.sh)
 ifeq "$(TESTGCC)" "-1"
 $(error "Please upgrade the build environment")
 endif
