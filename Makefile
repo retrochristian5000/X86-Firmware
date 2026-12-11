@@ -89,8 +89,10 @@ endif
 BIOS_UNWIND_CFLAGS := -fno-unwind-tables -fno-asynchronous-unwind-tables
 
 # Default compiler flags
-cc-option=$(shell if test -z "`$(1) $(2) -S -o /dev/null -xc /dev/null 2>&1`" \
-    ; then echo "$(2)"; else echo "$(3)"; fi ;)
+# An option is usable only if the compiler succeeds for the firmware target.
+cc-option=$(shell if output=$$($(1) -m32 $(BIOS_CPU_CFLAGS) -ffreestanding $(2) \
+    -S -o /dev/null -xc /dev/null 2>&1) && test -z "$$output"; \
+    then echo "$(2)"; else echo "$(3)"; fi ;)
 
 EXTRAVERSION=
 
@@ -216,8 +218,8 @@ all: $(target-y)
 # Verify the build environment works for firmware builds only.
 CFLAGSWHOLE ?=
 ifneq ($(config-only),y)
-TESTGCC:=$(shell OUT="$(OUT)" CC="$(CC)" LD="$(LD)" OBJCOPY="$(OBJCOPY)" PYTHON="$(PYTHON)" scripts/test-build.sh)
-ifeq "$(TESTGCC)" "-1"
+TESTGCC:=$(shell OUT="$(OUT)" CC="$(CC)" LD="$(LD)" OBJCOPY="$(OBJCOPY)" PYTHON="$(PYTHON)" TEST_CFLAGS="$(filter-out -MD,$(COMMONCFLAGS))" scripts/test-build.sh)
+ifeq ($(filter 0 2,$(TESTGCC)),)
 $(error "Please upgrade the build environment")
 endif
 

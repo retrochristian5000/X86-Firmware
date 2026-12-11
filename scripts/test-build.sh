@@ -7,6 +7,8 @@ trap 'rm -rf "$TMPDIR_BUILD"' 0
 trap 'exit 1' HUP INT TERM
 : "${OBJCOPY:=objcopy}"
 : "${PYTHON:=python3}"
+# Keep every compiler probe on the actual 32-bit firmware ABI.
+: "${TEST_CFLAGS:=-m32 -march=i386 -ffreestanding -fno-pie -fno-stack-protector}"
 TMPFILE1=${TMPDIR_BUILD}/tmp_testcompile1.c
 TMPFILE1o=${TMPDIR_BUILD}/tmp_testcompile1.o
 TMPFILE1_ld=${TMPDIR_BUILD}/tmp_testcompile1.lds
@@ -35,7 +37,7 @@ ASSERT(ADDR(.mysection) == 0x88f0, "wrong output address")
 ASSERT(SIZEOF(.mysection) == 0x30, "wrong output size")
 ASSERT(v1 == 0x8900 && v2 == 0x8910, "wrong input section placement")
 EOF
-$CC -m32 -O -g0 -c "$TMPFILE1" -o "$TMPFILE1o" > /dev/null 2>&1
+$CC $TEST_CFLAGS -c "$TMPFILE1" -o "$TMPFILE1o" > /dev/null 2>&1
 if [ $? -ne 0 ]; then
     echo "Unable to execute the C compiler ($CC)." >&2
     echo "" >&2
@@ -76,7 +78,7 @@ fi
 
 # Test for "-fwhole-program".  Older versions of gcc (pre v4.1) don't
 # support the whole-program optimization - detect that.
-$CC -fwhole-program -S -o /dev/null -xc /dev/null > /dev/null 2>&1
+$CC $TEST_CFLAGS -Werror -fwhole-program -S -o /dev/null -xc /dev/null > /dev/null 2>&1
 if [ $? -ne 0 ]; then
     echo "  Working around no -fwhole-program" >&2
     echo 2
@@ -89,19 +91,20 @@ fi
 # "visible" functions aren't marked as global in the resulting
 # assembler.
 cat - > "$TMPFILE1" <<EOF
-void __attribute__((externally_visible)) t1() { }
+void __attribute__((externally_visible)) t1(void) { }
 extern unsigned char v1;
 unsigned char v1 __attribute__((section(".data16.foo.19"))) __attribute__((externally_visible));
 EOF
-$CC -Os -c -fwhole-program "$TMPFILE1" -o "$TMPFILE1o" > /dev/null 2>&1
 cat - > "$TMPFILE2" <<EOF
-void t1();
+void t1(void);
 extern unsigned char v1;
-int __attribute__((externally_visible)) main() { t1(); return v1; }
+int __attribute__((externally_visible)) probe_entry(void) { t1(); return v1; }
 EOF
-$CC -Os -c -fwhole-program "$TMPFILE2" -o "$TMPFILE2o" > /dev/null 2>&1
-$CC -nostdlib -Os "$TMPFILE1o" "$TMPFILE2o" -o "$TMPFILE3o" > /dev/null 2>&1
-if [ $? -ne 0 ]; then
+# Link only freestanding ELF32 objects. The GCC driver may otherwise choose
+# the host's default PIE, startup files or dynamic linker in this probe.
+if ! $CC $TEST_CFLAGS -Werror -c -fwhole-program "$TMPFILE1" -o "$TMPFILE1o" > /dev/null 2>&1 ||
+   ! $CC $TEST_CFLAGS -Werror -c -fwhole-program "$TMPFILE2" -o "$TMPFILE2o" > /dev/null 2>&1 ||
+   ! $LD -m elf_i386 -e probe_entry "$TMPFILE1o" "$TMPFILE2o" -o "$TMPFILE3o" > /dev/null 2>&1; then
     echo "  Working around non-functional -fwhole-program" >&2
     echo 2
     exit 0
