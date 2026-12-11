@@ -18,9 +18,11 @@ def checksum(data, start, size, csum):
 RESET_VECTOR_ADDR = 0xffff0
 RESET_VECTOR_DATA = b'\xea\x5b\xe0\x00\xf0'
 
-def checkResetVector(rawdata, start, symbols):
+def checkResetVector(rawdata, start, symbols, required=False):
     reset = symbols.get('reset_vector')
     if reset is None:
+        if required:
+            raise ValueError("Missing required reset_vector symbol")
         return
     if reset.offset != RESET_VECTOR_ADDR:
         raise ValueError("Reset vector is not at 0xffff0 (got 0x%x)" % (
@@ -35,18 +37,27 @@ def checkResetVector(rawdata, start, symbols):
 
 def main():
     # Get args
-    objinfo, finalsize, rawfile, outfile = sys.argv[1:]
+    args = sys.argv[1:]
+    require_reset = bool(args and args[0] == '--require-reset-vector')
+    if require_reset:
+        args = args[1:]
+    objinfo, finalsize, rawfile, outfile = args
 
     # Read in symbols
-    objinfofile = open(objinfo, 'r')
-    symbols = layoutrom.parseObjDump(objinfofile, 'in')[1]
+    with open(objinfo, 'r') as objinfofile:
+        symbols = layoutrom.parseObjDump(objinfofile, 'in')[1]
 
     # Read in raw file
-    f = open(rawfile, 'rb')
-    rawdata = f.read()
-    f.close()
+    with open(rawfile, 'rb') as f:
+        rawdata = f.read()
     datasize = len(rawdata)
-    finalsize = int(finalsize) * 1024
+    try:
+        finalsize = int(finalsize) * 1024
+        if finalsize < 0:
+            raise ValueError()
+    except ValueError:
+        print("Error!  ROM size must be a nonnegative integer in KiB")
+        sys.exit(1)
     if finalsize == 0:
         finalsize = 64*1024
         if datasize > 64*1024:
@@ -56,12 +67,20 @@ def main():
     # Check the linked image geometry before interpreting its byte count as
     # a ROM-budget overrun.  A mismatched binary must not masquerade as a
     # normal size optimization problem.
-    start = symbols['code32flat_start'].offset
-    end = symbols['code32flat_end'].offset
+    required_symbols = ('code32flat_start', 'code32flat_end', 'code32init_end')
+    missing = [name for name in required_symbols if name not in symbols]
+    if missing:
+        print("Error!  Missing ROM layout symbols: %s" % ', '.join(missing))
+        sys.exit(1)
+    start, end, initend = (symbols[name].offset for name in required_symbols)
     expend = layoutrom.BUILD_BIOS_ADDR + layoutrom.BUILD_BIOS_SIZE
     if end != expend:
         print("Error!  Code does not end at 0x%x (got 0x%x)" % (
             expend, end))
+        sys.exit(1)
+    if not 0 <= start <= initend <= end or start == end:
+        print("Error!  Invalid ROM layout boundaries (0x%x, 0x%x, 0x%x)" % (
+            start, initend, end))
         sys.exit(1)
     expdatasize = end - start
     if datasize != expdatasize:
@@ -80,7 +99,7 @@ def main():
     # linked bytes so a linker that drops or misrelocates nonstandard fixed
     # sections cannot silently produce an unbootable image.
     try:
-        checkResetVector(rawdata, start, symbols)
+        checkResetVector(rawdata, start, symbols, required=require_reset)
     except ValueError as e:
         print("Error!  %s" % (e,))
         sys.exit(1)
@@ -102,7 +121,7 @@ def main():
         rawdata = checksum(rawdata, tableofs, tablesize, CSUM_FIELD_OFS)
 
     # Print statistics
-    runtimesize = end - symbols['code32init_end'].offset
+    runtimesize = end - initend
     print("Total size: %d  Fixed: %d  Free: %d (used %.1f%% of %dKiB rom)" % (
         datasize, runtimesize, finalsize - datasize
         , (datasize / float(finalsize)) * 100.0

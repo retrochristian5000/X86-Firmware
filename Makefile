@@ -396,12 +396,14 @@ $(OUT)rom.o: $(OUT)rom16.noexec.o $(OUT)rom32seg.noexec.o $(OUT)code32flat.o $(R
 	@echo "  Linking $@"
 	$(Q)$(LD) $(LD32BIT_FLAG) $(LD_NOEXECSTACK) -N -T $(OUT)romlayout32flat.lds $(OUT)rom16.noexec.o $(OUT)rom32seg.noexec.o $(OUT)code32flat.o -o $@
 
-$(OUT)bios.bin.prep: $(OUT)rom.o scripts/checkrom.py
+# Revalidate when any ROM checker dependency changes. Remove old outputs
+# before extraction so a failed conversion cannot reuse a previous payload.
+$(OUT)bios.bin.prep: $(OUT)rom.o scripts/checkrom.py scripts/layoutrom.py scripts/layoutprofiles.py scripts/buildrom.py $(OUT)autoconf.h
 	@echo "  Prepping $@"
-	$(Q)rm -f $(OUT)bios.bin $(OUT)Csm16.bin $(OUT)bios.bin.elf
+	$(Q)rm -f $@ $(OUT)bios.bin.raw $<.objdump $(OUT)bios.bin $(OUT)Csm16.bin $(OUT)bios.bin.elf
 	$(Q)$(OBJDUMP) -thr $< > $<.objdump
 	$(Q)$(OBJCOPY) -O binary $< $(OUT)bios.bin.raw
-	$(Q)$(PYTHON) ./scripts/checkrom.py $<.objdump $(CONFIG_ROM_SIZE) $(OUT)bios.bin.raw $(OUT)bios.bin.prep
+	$(Q)$(PYTHON) ./scripts/checkrom.py $(if $(filter y,$(CONFIG_QEMU)),--require-reset-vector) $<.objdump $(CONFIG_ROM_SIZE) $(OUT)bios.bin.raw $@
 
 $(OUT)bios.bin: $(OUT)bios.bin.prep
 	@echo "  Creating $@"

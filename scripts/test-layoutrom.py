@@ -345,7 +345,9 @@ class ResetVectorTests(unittest.TestCase):
 
 
 class RomCapacityTests(unittest.TestCase):
-    def run_check(self, actual_size, linked_size=None, rom_kib=128):
+    def run_check(self, actual_size, linked_size=None, rom_kib=128,
+                  require_reset=True, missing=None, initend=None,
+                  corrupt_reset=False):
         # Build a synthetic linked binary with a valid reset vector at the
         # architectural address, and stub only the objdump text parser.
         if linked_size is None:
@@ -358,11 +360,18 @@ class RomCapacityTests(unittest.TestCase):
             'code32init_end': StubSymbol(end - 4096),
             'reset_vector': StubSymbol(checkrom.RESET_VECTOR_ADDR),
         }
+        if missing:
+            del symbols[missing]
+        if initend is not None:
+            symbols['code32init_end'].offset = initend
         image = bytearray(actual_size)
         resetoff = checkrom.RESET_VECTOR_ADDR - start
         if 0 <= resetoff <= len(image) - len(checkrom.RESET_VECTOR_DATA):
             image[resetoff:resetoff + len(checkrom.RESET_VECTOR_DATA)] = (
                 checkrom.RESET_VECTOR_DATA)
+
+        if corrupt_reset and 0 <= resetoff < len(image):
+            image[resetoff] = 0
 
         with tempfile.TemporaryDirectory() as directory:
             objdump = os.path.join(directory, 'rom.objdump')
@@ -373,7 +382,10 @@ class RomCapacityTests(unittest.TestCase):
             with open(raw, 'wb') as f:
                 f.write(image)
             stdout = io.StringIO()
-            argv = ['checkrom.py', objdump, str(rom_kib), raw, output]
+            argv = ['checkrom.py']
+            if require_reset:
+                argv.append('--require-reset-vector')
+            argv.extend([objdump, str(rom_kib), raw, output])
             with mock.patch.object(checkrom.layoutrom, 'parseObjDump',
                                    return_value=(None, symbols)):
                 with mock.patch.object(checkrom.sys, 'argv', argv):
@@ -404,6 +416,51 @@ class RomCapacityTests(unittest.TestCase):
         self.assertTrue(exists)
         self.assertEqual(len(image), 128 * 1024)
         self.assertIn('Free: 64', report)
+        self.assertEqual(image[:64], b'\0' * 64)
+        self.assertEqual(image[-16:-11], checkrom.RESET_VECTOR_DATA)
+
+    def test_pc_rom_requires_reset_symbol(self):
+        failed, report, exists, _ = self.run_check(
+            131008, missing='reset_vector')
+        self.assertTrue(failed)
+        self.assertIn('Missing required reset_vector', report)
+        self.assertFalse(exists)
+
+    def test_non_pc_mode_preserves_optional_reset_symbol(self):
+        failed, _, exists, image = self.run_check(
+            131008, missing='reset_vector', require_reset=False)
+        self.assertFalse(failed)
+        self.assertTrue(exists)
+        self.assertEqual(len(image), 131072)
+
+    def test_corrupt_reset_bytes_rejected(self):
+        failed, report, exists, _ = self.run_check(
+            131008, corrupt_reset=True)
+        self.assertTrue(failed)
+        self.assertIn('Invalid reset vector', report)
+        self.assertFalse(exists)
+
+    def test_missing_layout_symbol_rejected(self):
+        failed, report, exists, _ = self.run_check(
+            131008, missing='code32init_end')
+        self.assertTrue(failed)
+        self.assertIn('Missing ROM layout symbols: code32init_end', report)
+        self.assertFalse(exists)
+
+    def test_invalid_layout_boundaries_rejected(self):
+        for initend in (0xd0000, 0x100001):
+            with self.subTest(initend=initend):
+                failed, report, exists, _ = self.run_check(
+                    131008, initend=initend)
+                self.assertTrue(failed)
+                self.assertIn('Invalid ROM layout boundaries', report)
+                self.assertFalse(exists)
+
+    def test_negative_rom_capacity_rejected(self):
+        failed, report, exists, _ = self.run_check(131008, rom_kib=-128)
+        self.assertTrue(failed)
+        self.assertIn('ROM size must be a nonnegative integer', report)
+        self.assertFalse(exists)
 
     def test_128k_limit_plus_64_is_rejected(self):
         failed, report, exists, image = self.run_check(131136)
