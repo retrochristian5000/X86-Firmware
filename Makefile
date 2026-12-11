@@ -175,8 +175,17 @@ else ifeq ($(ROM_FLAT_SIZE_PROFILE),loops)
 ROM_FLAT_SIZE_CFLAGS := -fno-unroll-loops
 else ifeq ($(ROM_FLAT_SIZE_PROFILE),switch-loops)
 ROM_FLAT_SIZE_CFLAGS := -fno-jump-tables -fno-unroll-loops
+else ifeq ($(ROM_FLAT_SIZE_PROFILE),stringops)
+# GCC may expand string operations to larger inline sequences.  Keep the
+# original behavior for real-mode and segmented code.  Check the effective
+# GCC target setting because some Clang versions silently ignore this flag.
+ROM_FLAT_SIZE_CFLAGS := -mno-inline-all-stringops
+rom-stringops-probe := $(shell $(CC) -m32 $(BIOS_CPU_CFLAGS) -Os -minline-all-stringops $(ROM_FLAT_SIZE_CFLAGS) -Q --help=target 2>/dev/null | grep -E '^[[:space:]]*-minline-all-stringops[[:space:]]+\[disabled\]' >/dev/null && printf '%s' yes)
+ifneq ($(rom-stringops-probe),yes)
+$(error stringops profile requires GCC with effective -mno-inline-all-stringops support)
+endif
 else
-$(error Unknown ROM_FLAT_SIZE_PROFILE: use default, switch, loops, or switch-loops)
+$(error Unknown ROM_FLAT_SIZE_PROFILE: use default, switch, loops, switch-loops, or stringops)
 endif
 # Require successful code generation, not just driver acceptance.  Reject
 # unsupported experiments instead of silently reporting baseline results.
