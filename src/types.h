@@ -32,6 +32,25 @@ struct segoff_s {
     };
 };
 
+
+// Firmware uses ILP32 even when the host compiler defaults to LP64.
+typedef char firmware_integer_widths[
+    __CHAR_BIT__ == 8 && sizeof(u8) == 1 && sizeof(s8) == 1
+    && sizeof(u16) == 2 && sizeof(s16) == 2
+    && sizeof(u32) == 4 && sizeof(s32) == 4
+    && sizeof(u64) == 8 && sizeof(s64) == 8 ? 1 : -1];
+typedef char firmware_ilp32[
+    sizeof(int) == 4 && sizeof(long) == 4 && sizeof(void *) == 4
+    && sizeof(size_t) == sizeof(void *) ? 1 : -1];
+typedef char firmware_segoff_layout[
+    sizeof(struct segoff_s) == 4
+    && __builtin_offsetof(struct segoff_s, offset) == 0
+    && __builtin_offsetof(struct segoff_s, seg) == 2 ? 1 : -1];
+typedef char firmware_u64_layout[
+    sizeof(union u64_u32_u) == 8
+    && __builtin_offsetof(union u64_u32_u, lo) == 0
+    && __builtin_offsetof(union u64_u32_u, hi) == 4 ? 1 : -1];
+
 #ifdef MANUAL_NO_JUMP_TABLE
 # define default case 775324556: asm(""); default
 #endif

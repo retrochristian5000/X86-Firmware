@@ -12,6 +12,40 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class CompilerProbeTests(unittest.TestCase):
+
+    def test_firmware_integer_abi(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output = str(pathlib.Path(tmp) / 'types.o')
+            tested = 0
+            for name in ('gcc', 'clang'):
+                cc = shutil.which(name)
+                if not cc:
+                    continue
+                for mode in ('-m16', '-m32', '-m64'):
+                    with self.subTest(compiler=name, mode=mode):
+                        command = [cc, mode, '-ffreestanding', '-fno-pie',
+                                   '-Werror', '-std=gnu89',
+                                   '-I' + str(ROOT / 'src'),
+                                   '-x', 'c', '-c', '-o', output, '-']
+                        if mode != '-m64':
+                            command.insert(2, '-march=i386')
+                        smoke = subprocess.run(
+                            command, input='int f(void) { return 0; }\n',
+                            text=True, capture_output=True)
+                        if smoke.returncode:
+                            continue
+                        result = subprocess.run(
+                            command, input='#include "types.h"\n',
+                            text=True, capture_output=True)
+                        if mode == '-m64':
+                            self.assertNotEqual(result.returncode, 0)
+                            self.assertIn('firmware_ilp32', result.stderr)
+                        else:
+                            self.assertEqual(result.returncode, 0, result.stderr)
+                            tested += 1
+            if not tested:
+                self.skipTest('No compiler supports the x86 firmware ABI')
+
     def test_native_gcc_probes_use_elf32(self):
         tools = {name: shutil.which(name) for name in ('gcc', 'ld', 'objcopy')}
         if not all(tools.values()):
