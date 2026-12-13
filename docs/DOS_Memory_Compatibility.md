@@ -142,7 +142,35 @@ Compare boot from CD and boot from hard disk, then startup with and
 without CD-ROM support on a disposable guest. Keep floppy-emulation
 INT 13h reads separate from direct ATAPI driver access.
 
+## MSCDEX and removable-media drivers
+
+MSCDEX is a guest DOS redirector and device-driver interface, not a BIOS
+service. Compare the device name in CONFIG.SYS with the /D option in
+AUTOEXEC.BAT, then distinguish driver discovery from drive-letter
+assignment and filesystem reads. Do not add an INT 2Fh MSCDEX provider
+to SeaBIOS or claim support for unimplemented audio hardware.
+
+Exercise TEST UNIT READY, REQUEST SENSE, READ CAPACITY, READ TOC, and
+READ(10) independently of El Torito booting. The QEMU transport should
+accept the legacy ATAPI TOC selector in CDB byte 9 and the MMC selector
+in byte 2 (nonzero MMC format takes precedence). Both IDE/ATAPI and
+SCSI CD-ROM paths should describe the same single finalized data session,
+with track 1 at LBA 0 or absolute MSF 00:02:00. This is not actual
+multisession or CD-audio emulation.
+
+Test the same read-only cooked image through a DOS ATAPI driver and a
+SCSI CD driver where available. Repeat with no medium and media change;
+confirm sense recovery before testing MSCDEX drive-letter assignment.
+Do not modify guest images as part of firmware regression tests.
+
 ## References
+
+- Microsoft MS-DOS CD-ROM Extensions hardware-dependent driver
+  specification, archived text:
+  https://gist.github.com/abrasive/7a615e6dde0c1da962f9930cc63ee43d
+- ATAPI READ TOC legacy and MMC format fields, drive manual:
+  https://manuals.plus/m/dd89980c26da9554c4034e94bdfc1b4c4378b577fa5c7a5e129779f997796a23
+
 
 - Phoenix/IBM El Torito 1.0, sections 4.3 and 5.3:
   https://www.quaxio.com/files/2018/bootable_cd_retro_game_tweet/el_torito.pdf
