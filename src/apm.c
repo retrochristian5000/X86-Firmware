@@ -8,6 +8,8 @@
 
 #include "apm-idle.h" // apm_pic_can_wake
 #include "apm-power.h" // apm_power_snapshot
+#include "apm-softoff.h" // apm_qemu_softoff_control
+#include "fw/paravirt.h" // runningOnQEMU
 #include "apm-version.h" // APM_VERSION_*
 #include "biosvar.h" // GET_GLOBAL
 #include "bregs.h" // struct bregs
@@ -144,9 +146,15 @@ handle_155306(struct bregs *regs)
 void
 apm_shutdown(void)
 {
-    u16 pm1a_cnt = GET_GLOBAL(acpi_pm1a_cnt);
-    if (pm1a_cnt)
-        outw(0x2000, pm1a_cnt);
+    u32 pm1a_cnt = GET_GLOBAL(acpi_pm1a_cnt);
+    // The zero S5 sleep type is a QEMU PC contract, not an ATX constant.
+    if (!runningOnQEMU() || runningOnXen()
+        || !pm1a_cnt || pm1a_cnt > 0xfffeU)
+        return;
+    u16 control = inw(pm1a_cnt);
+    if (!apm_softoff_port_valid(pm1a_cnt, control))
+        return;
+    outw(apm_qemu_softoff_control(control), pm1a_cnt);
 
     irq_disable();
     for (;;)
@@ -175,11 +183,9 @@ handle_155307(struct bregs *regs)
         set_code_invalid_silent(regs, 0x60);
         return;
     case 3: // off
-        if (!GET_GLOBAL(acpi_pm1a_cnt)) {
-            set_code_invalid_silent(regs, 0x60);
-            return;
-        }
         apm_shutdown();
+        // The supported QEMU shutdown path does not return.
+        set_code_invalid_silent(regs, 0x60);
         return;
     case 4: // pending request notification
     case 5: // rejected request notification

@@ -99,7 +99,8 @@ def make_poweroff_sector(acpi):
 
 
 def test_poweroff(args):
-    for acpi in (True, False):
+    for machine, acpi in (("pc", True), ("pc", False),
+                          ("q35", True), ("q35", False)):
         with tempfile.TemporaryDirectory(prefix="apm-poweroff-test-") as tmp:
             disk = Path(tmp) / "test.img"
             with disk.open("wb") as f:
@@ -109,7 +110,7 @@ def test_poweroff(args):
             # mistaken for a successful power-off exit.
             result = subprocess.run(
                 [str(args.qemu.resolve()), "-M",
-                 "pc,acpi=" + ("on" if acpi else "off"),
+                 machine + ",acpi=" + ("on" if acpi else "off"),
                  "-accel", "tcg", "-bios", str(args.bios.resolve()),
                  "-display", "none", "-serial", "none", "-monitor", "none",
                  "-drive", f"if=floppy,format=raw,readonly=on,file={disk}",
@@ -119,9 +120,9 @@ def test_poweroff(args):
             )
         expected = 0 if acpi else 0x21
         if result.returncode != expected:
-            raise SystemExit(f"APM power-off test failed (ACPI {acpi}): "
+            raise SystemExit(f"APM power-off test failed ({machine}, ACPI {acpi}): "
                              f"exit {result.returncode}, expected {expected}")
-        print(f"APM power-off test passed (ACPI {acpi})")
+        print(f"APM power-off test passed ({machine}, ACPI {acpi})")
 
 
 def main():

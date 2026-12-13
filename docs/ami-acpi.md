@@ -23,7 +23,18 @@ is not converted into a port. Legacy byte-length checks and the
 hardware-reduced ACPI exclusion remain in force. This does not add
 MMIO fixed-register access or change the guest-visible tables.
 
+ATX-style soft-off through APM uses the QEMU PC S5 contract
+(SLP_TYP=0), not a universal physical-board sleep type. Preserve
+unrelated PM1a control bits, reject missing or out-of-range ports
+and all-ones control reads, and return APM error 60h when no supported
+shutdown path is available. Xen and non-QEMU firmware must not assume
+QEMU's sleep type. No standby, suspend, physical PSU or power-button
+event implementation is added. The APM boot-sector regression covers
+both pc and q35 with ACPI enabled and disabled.
+
 References:
+- ACPI 6.5, section 4 (PM1 control registers and sleep transitions):
+  https://uefi.org/specs/ACPI/6.5/04_ACPI_Hardware_Specification.html
 - ACPI 6.6, section 5.2.9 (FADT and extended register addresses):
   https://uefi.org/specs/ACPI/6.6/05_ACPI_Software_Programming_Model.html
 - ACPI 1.0b, sections 5.2.5 and 5.2.6, tables 5-6 and 5-7:

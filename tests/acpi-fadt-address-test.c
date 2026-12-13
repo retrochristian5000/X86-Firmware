@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 #include <assert.h>
 #include "../src/fw/acpi-fadt-address.h"
+#include "../src/apm-softoff.h"
 
 int main(void)
 {
@@ -89,6 +90,17 @@ int main(void)
         assert(acpi_fadt_io_port(regs, sizeof(regs), 3, offset, 0xb008, bytes)
                == 0xb008);
         assert(!acpi_fadt_io_port(regs, sizeof(regs), 3, offset, 0x10000, bytes));
+    }
+    assert(!apm_softoff_port_valid(0, 0));
+    assert(!apm_softoff_port_valid(0xffff, 0));
+    assert(!apm_softoff_port_valid(0x10000, 0));
+    assert(!apm_softoff_port_valid(0x604, 0xffff));
+    assert(apm_softoff_port_valid(0x604, 0));
+    assert(apm_softoff_port_valid(0xfffe, 0xfffe));
+    for (unsigned int control = 0; control < 0xffff; control++) {
+        unsigned int command = apm_qemu_softoff_control(control);
+        assert((command & 0x3c00U) == 0x2000U);
+        assert((command & ~0x3c00U) == (control & ~0x3c00U));
     }
     return 0;
 }
