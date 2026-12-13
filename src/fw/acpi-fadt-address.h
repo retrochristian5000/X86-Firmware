@@ -20,6 +20,33 @@ acpi_fadt_address(const unsigned char *table, unsigned int length,
     return addr ? addr : legacy;
 }
 
+// Select a fixed-register port without truncating an extended GAS address.
+// ACPI 6.6 section 5.2.9: prefer the usable extended address.
+// A nonzero but unsupported GAS must not be mistaken for a legacy I/O port.
+static inline unsigned int
+acpi_fadt_io_port(const unsigned char *table, unsigned int length,
+                  unsigned int revision, unsigned int offset,
+                  unsigned int legacy, unsigned int bytes)
+{
+    if (bytes != 2 && bytes != 4)
+        return 0;
+    unsigned int limit = 0x10000U - bytes;
+    if (revision > 1 && offset <= length && length - offset >= 12) {
+        const unsigned char *p = table + offset;
+        unsigned int addr = (unsigned int)p[4] | ((unsigned int)p[5] << 8);
+        if (p[6] || p[7] || p[8] || p[9] || p[10] || p[11])
+            return 0;
+        if (addr) {
+            if (p[0] != 1 || p[2] || p[1] < bytes * 8
+                || (p[3] && p[3] != (bytes == 2 ? 2 : 3))
+                || addr > limit)
+                return 0;
+            return addr;
+        }
+    }
+    return legacy && legacy <= limit ? legacy : 0;
+}
+
 // ACPI 1.0b section 5.2.6: FACS is aligned and at least 64 bytes.
 static inline int
 acpi_facs_address_valid(unsigned int addr, unsigned int remaining)

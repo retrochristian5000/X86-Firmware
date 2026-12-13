@@ -15,7 +15,17 @@ must be below 1 MiB because SeaBIOS uses a real-mode far call. No new
 sleep states, vendor IDs or proprietary AMI BIOS calls are advertised.
 These changes do not establish Windows 98 S3/S4 compatibility.
 
+Modern FADTs can describe the PM1a control block and PM timer using
+extended Generic Address Structures. Firmware prefers a complete,
+usable System I/O descriptor over the legacy port. An absent extended
+address retains the legacy path; an unsupported nonzero descriptor
+is not converted into a port. Legacy byte-length checks and the
+hardware-reduced ACPI exclusion remain in force. This does not add
+MMIO fixed-register access or change the guest-visible tables.
+
 References:
+- ACPI 6.6, section 5.2.9 (FADT and extended register addresses):
+  https://uefi.org/specs/ACPI/6.6/05_ACPI_Software_Programming_Model.html
 - ACPI 1.0b, sections 5.2.5 and 5.2.6, tables 5-6 and 5-7:
   https://stuff.mit.edu/afs/sipb/contrib/doc/specs/protocol/acpi/acpi10b.pdf
 - Microsoft KB 195218:

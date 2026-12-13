@@ -48,5 +48,47 @@ int main(void)
     assert(!acpi_real_wake_valid(0));
     assert(!acpi_real_wake_valid(0x100000));
     assert(!acpi_real_wake_valid(0xffffffffU));
+    unsigned char regs[220] = {0};
+    for (unsigned int offset = 172; offset <= 208; offset += 36) {
+        unsigned int bytes = offset == 172 ? 2 : 4;
+        unsigned char *p = regs + offset;
+        p[0] = 1;
+        p[1] = bytes * 8;
+        p[3] = bytes == 2 ? 2 : 3;
+        p[4] = 0x08;
+        p[5] = 0x06;
+        assert(acpi_fadt_io_port(regs, sizeof(regs), 3, offset, 0, bytes)
+               == 0x608);
+        assert(acpi_fadt_io_port(regs, sizeof(regs), 3, offset, 0xb008, bytes)
+               == 0x608);
+        assert(acpi_fadt_io_port(regs, sizeof(regs), 1, offset, 0xb008, bytes)
+               == 0xb008);
+        for (unsigned int len = 0; len < offset + 12; len++)
+            assert(acpi_fadt_io_port(regs, len, 3, offset, 0xb008, bytes)
+                   == 0xb008);
+        p[0] = 0;
+        assert(!acpi_fadt_io_port(regs, sizeof(regs), 3, offset, 0xb008, bytes));
+        p[0] = 1;
+        p[2] = 1;
+        assert(!acpi_fadt_io_port(regs, sizeof(regs), 3, offset, 0, bytes));
+        p[2] = 0;
+        p[1] = 8;
+        assert(!acpi_fadt_io_port(regs, sizeof(regs), 3, offset, 0, bytes));
+        p[1] = bytes * 8;
+        p[3] = 1;
+        assert(!acpi_fadt_io_port(regs, sizeof(regs), 3, offset, 0, bytes));
+        p[3] = 0;
+        p[11] = 1;
+        assert(!acpi_fadt_io_port(regs, sizeof(regs), 3, offset, 0, bytes));
+        p[11] = 0;
+        p[4] = 0xff;
+        p[5] = 0xff;
+        assert(!acpi_fadt_io_port(regs, sizeof(regs), 3, offset, 0, bytes));
+        p[4] = 0;
+        p[5] = 0;
+        assert(acpi_fadt_io_port(regs, sizeof(regs), 3, offset, 0xb008, bytes)
+               == 0xb008);
+        assert(!acpi_fadt_io_port(regs, sizeof(regs), 3, offset, 0x10000, bytes));
+    }
     return 0;
 }

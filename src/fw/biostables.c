@@ -297,15 +297,19 @@ find_acpi_features(void)
     struct fadt_descriptor_rev1 *fadt = find_acpi_fadt();
     if (!fadt)
         return;
-    u32 pm_tmr = le32_to_cpu(fadt->pm_tmr_blk);
-    u32 pm1a_cnt = le32_to_cpu(fadt->pm1a_cnt_blk);
-    dprintf(4, "pm_tmr_blk=%x\n", pm_tmr);
-    // Legacy fixed registers are system I/O, not truncated memory addresses.
+    // The firmware uses port I/O for fixed hardware, not MMIO.
     if (fadt->revision <= 1
         || !(fadt->flags & ACPI_FADT_F_HW_REDUCED_ACPI)) {
-        if (pm_tmr && pm_tmr <= 0xfffc && fadt->pm_tmr_len == 4)
+        u32 pm_tmr = acpi_fadt_io_port((void*)fadt, fadt->length,
+                                      fadt->revision, ACPI_FADT_X_PM_TMR_OFFSET,
+                                      le32_to_cpu(fadt->pm_tmr_blk), 4);
+        u32 pm1a_cnt = acpi_fadt_io_port((void*)fadt, fadt->length,
+                                        fadt->revision, ACPI_FADT_X_PM1A_CNT_OFFSET,
+                                        le32_to_cpu(fadt->pm1a_cnt_blk), 2);
+        dprintf(4, "pm_tmr_blk=%x pm1a_cnt_blk=%x\n", pm_tmr, pm1a_cnt);
+        if (pm_tmr && fadt->pm_tmr_len == 4)
             pmtimer_setup(pm_tmr);
-        if (pm1a_cnt && pm1a_cnt <= 0xfffe && fadt->pm1_cnt_len >= 2)
+        if (pm1a_cnt && fadt->pm1_cnt_len >= 2)
             acpi_pm1a_cnt = pm1a_cnt;
     }
 
