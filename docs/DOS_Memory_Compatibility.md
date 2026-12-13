@@ -63,7 +63,27 @@ The A20 probe covers real-mode BIOS calls, not the XMS or EMS APIs,
 keyboard-controller A20 interactions, or VM86 execution. Those need
 separate tests. No compatibility success is implied by this checklist.
 
+## Qualitas 386MAX
+
+386MAX is a separate guest memory manager, not a BIOS EMS implementation.
+Original versions can infer EISA DMA from a PCI BIOS, which is incorrect
+for PIIX. In particular, NOWIN3 and DEVICEHIGH from floppy can expose
+DMA buffers or UMB backing pages above 16 MiB. Use NOEISADMA to constrain
+the dedicated DMA buffer; do not assume it constrains all UMB mappings.
+For a conservative baseline omit NOWIN3 and compare floppy and IDE
+boots at 16 and 32 MiB. Do not widen PIIX DMA to accommodate this guest
+assumption. VDS and paging behavior require actual guest testing.
+
+The existing synthetic floppy DMA regression now runs with 16 and 32
+MiB. It checks firmware transfers and cleanup, not 386MAX or VDS itself.
+
 ## References
+
+- OS/2 Museum, 386MAX and EISA DMA (2023-09-28):
+  https://www.os2museum.com/wp/386max-and-eisa-dma/
+- Original 386MAX source (separate GPLv3 project):
+  https://github.com/sudleyplace/386MAX
+
 
 - Microsoft KB Q78557, EMM386 Troubleshooting and Technical Information:
   https://jeffpar.github.io/kbarchive/kb/078/Q78557/

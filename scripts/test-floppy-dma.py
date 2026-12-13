@@ -35,18 +35,21 @@ def main():
             image.write(b"\xa5\x5a")
             image.truncate(1440 * 1024)
 
-        result = subprocess.run(
-            [str(args.qemu.resolve()), "-M", "pc,chipset-controllers=on",
-             "-accel", "tcg", "-nodefaults", "-vga", "none",
-             "-bios", str(args.bios.resolve()), "-display", "none",
-             "-serial", "none", "-monitor", "none", "-no-reboot",
-             "-drive", f"if=floppy,format=raw,readonly=on,file={disk}",
-             "-boot", "a", "-device", "isa-debug-exit,iobase=0xf4,iosize=1"],
-            check=False, timeout=60,
-        )
-    if result.returncode != 0x21:
-        raise SystemExit(f"Floppy DMA BIOS test failed: {result.returncode}")
-    print("Floppy DMA BIOS cleanup, reset and explicit seek tests passed")
+        for memory_mib in (16, 32):
+            result = subprocess.run(
+                [str(args.qemu.resolve()), "-M", "pc,chipset-controllers=on",
+                 "-m", str(memory_mib),
+                 "-accel", "tcg", "-nodefaults", "-vga", "none",
+                 "-bios", str(args.bios.resolve()), "-display", "none",
+                 "-serial", "none", "-monitor", "none", "-no-reboot",
+                 "-drive", f"if=floppy,format=raw,readonly=on,file={disk}",
+                 "-boot", "a", "-device", "isa-debug-exit,iobase=0xf4,iosize=1"],
+                check=False, timeout=60,
+            )
+            if result.returncode != 0x21:
+                raise SystemExit(f"Floppy DMA BIOS test failed ({memory_mib} MiB): "
+                                 f"{result.returncode}")
+            print(f"Floppy DMA BIOS tests passed ({memory_mib} MiB)")
     return 0
 
 
