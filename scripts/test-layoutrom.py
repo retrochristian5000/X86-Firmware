@@ -344,6 +344,32 @@ class ResetVectorTests(unittest.TestCase):
 
 
 
+class Win3RomBreakpointTests(unittest.TestCase):
+    def test_valid_and_missing_marker(self):
+        addr = checkrom.WIN3_ROM_BREAKPOINT_ADDR
+        data = checkrom.WIN3_ROM_BREAKPOINT_DATA
+        symbols = {'win3_rom_breakpoint': StubSymbol(addr)}
+        checkrom.checkWin3RomBreakpoint(data, addr, symbols, required=True)
+        checkrom.checkWin3RomBreakpoint(data, addr, {}, required=False)
+        with self.assertRaisesRegex(ValueError, 'Missing required'):
+            checkrom.checkWin3RomBreakpoint(data, addr, {}, required=True)
+
+    def test_reject_relocated_truncated_or_corrupted_marker(self):
+        addr = checkrom.WIN3_ROM_BREAKPOINT_ADDR
+        data = checkrom.WIN3_ROM_BREAKPOINT_DATA
+        symbols = {'win3_rom_breakpoint': StubSymbol(addr)}
+        for raw, start, message in (
+                (data, addr + 1, 'outside linked image'),
+                (data[:1], addr, 'outside linked image'),
+                (b'\x00\xc0', addr, 'Invalid Windows')):
+            with self.subTest(raw=raw, start=start):
+                with self.assertRaisesRegex(ValueError, message):
+                    checkrom.checkWin3RomBreakpoint(raw, start, symbols)
+        symbols['win3_rom_breakpoint'].offset += 1
+        with self.assertRaisesRegex(ValueError, 'not at 0xff066'):
+            checkrom.checkWin3RomBreakpoint(data, addr, symbols)
+
+
 class RomCapacityTests(unittest.TestCase):
     def run_check(self, actual_size, linked_size=None, rom_kib=128,
                   require_reset=True, missing=None, initend=None,
@@ -359,6 +385,7 @@ class RomCapacityTests(unittest.TestCase):
             'code32flat_end': StubSymbol(end),
             'code32init_end': StubSymbol(end - 4096),
             'reset_vector': StubSymbol(checkrom.RESET_VECTOR_ADDR),
+            'win3_rom_breakpoint': StubSymbol(checkrom.WIN3_ROM_BREAKPOINT_ADDR),
         }
         if missing:
             del symbols[missing]
@@ -369,6 +396,11 @@ class RomCapacityTests(unittest.TestCase):
         if 0 <= resetoff <= len(image) - len(checkrom.RESET_VECTOR_DATA):
             image[resetoff:resetoff + len(checkrom.RESET_VECTOR_DATA)] = (
                 checkrom.RESET_VECTOR_DATA)
+
+        markeroff = checkrom.WIN3_ROM_BREAKPOINT_ADDR - start
+        marker = checkrom.WIN3_ROM_BREAKPOINT_DATA
+        if 0 <= markeroff <= len(image) - len(marker):
+            image[markeroff:markeroff + len(marker)] = marker
 
         if corrupt_reset and 0 <= resetoff < len(image):
             image[resetoff] = 0

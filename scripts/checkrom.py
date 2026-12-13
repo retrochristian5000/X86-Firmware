@@ -35,6 +35,24 @@ def checkResetVector(rawdata, start, symbols, required=False):
     if rawdata[resetoff:resetend] != RESET_VECTOR_DATA:
         raise ValueError("Invalid reset vector at 0xffff0")
 
+WIN3_ROM_BREAKPOINT_ADDR = 0xff066
+WIN3_ROM_BREAKPOINT_DATA = b'\x63\xc0'
+
+def checkWin3RomBreakpoint(rawdata, start, symbols, required=False):
+    marker = symbols.get('win3_rom_breakpoint')
+    if marker is None:
+        if required:
+            raise ValueError("Missing required win3_rom_breakpoint symbol")
+        return
+    if marker.offset != WIN3_ROM_BREAKPOINT_ADDR:
+        raise ValueError("Windows 3.x ROM breakpoint is not at 0xff066")
+    offset = marker.offset - start
+    end = offset + len(WIN3_ROM_BREAKPOINT_DATA)
+    if offset < 0 or end > len(rawdata):
+        raise ValueError("Windows 3.x ROM breakpoint outside linked image")
+    if rawdata[offset:end] != WIN3_ROM_BREAKPOINT_DATA:
+        raise ValueError("Invalid Windows 3.x ROM breakpoint bytes")
+
 def main():
     # Get args
     args = sys.argv[1:]
@@ -100,6 +118,8 @@ def main():
     # sections cannot silently produce an unbootable image.
     try:
         checkResetVector(rawdata, start, symbols, required=require_reset)
+        checkWin3RomBreakpoint(rawdata, start, symbols,
+                               required=require_reset)
     except ValueError as e:
         print("Error!  %s" % (e,))
         sys.exit(1)

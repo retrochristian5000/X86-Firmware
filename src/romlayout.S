@@ -718,6 +718,12 @@ entry_10_0x0f:
 entry_10:
         iretw
 
+        // Windows 3.x may search the resident F segment for opcode 63h.
+        // Not a BIOS callable service; the preceding IRET prevents fallthrough.
+        .global win3_rom_breakpoint
+win3_rom_breakpoint:
+        .byte 0x63, 0xc0       // ARPL AX, AX (invalid in VM86)
+
         // 0xf0a4 - VideoParams in misc.c
 
         ORG 0xf841

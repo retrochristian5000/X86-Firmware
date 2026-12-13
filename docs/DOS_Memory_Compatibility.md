@@ -97,7 +97,41 @@ Test QEMM with Stealth disabled before enabling Stealth, and compare
 conventional versus UMB disk buffers, floppy versus IDE and ATA DMA
 enabled versus disabled. A synthetic policy test is not a QEMM boot.
 
+## Windows 3.x SYSTEM.INI
+
+The Microsoft Windows 3.0/3.1 [386Enh] settings are diagnostic clues,
+not firmware configuration inputs. Compare one option at a time:
+
+- SystemROMBreakPoint: resident F000 ROM and VM86 invalid-opcode delivery.
+  The firmware supplies a fixed 63 C0 byte pair at F000:F066, outside
+  callable entry flow. The final image checker validates both address
+  and bytes. Windows searches for 63h, not this symbol; other occurrences
+  may be selected, and QEMM/386MAX may still require the option disabled.
+- VirtualHDIrq: compare BIOS interrupt processing against the Windows
+  virtual hard-disk interrupt handler.
+- 32BitDiskAccess (Windows 3.1): compare WDCTRL validation against
+  INT 13h AH=08h, IVT 41h/46h FDPT and direct ATA task-file reads.
+  Keep translated geometry and the BIOS reserved-cylinder policy
+  unchanged until an actual validation-phase failure is reproduced.
+- A20EnableCount: Windows/XMS state, not an additional firmware A20 counter.
+- EMMExclude, EMMInclude, EMMPageFrame: ROM reservations and UMB/EMS
+  mappings; do not claim occupied ranges as RAM.
+- SyncTime, TrapTimerPorts: distinguish RTC and PIT emulation.
+
+For a Windows 3.1 test copy, compare WIN /S and WIN /3, then use
+WIN /D:S to isolate the ROM breakpoint. Do not force SystemROMBreakPoint
+on under an external memory manager. A successful ROM checker is not
+a Windows boot or a VM86 exception regression.
+
 ## References
+
+- Microsoft KB Q83435 and Q83436, Windows 3.1 Resource Kit:
+  https://jeffpar.github.io/kbarchive/kb/083/Q83435/
+  https://jeffpar.github.io/kbarchive/kb/083/Q83436/
+- Microsoft KB Q71264, SystemROMBreakPoint:
+  https://www.betaarchive.com/wiki/index.php/Microsoft_KB_Archive/71264
+- Microsoft KB Q119674, WDCTRL validation phases:
+  https://www.betaarchive.com/wiki/index.php/Microsoft_KB_Archive/119674
 
 - OS/2 Museum, 386 Memory Managers and DMA (2014-09-12):
   https://www.os2museum.com/wp/386-memory-managers-and-dma/
