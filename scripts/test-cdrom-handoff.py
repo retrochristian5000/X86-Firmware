@@ -49,6 +49,8 @@ static struct {
 } CDEmu;
 static struct drive_s drive, *emulated_drive_gf, *cdemu_drive_gf = &drive;
 static int hdcount;
+static unsigned mem_size_kb = 640;
+static unsigned requested_segment;
 static u16 equipment_list_flags, CDEmuSavedEquipment;
 static u8 FloppyCount, requested_media;
 static u8 image[2 * CDROM_SECTOR_SIZE];
@@ -117,7 +119,11 @@ static int process_op(struct disk_op_s *op)
             buf[0x1c]++;
         buf[0x20] = 0x88;
         buf[0x21] = mode == BAD_MEDIA ? 5 : requested_media;
-        buf[0x26] = mode == EMPTY ? 0 : requested;
+        buf[0x22] = requested_segment;
+        buf[0x23] = requested_segment >> 8;
+        unsigned sectors = mode == EMPTY ? 0 : requested;
+        buf[0x26] = sectors;
+        buf[0x27] = sectors >> 8;
         buf[0x28] = 0x30;
         return 0;
     case 2:
@@ -167,8 +173,9 @@ static void run_case(enum mode m, int status, int nreads, int nmeasures)
         assert(CDEmu.load_segment == 0x07c0);
         assert(CDEmu.emulated_drive == EXTSTART_CD);
         assert(CDEmu.sector_count == 8 && CDEmu.media == 0);
-    } else if (nmeasures == 0) {
+    } else {
         assert(emulated_drive_gf == NULL);
+        assert(CDEmu.sector_count == 0 && CDEmu.media == 0);
     }
 }
 
@@ -187,6 +194,8 @@ static void run_partial(unsigned count, enum mode m)
         assert(image[i] == (i < copied ? 0x5a : 0xcc));
     if (m == GOOD)
         assert(CDEmu.sector_count == count);
+    else
+        assert(!emulated_drive_gf && !CDEmu.sector_count);
 }
 
 static void run_emulation(u8 media, u8 floppies, u16 flags)
@@ -213,8 +222,32 @@ static void run_emulation(u8 media, u8 floppies, u16 flags)
     requested_media = 0;
 }
 
+static void run_bad_range(unsigned segment, unsigned sectors, unsigned kib)
+{
+    mode = GOOD;
+    requested = sectors;
+    requested_segment = segment;
+    mem_size_kb = kib;
+    reads = measured = 0;
+    memset(&CDEmu, 0, sizeof(CDEmu));
+    emulated_drive_gf = NULL;
+    assert(cdrom_boot(&drive) == 11);
+    assert(reads == 2 && measured == 0 && !emulated_drive_gf);
+    assert(!CDEmu.sector_count && !CDEmu.media);
+    requested_segment = 0;
+    mem_size_kb = 640;
+}
+
 int main(void)
 {
+    assert(cdrom_boot_range_valid(0x7c0, 1, 640));
+    assert(cdrom_boot_range_valid(0x9fe0, 1, 640));
+    assert(!cdrom_boot_range_valid(0x9fe0, 2, 640));
+    run_bad_range(0x700, 1, 640);
+    run_bad_range(0x9fe0, 2, 640);
+    run_bad_range(0xa000, 1, 640);
+    run_bad_range(0, 0xffff, 640);
+    run_bad_range(0x9000, 1, 576);
     run_emulation(1, 0, 0x220);
     run_emulation(2, 1, 0x221);
     run_emulation(3, 2, 0x261);
@@ -245,7 +278,9 @@ if not cc:
 with tempfile.TemporaryDirectory(prefix="seabios-cdrom-handoff-") as temp:
     program = Path(temp) / "cdrom-handoff.c"
     binary = Path(temp) / "cdrom-handoff"
-    program.write_text(STUB + source[start:end] + CHECKS, encoding="utf-8")
+    header = (ROOT / "src/cdrom-boot-range.h").read_text(encoding="utf-8")
+    program.write_text(STUB + header + source[start:end] + CHECKS,
+                       encoding="utf-8")
     subprocess.run([cc, "-std=gnu11", "-Wall", "-Wextra", "-Werror",
                     str(program), "-o", str(binary)], check=True)
     subprocess.run([str(binary)], check=True)
@@ -269,4 +304,4 @@ assert "free(labelled);" in menu[label:]
 assert "buffer[40 + 32] = 0;" in source[end:]
 assert "if (volume)\n        nullTrailingSpace(volume);" in source[end:]
 
-print("SeaBIOS El Torito handoff: 19 cases passed; lazy menu labels checked")
+print("SeaBIOS El Torito handoff: boot range and read completion cases passed; lazy menu labels checked")

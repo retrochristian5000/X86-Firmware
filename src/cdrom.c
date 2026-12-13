@@ -7,6 +7,7 @@
 
 #include "biosvar.h" // GET_GLOBAL
 #include "block.h" // struct drive_s
+#include "cdrom-boot-range.h" // cdrom_boot_range_valid
 #include "bregs.h" // struct bregs
 #include "hw/ata.h" // ATA_CMD_REQUEST_SENSE
 #include "hw/blockcmd.h" // CDB_CMD_REQUEST_SENSE
@@ -210,25 +211,21 @@ cdrom_boot(struct drive_s *drive)
     if (media > 4 || !nbsectors)
         return 11;
 
-    /* measure 2048 bytes (one sector) */
-    tpm_add_cdrom_catalog(MAKE_FLATPTR(GET_SEG(SS), buffer), sizeof(buffer));
-
-    // Fill in el-torito cdrom emulation fields.
-    emulated_drive_gf = drive;
-
     u16 boot_segment = *(u16*)&buffer[0x22];
     if (!boot_segment)
         boot_segment = 0x07C0;
-    CDEmu.load_segment = boot_segment;
-    CDEmu.buffer_segment = 0x0000;
+    if (!cdrom_boot_range_valid(boot_segment, nbsectors,
+                                GET_BDA(mem_size_kb)))
+        return 11;
+    if (media && (!CONFIG_CDROM_EMU || !cdemu_drive_gf))
+        return 13;
 
-    CDEmu.sector_count = nbsectors;
+    /* measure 2048 bytes (one sector) */
+    tpm_add_cdrom_catalog(MAKE_FLATPTR(GET_SEG(SS), buffer), sizeof(buffer));
 
+    u16 load_count = nbsectors;
     lba = *(u32*)&buffer[0x28];
-    CDEmu.ilba = lba;
-
-    CDEmu.controller_index = drive->cntl_id / 2;
-    CDEmu.device_spec = drive->cntl_id % 2;
+    u32 image_lba = lba;
 
     // El Torito 1.0, Figure 3: load count is in 512-byte virtual sectors.
     // Transfer full CD blocks directly and stage a partial final block.
@@ -258,15 +255,20 @@ cdrom_boot(struct drive_s *drive)
         memcpy(dest, buffer, tail * (CDROM_SECTOR_SIZE / 4));
     }
 
+    // Publish the selected drive only after the entire image was read.
+    emulated_drive_gf = drive;
+    CDEmu.load_segment = boot_segment;
+    CDEmu.buffer_segment = 0;
+    CDEmu.sector_count = load_count;
+    CDEmu.ilba = image_lba;
+    CDEmu.controller_index = drive->cntl_id / 2;
+    CDEmu.device_spec = drive->cntl_id % 2;
+
     if (media == 0) {
         // No emulation requested - return success.
         CDEmu.emulated_drive = EXTSTART_CD + cdid;
         return 0;
     }
-
-    // Emulation of a floppy/harddisk requested
-    if (! CONFIG_CDROM_EMU || !cdemu_drive_gf)
-        return 13;
 
     // Set emulated drive id and increase bios installed hardware
     // number of devices

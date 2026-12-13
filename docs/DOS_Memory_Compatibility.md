@@ -123,7 +123,31 @@ WIN /D:S to isolate the ROM breakpoint. Do not force SystemROMBreakPoint
 on under an external memory manager. A successful ROM checker is not
 a Windows boot or a VM86 exception regression.
 
+## Windows 98 CD startup
+
+On bootable installation media, the CD's initial boot selection and
+the Windows 98 Startup Menu are separate from the firmware boot menu.
+The first proves initial El Torito execution; the second also exercises
+emulated disk reads. DOS CD-ROM support then depends on the guest's
+ATAPI/SCSI driver and MSCDEX. Not all Windows 98 discs are bootable.
+
+Check the initial image destination and complete 512-byte sector count
+against conventional memory before loading. Use the same conservative
+minimum address (0000:7C00) as the alternate-image bootstrap; custom
+images below this address are rejected. Publish the emulation packet
+only after a complete read. Failed optical reads may leave partial
+bytes in the destination, but must not publish new drive metadata.
+
+Compare boot from CD and boot from hard disk, then startup with and
+without CD-ROM support on a disposable guest. Keep floppy-emulation
+INT 13h reads separate from direct ATAPI driver access.
+
 ## References
+
+- Phoenix/IBM El Torito 1.0, sections 4.3 and 5.3:
+  https://www.quaxio.com/files/2018/bootable_cd_retro_game_tweet/el_torito.pdf
+- Microsoft KB Q221829, Windows 98 installation and CD-ROM support:
+  https://legacyupdate.net/kb/article/221829/how-to-install-windows-98-on-a-computer-with-no-operating-system
 
 - Microsoft KB Q83435 and Q83436, Windows 3.1 Resource Kit:
   https://jeffpar.github.io/kbarchive/kb/083/Q83435/
