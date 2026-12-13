@@ -149,7 +149,9 @@ jobs:
         run: python3 scripts/test-host-bios-geometry.py
 
       - name: Verify complete BIOS sector transfer reporting
-        run: python3 scripts/test-sector-completion.py
+        run: |
+          python3 scripts/test-sector-completion.py
+          python3 scripts/test-ata-pio-completion.py
 
       - name: Verify legacy disk bootloader handoff
         run: python3 scripts/test-boot-handoff.py

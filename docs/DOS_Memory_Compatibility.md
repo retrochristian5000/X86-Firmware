@@ -163,14 +163,41 @@ SCSI CD driver where available. Repeat with no medium and media change;
 confirm sense recovery before testing MSCDEX drive-letter assignment.
 Do not modify guest images as part of firmware regression tests.
 
+## SHARE.EXE and file sharing
+
+SHARE.EXE implements DOS sharing and byte-range locking, including
+INT 21h AH=3Dh sharing modes and AH=5Ch region locking. These are guest
+filesystem contracts, not INT 13h operations. Windows for Workgroups
+can use VSHARE.386; Windows 98 protected-mode sharing is distinct from
+DOS SHARE and is not an NT file-sharing implementation.
+
+SeaBIOS must report disk errors and conservative partial completion
+counts correctly. A PIO transfer must not count the current sector
+when its following status is unsuccessful or inconsistent. The prior
+confirmed prefix is not a guarantee of physical-media durability.
+Keep the existing MBR cache-flush policy; neither a DOS file unlock
+nor a BIOS disk reset implies an ATA cache flush.
+
+Test sharing modes and overlapping/nonoverlapping byte-range locks
+inside DOS separately from synthetic BIOS transfer fault injection.
+Compare reads and writes with SMARTDrive enabled and disabled, using
+a disposable disk image. A successful sector transfer is not evidence
+that SHARE.EXE's lock tables are correct.
+
 ## References
+
+- Microsoft MS-DOS Encyclopedia, system calls (3Dh and 5Ch):
+  https://msarchive.pcjs.org/mspl13/msdos/encyclopedia/section5/
+- Microsoft KB Q95047, file sharing and locking:
+  https://www.betaarchive.com/wiki/index.php/Microsoft_KB_Archive/95047
+- Microsoft KB Q82203, SMARTDrive 4.0 design:
+  https://jeffpar.github.io/kbarchive/kb/082/Q82203/
 
 - Microsoft MS-DOS CD-ROM Extensions hardware-dependent driver
   specification, archived text:
   https://gist.github.com/abrasive/7a615e6dde0c1da962f9930cc63ee43d
 - ATAPI READ TOC legacy and MMC format fields, drive manual:
   https://manuals.plus/m/dd89980c26da9554c4034e94bdfc1b4c4378b577fa5c7a5e129779f997796a23
-
 
 - Phoenix/IBM El Torito 1.0, sections 4.3 and 5.3:
   https://www.quaxio.com/files/2018/bootable_cd_retro_game_tweet/el_torito.pdf

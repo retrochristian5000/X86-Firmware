@@ -347,25 +347,21 @@ ata_pio_transfer(struct disk_op_s *op, int iswrite, int blocksize)
             return status;
         }
 
-        count--;
-        if (!count)
-            break;
-        status &= (ATA_CB_STAT_BSY | ATA_CB_STAT_DRQ | ATA_CB_STAT_ERR);
-        if (status != ATA_CB_STAT_DRQ) {
-            dprintf(6, "ata_pio_transfer : more sectors left (status %02x)\n"
-                    , status);
+        // Count only sectors whose following status confirms progress.
+        // On error, the current sector is uncertain; retain the prior prefix.
+        status &= (ATA_CB_STAT_BSY | ATA_CB_STAT_DF | ATA_CB_STAT_DRQ
+                   | ATA_CB_STAT_ERR);
+        if (!iswrite)
+            status &= ~ATA_CB_STAT_DF;
+        int expected = count > 1 ? ATA_CB_STAT_DRQ : 0;
+        if (status != expected) {
+            dprintf(6, "ata_pio_transfer: sectors left=%d status=%02x\n"
+                    , count, status);
             op->count -= count;
-            return -6;
+            return count > 1 ? -6 : -7;
         }
-    }
-
-    status &= (ATA_CB_STAT_BSY | ATA_CB_STAT_DF | ATA_CB_STAT_DRQ
-               | ATA_CB_STAT_ERR);
-    if (!iswrite)
-        status &= ~ATA_CB_STAT_DF;
-    if (status != 0) {
-        dprintf(6, "ata_pio_transfer : no sectors left (status %02x)\n", status);
-        return -7;
+        if (!--count)
+            break;
     }
 
     return 0;
