@@ -184,7 +184,36 @@ Compare reads and writes with SMARTDrive enabled and disabled, using
 a disposable disk image. A successful sector transfer is not evidence
 that SHARE.EXE's lock tables are correct.
 
+## NET.EXE and DOS networking
+
+Microsoft Network Client 3.0 uses NET.EXE and NDIS driver binding.
+PROTOCOL.INI must match the realized adapter resources, not a presumed
+IRQ or I/O base. On the ISA NE2000 path, check the fixed resource
+records and PCI IRQ reservations before debugging network protocols.
+For example, IRQ3 can conflict with COM2, and IRQ9 can conflict with
+PIIX ACPI. Do not silently move a fixed ISA jumper.
+
+The DP8390 physical address registers PAR0-PAR5 control destination
+address matching (section 10.8). The adapter PROM supplies the initial
+station address, but must not override subsequent driver programming.
+QEMU's shared NE2000 receive path uses PAR for unicast filtering;
+reset initializes PAR from the configured board MAC. This applies
+to ISA and PCI NE2000 models, not every Ethernet controller.
+
+Test NET START, then driver binding and a local unicast exchange,
+using an isolated test network. A successful BIOS resource check
+does not establish that NDIS, SMB, NetBIOS or name resolution works.
+Do not implement DOS network services in the BIOS.
+
 ## References
+
+- Microsoft Network Client for MS-DOS user guide:
+  https://manualzz.com/doc/4119794/microsoft-network-client-ms-dos-user-guide
+- National Semiconductor DP8390, section 10.8, physical address registers:
+  https://www.alldatasheet.com/html-pdf/8368/NSC/DP8390/1144/28/DP8390.html
+- Microsoft KB Q139875, NE2000 resource conflict example:
+  https://legacyupdate.net/kb/article/139875/d-link-network-adapter-not-recognized-during-setup
+
 
 - Microsoft MS-DOS Encyclopedia, system calls (3Dh and 5Ch):
   https://msarchive.pcjs.org/mspl13/msdos/encyclopedia/section5/
