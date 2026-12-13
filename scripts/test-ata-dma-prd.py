@@ -39,6 +39,12 @@ int main(void)
         for (unsigned int status = 0; status < 256; status++)
             assert(ata_bmdma_idle(cmd, status) ==
                    (!(cmd & 1) && !(status & 1)));
+    for (unsigned int flags = 0; flags < 256; flags++)
+        for (unsigned int cmd = 0; cmd < 256; cmd++)
+            for (unsigned int status = 0; status < 256; status++)
+                assert(ata_bmdma_guest_preflight(cmd, status, flags) ==
+                       (((cmd | status) & 1) ? -2 :
+                        ((flags & 0x20) ? -1 : 0)));
     assert(ata_bmdma_base_valid(0xc000));
     assert(ata_bmdma_base_valid(0xfff0));
     assert(!ata_bmdma_base_valid(0));

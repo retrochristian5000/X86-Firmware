@@ -408,8 +408,12 @@ ata_try_dma(struct disk_op_s *op, int iswrite, int blocksize)
     if (!iomaster)
         return -1;
     // A busy engine cannot safely be replaced by a PIO command either.
-    if (!ata_bmdma_idle(inb(iomaster + BM_CMD), inb(iomaster + BM_STATUS)))
-        return -2;
+    u8 bm_cmd = inb(iomaster + BM_CMD);
+    u8 bm_status = inb(iomaster + BM_STATUS);
+    int preflight = ata_bmdma_guest_preflight(bm_cmd, bm_status,
+                                            GET_BDA(dma_flags));
+    if (preflight)
+        return preflight;
     if (!GET_GLOBALFLAT(adrive_gf->dma_supported))
         return -1;
     if (!op->count || blocksize <= 0 ||

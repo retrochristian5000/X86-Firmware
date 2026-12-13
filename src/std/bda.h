@@ -65,7 +65,8 @@ struct bios_data_area_s {
     u8 hdcount;
     u8 disk_control_byte;
     u8 port_disk;
-    u8 lpt_timeout[4];
+    u8 lpt_timeout[3];
+    u8 dma_flags; // 40:7B, AT/PS2 VDS flags (not a fourth LPT port)
     u8 com_timeout[4];
     // 40:80
     u16 kbd_buf_start_offset;

@@ -77,14 +77,38 @@ assumption. VDS and paging behavior require actual guest testing.
 The existing synthetic floppy DMA regression now runs with 16 and 32
 MiB. It checks firmware transfers and cleanup, not 386MAX or VDS itself.
 
+## Quarterdeck QEMM
+
+QEMM's Stealth ROM and UMB mappings can change the relationship between
+linear and physical addresses. In QEMM 97, a reported floppy failure
+was caused by a different BIOS unmasking the same DMA channel twice:
+QEMM translated the address twice. SeaBIOS currently masks channel 2
+during setup, unmasks it once and masks it on completion. Do not add
+a second unmask or silently change ISA DMA to use linear addresses.
+
+The optional ATA bus-master path does not implement VDS address
+locking or translation. When a guest advertises VDS at BDA 40:7Bh
+bit 5, use CPU-driven PIO instead of building PRDs from linear
+addresses. A running bus-master engine still returns a controller
+error; PIO is not safe in that case. The BIOS does not set the VDS
+presence flag or implement the guest's INT 4Bh provider.
+
+Test QEMM with Stealth disabled before enabling Stealth, and compare
+conventional versus UMB disk buffers, floppy versus IDE and ATA DMA
+enabled versus disabled. A synthetic policy test is not a QEMM boot.
+
 ## References
 
+- OS/2 Museum, 386 Memory Managers and DMA (2014-09-12):
+  https://www.os2museum.com/wp/386-memory-managers-and-dma/
+- Microsoft KB Q63937, VDS DMA example:
+  https://www.infania.net/misc/kbarchive/kb/063/Q63937/index.html
+- DJGPP FAQ 18.13, detecting VDS at BDA 40:7Bh:
+  https://delorie.delorie.com/djgpp/v2faq/faq18_13.html
 - OS/2 Museum, 386MAX and EISA DMA (2023-09-28):
   https://www.os2museum.com/wp/386max-and-eisa-dma/
 - Original 386MAX source (separate GPLv3 project):
   https://github.com/sudleyplace/386MAX
-
-
 - Microsoft KB Q78557, EMM386 Troubleshooting and Technical Information:
   https://jeffpar.github.io/kbarchive/kb/078/Q78557/
 - Microsoft KB Q95555, Overview of Memory-Management Functionality in MS-DOS:

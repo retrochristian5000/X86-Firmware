@@ -18,6 +18,18 @@ ata_bmdma_idle(unsigned char command, unsigned char status)
     return !(command & 1) && !(status & 1);
 }
 
+// BDA 40:7Bh bit 5 indicates a guest Virtual DMA Services provider.
+// Without VDS locking/translation, a linear buffer is not a DMA address.
+// A busy engine takes precedence over a PIO fallback.
+static inline int
+ata_bmdma_guest_preflight(unsigned char command, unsigned char status,
+                         unsigned char dma_flags)
+{
+    if (!ata_bmdma_idle(command, status))
+        return -2;
+    return (dma_flags & 0x20) ? -1 : 0;
+}
+
 // Both primary and secondary eight-byte register banks must fit I/O space.
 static inline int
 ata_bmdma_base_valid(unsigned int base)
