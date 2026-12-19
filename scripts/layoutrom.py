@@ -204,6 +204,7 @@ class LayoutInfo:
     zonefseg_start = zonefseg_end = None
     final_readonly_start = None
     varlowsyms = entrysym = None
+    rommarkers = ()
 
 # Determine final memory addresses for sections
 def doLayout(sections, config, genreloc, profile=None):
@@ -636,7 +637,8 @@ def writeLinkerScripts(li, out16, out32seg, out32flat):
         reportRomStartAlignment(
             li.sections, candidate_start, sec32all_start, sec32all_align,
             numrelocs * 4, 12 if multiboot_header else 0)
-    out += outXRefs(filesections32flat, exportsyms=[li.entrysym]) + """
+    out += outXRefs(filesections32flat,
+                    exportsyms=[li.entrysym, *li.rommarkers]) + """
     _reloc_min_align = 0x%x ;
     zonefseg_start = 0x%x ;
     zonefseg_end = 0x%x ;
@@ -944,6 +946,12 @@ def main():
                          and '.data.varlow.' in symbol.section.name
                          and symbol.name != symbol.section.name)]
     li.entrysym = entrysym
+    # The final flat link uses the stripped 16-bit object. Re-export the
+    # fixed marker there, just like the entry point, for checkrom.py.
+    marker = symbols['16'].get('win3_rom_breakpoint')
+    if (marker is not None and marker.section is not None
+            and marker.section.finalloc is not None):
+        li.rommarkers = (marker,)
 
     # Write out linker script files.
     writeLinkerScripts(li, out16, out32seg, out32flat)
