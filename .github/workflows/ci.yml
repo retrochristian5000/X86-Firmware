@@ -125,6 +125,9 @@ jobs:
       - name: Verify bounded boot-menu timeout without IRQ0
         run: python3 scripts/test-boot-menu-timeout.py
 
+      - name: Verify a stalled serial console cannot stall POST
+        run: python3 scripts/test-sercon-stall.py
+
       - name: Verify Phoenix-compatible Y2K calendar and RTC date services
         run: python3 scripts/test-phoenix-y2k.py
 

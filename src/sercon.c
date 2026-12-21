@@ -64,6 +64,8 @@ VARFSEG struct segoff_s sercon_real_vga_handler;
 VARLOW u8 sercon_attr_last;
 VARLOW u8 sercon_col_last;
 VARLOW u8 sercon_row_last;
+// Set when a transmit deadline expired; cleared once THRE is seen again.
+VARLOW u8 sercon_tx_stalled;
 VARLOW u8 sercon_char;
 VARLOW u8 sercon_attr = 0x07;
 
@@ -83,18 +85,27 @@ static void sercon_putchar(u8 chr)
     if (lsr == 0xff)
         return;
     if (!(lsr & SER_LSR_THRE)) {
+        // A transmitter that missed one deadline is not waited on again
+        // for every following byte, which would stall POST for minutes.
+        // Drop output until it drains.
+        if (GET_LOW(sercon_tx_stalled))
+            return;
         // The timer ISR also flushes the console. Its own BIOS tick
         // counter cannot be relied upon to advance while it is running.
         u32 end = timer_calc(550); // about ten legacy PIT ticks
         do {
-            if (timer_check(end))
+            if (timer_check(end)) {
+                SET_LOW(sercon_tx_stalled, 1);
                 return;
+            }
             yield();
             lsr = inb(addr + SEROFF_LSR);
             if (lsr == 0xff)
                 return;
         } while (!(lsr & SER_LSR_THRE));
     }
+    if (GET_LOW(sercon_tx_stalled))
+        SET_LOW(sercon_tx_stalled, 0);
     if (!(inb(addr + SEROFF_LCR) & SER_LCR_DLAB))
         outb(chr, addr + SEROFF_DATA);
 }
@@ -539,6 +550,7 @@ void sercon_setup(void)
     }
 
     SET_IVT(0x10, FUNC16(entry_sercon));
+    SET_LOW(sercon_tx_stalled, 0);
     SET_LOW(sercon_port, addr);
     outb(0x03, addr + SEROFF_LCR); // 8N1
     outb(0x01, addr + 0x02);       // enable fifo
