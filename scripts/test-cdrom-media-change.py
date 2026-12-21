@@ -11,6 +11,11 @@ sense_fn = disk[disk.index("// Media changes seen on each CD drive"):
                 disk.index("// Perform read/write/verify using old-style")]
 ah49 = disk[disk.index("static void\ndisk_1349("):
             disk.index("static void\ndisk_134e01(")]
+eject = disk[disk.index("// IBM/MS eject media"):
+             disk.index("// IBM/MS extended seek")]
+capacity = disk[disk.index("// Report the capacity of the disc"):
+                disk.index("// IBM/MS get drive parameters")]
+assert "cdrom_edd_capacity(regs, drive_fl)" in disk
 access = disk[disk.index("extended_access(struct bregs"):
               disk.index("Hard Drive functions")]
 # The read path must consult the sense data for CD failures only.
@@ -25,6 +30,7 @@ stub = r"""
 typedef uint8_t u8;
 typedef uint16_t u16;
 typedef uint32_t u32;
+typedef uint64_t u64;
 #define VARLOW
 #define noinline
 #define BUILD_MAX_EXTDRIVE 16
@@ -33,6 +39,17 @@ typedef uint32_t u32;
 #define EXTSTART_CD 0xe0
 #define CMD_REQUEST_SENSE 0x21
 #define CMD_TEST_UNIT_READY 0x22
+#define CMD_READ_CAPACITY 0x23
+#define CMD_EJECT 0x24
+#define DISK_RET_ELOCKED 0xb1
+#define DISK_RET_ENOTREMOVABLE 0xb2
+#define DISK_RET_EEJECTFAILED 0xb5
+#define F_CF 1
+/* param_far points at offset 0; redirect each field into the test's edd. */
+#define SET_FARVAR(seg, field, val) do { typeof(field) v_ = (val); \
+    memcpy((char *)&edd + (uintptr_t)&(field), &v_, sizeof(v_)); } while (0)
+#define GET_FLATPTR(x) (x)
+#define be32_to_cpu(x) __builtin_bswap32(x)
 #define DISK_RET_SUCCESS 0x00
 #define DISK_RET_EPARAM 0x01
 #define DISK_RET_ECHANGED 0x06
@@ -43,7 +60,10 @@ typedef uint32_t u32;
 #define SET_LOW(v, x) ((v) = (x))
 #define GET_SEG(s) 0
 #define MAKE_FLATPTR(seg, p) ((void *)(p))
-struct drive_s { int unused; };
+struct drive_s { u16 blksize; };
+struct cdbres_read_capacity { u32 sectors; u32 blksize; } __attribute__((packed));
+struct int13dpt_s { u16 size, infos; u32 cylinders, heads, spt; uint64_t sector_count; u16 blksize; } __attribute__((packed));
+static struct int13dpt_s edd;
 struct disk_op_s { struct drive_s *drive_fl; int command; u16 count; void *buf_fl; };
 struct cdbres_request_sense {
     u8 errcode, segment, flags;
@@ -53,7 +73,15 @@ struct cdbres_request_sense {
     u8 asc, ascq;
     u32 reserved_0e;
 } __attribute__((packed));
-struct bregs { u8 dl, ah; int cf; };
+struct bregs { u8 dl, ah; int cf; uintptr_t si; u16 ds, flags; };
+static u8 CDRom_locks[16];
+static int veto;
+static void call16_int(int vector, struct bregs *br)
+{
+    assert(vector == 0x15 && br->ah == 0x52 && br->dl >= 0xe0);
+    br->ah = veto ? 0x86 : 0;
+    br->flags = veto ? F_CF : 0;
+}
 static void disk_ret(struct bregs *regs, u8 code)
 {
     regs->ah = code;
@@ -66,7 +94,18 @@ struct cond { u8 key, asc; };
 static struct cond queue[8];
 static unsigned head, tail, turs, senses;
 static int sense_fails;
-static u8 pending_key, pending_asc;
+static u8 pending_key, pending_asc, pending_ascq;
+static u32 disc = 1000;
+static unsigned ejects;
+static int eject_unit_attention;
+static u8 eject_key, eject_asc, eject_ascq;
+static int eject_fail(u8 key, u8 asc, u8 ascq)
+{
+    pending_key = key;
+    pending_asc = asc;
+    pending_ascq = ascq;
+    return DISK_RET_EBADTRACK;
+}
 static int send_disk_op(struct disk_op_s *op)
 {
     if (op->command == CMD_REQUEST_SENSE) {
@@ -77,7 +116,29 @@ static int send_disk_op(struct disk_op_s *op)
         assert(op->count == 1);
         s->flags = pending_key;
         s->asc = pending_asc;
-        pending_key = pending_asc = 0;
+        s->ascq = pending_ascq;
+        pending_key = pending_asc = pending_ascq = 0;
+        return 0;
+    }
+    if (op->command == CMD_READ_CAPACITY) {
+        assert(op->count == 1);
+        if (!disc)
+            return eject_fail(0x02, 0x3a, 0);
+        struct cdbres_read_capacity *c = op->buf_fl;
+        c->sectors = __builtin_bswap32(disc - 1);
+        c->blksize = __builtin_bswap32(2048);
+        return 0;
+    }
+    if (op->command == CMD_EJECT) {
+        assert(op->count == 0);
+        ejects++;
+        if (eject_unit_attention) {
+            eject_unit_attention = 0;
+            return eject_fail(0x06, 0x28, 0);
+        }
+        if (eject_key)
+            return eject_fail(eject_key, eject_asc, eject_ascq);
+        disc = 0;
         return 0;
     }
     assert(op->command == CMD_TEST_UNIT_READY && op->count == 0);
@@ -160,13 +221,73 @@ int main(void)
     head = tail = 0;
     assert(ah49() == DISK_RET_SUCCESS);
     assert(CDRom_changed[1] == 1);
+    CDRom_changed[0] = CDRom_changed[1] = 0;
+
+    // AH=48h: a readable disc reports its real capacity.
+    struct drive_s cdd = { 2048 };
+    struct bregs regs = { .dl = 0xe0 };
+    edd = (struct int13dpt_s){ .infos = 0x74, .sector_count = ~0ULL };
+    regs.si = 0;
+    cdrom_edd_capacity(&regs, &cdd);
+    assert(edd.infos == 0x34 && edd.sector_count == 1000);
+
+    // AH=46h refuses while the BIOS lock count is held.
+    CDRom_locks[0] = 1;
+    regs = (struct bregs){ .dl = 0xe0 };
+    disk_1346(&regs, &cdd);
+    assert(regs.ah == DISK_RET_ELOCKED && ejects == 0);
+    CDRom_locks[0] = 0;
+
+    // ... and when the drive itself holds the disc: real drives send
+    // 53h/02h, QEMU sends 53h/00h with NOT READY.
+    eject_key = 0x05; eject_asc = 0x53; eject_ascq = 0x02;
+    regs = (struct bregs){ .dl = 0xe0 };
+    disk_1346(&regs, &cdd);
+    assert(regs.ah == DISK_RET_ELOCKED && regs.cf);
+    eject_key = 0x02; eject_ascq = 0x00;
+    regs = (struct bregs){ .dl = 0xe0 };
+    disk_1346(&regs, &cdd);
+    assert(regs.ah == DISK_RET_ELOCKED);
+    // A mechanical failure is "eject failed", not "locked".
+    eject_key = 0x04;
+    regs = (struct bregs){ .dl = 0xe0 };
+    disk_1346(&regs, &cdd);
+    assert(regs.ah == DISK_RET_EEJECTFAILED);
+    eject_key = 0;
+
+    // The OS may veto the eject through INT 15h AH=52h.
+    veto = 1;
+    unsigned before_ejects = ejects;
+    regs = (struct bregs){ .dl = 0xe0 };
+    disk_1346(&regs, &cdd);
+    assert(regs.ah == DISK_RET_ELOCKED && ejects == before_ejects);
+    veto = 0;
+
+    // A pending unit attention is cleared and the eject retried once.
+    assert(ah49() == DISK_RET_SUCCESS);
+    eject_unit_attention = 1;
+    regs = (struct bregs){ .dl = 0xe0 };
+    disk_1346(&regs, &cdd);
+    assert(regs.ah == DISK_RET_SUCCESS && !regs.cf && disc == 0);
+    // The eject is a media change.
+    assert(ah49() == DISK_RET_ECHANGED);
+
+    // With no disc AH=48h keeps the generic answer.
+    edd = (struct int13dpt_s){ .infos = 0x74, .sector_count = ~0ULL };
+    cdrom_edd_capacity(&regs, &cdd);
+    assert(edd.infos == 0x74 && edd.sector_count == ~0ULL);
+
+    // Not removable: hard disks cannot be ejected.
+    regs = (struct bregs){ .dl = 0x80 };
+    disk_1346(&regs, &cdd);
+    assert(regs.ah == DISK_RET_ENOTREMOVABLE);
     return 0;
 }
 """
 with tempfile.TemporaryDirectory(prefix="seabios-cd-change-") as tmp:
     src = Path(tmp) / "test.c"
     exe = Path(tmp) / "test"
-    src.write_text(stub + sense_fn + ah49 + checks)
+    src.write_text(stub + sense_fn + ah49 + eject + capacity + checks)
     subprocess.run(["cc", "-std=gnu11", "-Wall", "-Wextra", "-Werror",
                     "-o", str(exe), str(src)], check=True)
     subprocess.run([str(exe)], check=True)

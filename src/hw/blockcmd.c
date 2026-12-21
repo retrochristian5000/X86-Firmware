@@ -168,6 +168,21 @@ scsi_fill_cmd(struct disk_op_s *op, void *cdbcmd, int maxcdb)
         // No data phase (op->count must be 0).
         memset(cdbcmd, 0, maxcdb);
         return 0;
+    case CMD_READ_CAPACITY:
+        // READ CAPACITY (10): one 8-byte block (op->count must be 1).
+        if (maxcdb < 10)
+            return -1;
+        memset(cdbcmd, 0, maxcdb);
+        ((u8 *)cdbcmd)[0] = CDB_CMD_READ_CAPACITY;
+        return sizeof(struct cdbres_read_capacity);
+    case CMD_EJECT:
+        // START STOP UNIT with LoEj=1, Start=0; no data phase.
+        if (maxcdb < 6)
+            return -1;
+        memset(cdbcmd, 0, maxcdb);
+        ((u8 *)cdbcmd)[0] = CDB_CMD_START_STOP_UNIT;
+        ((u8 *)cdbcmd)[4] = 0x02;
+        return 0;
     default:
         return -1;
     }
@@ -177,7 +192,8 @@ scsi_fill_cmd(struct disk_op_s *op, void *cdbcmd, int maxcdb)
 int
 scsi_is_read(struct disk_op_s *op)
 {
-    return op->command == CMD_READ || op->command == CMD_REQUEST_SENSE || (
+    return op->command == CMD_READ || op->command == CMD_REQUEST_SENSE
+        || op->command == CMD_READ_CAPACITY || (
         !MODESEGMENT && op->command == CMD_SCSI && op->blocksize);
 }
 

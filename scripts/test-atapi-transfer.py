@@ -254,6 +254,8 @@ typedef uint64_t u64;
 #define CMD_SCSI 0x20
 #define CMD_REQUEST_SENSE 0x21
 #define CMD_TEST_UNIT_READY 0x22
+#define CMD_READ_CAPACITY 0x23
+#define CMD_EJECT 0x24
 #define GET_FLATPTR(p) (p)
 #define cpu_to_be16(x) __builtin_bswap16(x)
 #define cpu_to_be32(x) __builtin_bswap32(x)
@@ -308,6 +310,21 @@ int main(void)
     for (unsigned i = 0; i < 12; i++)
         assert(packet[i] == 0);
     assert(packet[12] == 0xa5);
+    op.command = CMD_READ_CAPACITY;
+    op.count = 1;
+    memset(packet, 0xa5, sizeof(packet));
+    assert(scsi_fill_cmd(&op, packet, 12) == 8);
+    assert(packet[0] == CDB_CMD_READ_CAPACITY);
+    for (unsigned i = 1; i < 12; i++)
+        assert(packet[i] == 0);
+    assert(packet[12] == 0xa5);
+    op.command = CMD_EJECT;
+    op.count = 0;
+    memset(packet, 0xa5, sizeof(packet));
+    assert(scsi_fill_cmd(&op, packet, 12) == 0);
+    assert(packet[0] == CDB_CMD_START_STOP_UNIT && packet[4] == 0x02);
+    for (unsigned i = 1; i < 12; i++)
+        assert(i == 4 || packet[i] == 0);
     return 0;
 }
 """

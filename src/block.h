@@ -36,6 +36,8 @@ struct disk_op_s {
 // SCSI-style removable drives only; usable from 16-bit code, unlike CMD_SCSI.
 #define CMD_REQUEST_SENSE   0x21
 #define CMD_TEST_UNIT_READY 0x22
+#define CMD_READ_CAPACITY   0x23
+#define CMD_EJECT           0x24
 
 // Drivers that can register CD drives (ATA, AHCI and scsi_drive_setup users).
 #define CDROM_DRIVERS (CONFIG_ATA || CONFIG_AHCI || CONFIG_USB_MSC         \

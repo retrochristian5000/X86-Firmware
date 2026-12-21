@@ -62,6 +62,7 @@ struct cdbres_read_capacity_16 {
 #define CDB_CMD_TEST_UNIT_READY  0x00
 #define CDB_CMD_INQUIRY          0x12
 #define CDB_CMD_REQUEST_SENSE    0x03
+#define CDB_CMD_START_STOP_UNIT  0x1B
 
 struct cdb_request_sense {
     u8 command;

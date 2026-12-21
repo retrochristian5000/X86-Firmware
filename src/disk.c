@@ -7,6 +7,7 @@
 
 #include "biosvar.h" // SET_BDA
 #include "bregs.h" // struct bregs
+#include "byteorder.h" // be32_to_cpu
 #include "config.h" // CONFIG_*
 #include "hw/ata.h" // ATA_CB_DC
 #include "hw/blockcmd.h" // struct cdbres_request_sense
@@ -139,6 +140,12 @@ cdrom_sense_status(struct drive_s *drive_fl, u8 extdrive)
     dop.buf_fl = MAKE_FLATPTR(GET_SEG(SS), &sense);
     if (send_disk_op(&dop) || dop.count != 1)
         return 0;
+    // MEDIUM REMOVAL PREVENTED (53h/02h): the drive itself holds the disc.
+    // QEMU reports it as 53h/00h with NOT READY or ILLEGAL REQUEST; only a
+    // hardware error with 53h/00h is a mechanical eject failure.
+    if (sense.asc == 0x53
+        && (sense.ascq == 0x02 || (sense.flags & 0x0f) != 0x04))
+        return DISK_RET_ELOCKED;
     switch (sense.flags & 0x0f) {
     case 0x06:  // UNIT ATTENTION: medium changed or device reset
         SET_LOW(CDRom_changed[extdrive - EXTSTART_CD], 1);
@@ -673,9 +680,6 @@ disk_1346(struct bregs *regs, struct drive_s *drive_fl)
         return;
     }
 
-    // FIXME should handle 0x31 no media in device
-    // FIXME should handle 0xb5 valid request failed
-
     // Call removable media eject
     struct bregs br;
     memset(&br, 0, sizeof(br));
@@ -687,7 +691,37 @@ disk_1346(struct bregs *regs, struct drive_s *drive_fl)
         disk_ret(regs, DISK_RET_ELOCKED);
         return;
     }
-    disk_ret(regs, DISK_RET_SUCCESS);
+    if (!CDROM_DRIVERS) {
+        disk_ret(regs, DISK_RET_SUCCESS);
+        return;
+    }
+
+    // Open the tray.  A unit attention still pending from an earlier
+    // change fails the first attempt; reading its sense clears it.
+    int status = DISK_RET_EEJECTFAILED;
+    int tries;
+    for (tries = 0; tries < 2; tries++) {
+        struct disk_op_s dop;
+        memset(&dop, 0, sizeof(dop));
+        dop.drive_fl = drive_fl;
+        dop.command = CMD_EJECT;
+        if (!send_disk_op(&dop)) {
+            status = DISK_RET_SUCCESS;
+            SET_LOW(CDRom_changed[cdid], 1);
+            break;
+        }
+        int sense_status = cdrom_sense_status(drive_fl, regs->dl);
+        if (sense_status == DISK_RET_ELOCKED
+            || sense_status == DISK_RET_ENOMEDIA) {
+            status = sense_status;
+            break;
+        }
+        // Anything else but a pending unit attention is a failed eject.
+        status = DISK_RET_EEJECTFAILED;
+        if (sense_status != DISK_RET_ECHANGED)
+            break;
+    }
+    disk_ret(regs, status);
 }
 
 // IBM/MS extended seek
@@ -697,11 +731,41 @@ disk_1347(struct bregs *regs, struct drive_s *drive_fl)
     extended_access(regs, drive_fl, CMD_SEEK);
 }
 
+// Report the capacity of the disc in a CD drive.  Without a readable
+// disc the generic "maximum values" answer from fill_edd() stands.
+static void noinline
+cdrom_edd_capacity(struct bregs *regs, struct drive_s *drive_fl)
+{
+    struct cdbres_read_capacity cap;
+    memset(&cap, 0, sizeof(cap));
+    struct disk_op_s dop;
+    memset(&dop, 0, sizeof(dop));
+    dop.drive_fl = drive_fl;
+    dop.command = CMD_READ_CAPACITY;
+    dop.count = 1;
+    dop.buf_fl = MAKE_FLATPTR(GET_SEG(SS), &cap);
+    if (send_disk_op(&dop) || dop.count != 1) {
+        // Collect the sense so a pending change is reported by AH=49h.
+        cdrom_sense_status(drive_fl, regs->dl);
+        return;
+    }
+    u32 last = be32_to_cpu(cap.sectors);
+    if (be32_to_cpu(cap.blksize) != GET_FLATPTR(drive_fl->blksize)
+        || last == 0xffffffff)
+        return;
+    struct int13dpt_s *param_far = (void*)(regs->si+0);
+    // 0x34 = removable, media change, lockable; capacity is current.
+    SET_FARVAR(regs->ds, param_far->infos, 0x34);
+    SET_FARVAR(regs->ds, param_far->sector_count, (u64)last + 1);
+}
+
 // IBM/MS get drive parameters
 static void
 disk_1348(struct bregs *regs, struct drive_s *drive_fl)
 {
     int ret = fill_edd(SEGOFF(regs->ds, regs->si), drive_fl);
+    if (CDROM_DRIVERS && ret == DISK_RET_SUCCESS && regs->dl >= EXTSTART_CD)
+        cdrom_edd_capacity(regs, drive_fl);
     disk_ret(regs, ret);
 }
 
