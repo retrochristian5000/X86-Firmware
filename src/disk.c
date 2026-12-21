@@ -496,7 +496,9 @@ disk_1316(struct bregs *regs, struct drive_s *drive_fl)
         return;
     }
 
-    struct disk_op_s dop = { };
+    // memset() rather than "= { }": %es was just loaded for GET_FLATPTR.
+    struct disk_op_s dop;
+    memset(&dop, 0, sizeof(dop));
     dop.drive_fl = drive_fl;
     dop.command = CMD_MEDIACHANGE;
     int status = send_disk_op(&dop);

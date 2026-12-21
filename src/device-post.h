@@ -4,6 +4,7 @@
 
 #include "bregs.h"
 #include "stacks.h"
+#include "string.h" // memset
 
 #define BIOS_POST_DISK     0x00
 #define BIOS_POST_DISKETTE 0x01
@@ -14,7 +15,10 @@
 static inline void
 bios_device_post(u8 type)
 {
-    struct bregs br = { };
+    // Not "= { }": GCC clears that with "rep stosb" through %es, which
+    // still holds the BDA segment from the interrupt handler.
+    struct bregs br;
+    memset(&br, 0, sizeof(br));
     br.ah = 0x91;
     br.al = type;
     call16_int(0x15, &br);

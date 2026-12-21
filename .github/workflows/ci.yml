@@ -128,6 +128,9 @@ jobs:
       - name: Verify a stalled serial console cannot stall POST
         run: python3 scripts/test-sercon-stall.py
 
+      - name: Verify segmented code cannot use %es for compiler block clears
+        run: python3 scripts/test-checksegstrings.py
+
       - name: Verify Phoenix-compatible Y2K calendar and RTC date services
         run: python3 scripts/test-phoenix-y2k.py
 

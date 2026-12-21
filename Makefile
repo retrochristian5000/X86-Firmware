@@ -236,6 +236,13 @@ $(Q)printf '$(foreach i,$2,#include "$i"\n)' > $3.tmp.c
 $(Q)$(CC) -I. $1 $(CFLAGSWHOLE) -c $3.tmp.c -o $3
 endef
 
+# Same whole program, as assembly, for checks on compiler-generated code.
+define whole-compile-asm
+@echo "  Compiling whole program $3"
+$(Q)printf '$(foreach i,$2,#include "$i"\n)' > $3.tmp.c
+$(Q)$(CC) -I. $1 $(CFLAGSWHOLE) -S $3.tmp.c -o $3
+endef
+
 %.noexec.o: %.o scripts/ldnoexec.py
 	@echo "  Stripping $@"
 	$(Q)$(STRIP) $< -o $<.strip.o
@@ -306,6 +313,15 @@ $(OUT)asm-offsets.h: $(OUT)src/asm-offsets.s
 $(OUT)ccode16.o: $(OUT)autoconf.h $(OUT)bios-cpu.profile $(patsubst %.c, $(OUT)src/%.o,$(SRC16)) ; $(call whole-compile, $(CFLAGS16), $(addprefix src/, $(SRC16)),$@)
 
 $(OUT)code32seg.o: $(OUT)autoconf.h $(OUT)bios-cpu.profile $(patsubst %.c, $(OUT)src/%.o,$(SRC32SEG)) ; $(call whole-compile, $(CFLAGS32SEG), $(addprefix src/, $(SRC32SEG)),$@)
+
+$(OUT)ccode16.s: $(OUT)ccode16.o ; $(call whole-compile-asm, $(CFLAGS16), $(addprefix src/, $(SRC16)),$@)
+
+$(OUT)ccode32seg.s: $(OUT)code32seg.o ; $(call whole-compile-asm, $(CFLAGS32SEG), $(addprefix src/, $(SRC32SEG)),$@)
+
+$(OUT)segstrings.check: $(OUT)ccode16.s $(OUT)ccode32seg.s scripts/checksegstrings.py
+	@echo "  Checking segmented code for %es string operations"
+	$(Q)$(PYTHON) ./scripts/checksegstrings.py $(OUT)ccode16.s $(OUT)ccode32seg.s
+	$(Q)touch $@
 
 # Track the selected flat compiler flags independently of the linker profile.
 $(OUT)rom-flat-cflags.profile: FORCE
@@ -400,7 +416,7 @@ $(OUT)rom.o: $(OUT)rom16.noexec.o $(OUT)rom32seg.noexec.o $(OUT)code32flat.o $(R
 
 # Revalidate when any ROM checker dependency changes. Remove old outputs
 # before extraction so a failed conversion cannot reuse a previous payload.
-$(OUT)bios.bin.prep: $(OUT)rom.o scripts/checkrom.py scripts/layoutrom.py scripts/layoutprofiles.py scripts/buildrom.py $(OUT)autoconf.h
+$(OUT)bios.bin.prep: $(OUT)rom.o $(OUT)segstrings.check scripts/checkrom.py scripts/layoutrom.py scripts/layoutprofiles.py scripts/buildrom.py $(OUT)autoconf.h
 	@echo "  Prepping $@"
 	$(Q)rm -f $@ $(OUT)bios.bin.raw $<.objdump $(OUT)bios.bin $(OUT)Csm16.bin $(OUT)bios.bin.elf
 	$(Q)$(OBJDUMP) -thr $< > $<.objdump

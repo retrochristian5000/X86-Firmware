@@ -191,6 +191,11 @@ There are three low-level memory access macros:
 
 * GET_FARVAR / SET_FARVAR : Assigns the extra segment (%es) to the
   given segment id and then performs the given memory access via %es.
+  Because %es is left changed, segmented code must not let the compiler
+  emit block clears or copies, which use string instructions through
+  %es: zero a structure with memset() rather than "= { }", and copy
+  with memcpy_far(). The build rejects compiler-generated string
+  instructions in segmented code (scripts/checksegstrings.py).
 
 * GET_FLATPTR / SET_FLATPTR : These macros take a 32bit pointer,
   construct a segment/offset pair valid in real mode, and then perform

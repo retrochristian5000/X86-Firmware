@@ -17,6 +17,7 @@ defines = "\n".join(line for line in (block + "\n" + status).splitlines()
 stub = r"""
 #include <assert.h>
 #include <stdint.h>
+#include <string.h>
 typedef uint8_t u8;
 #define EXTSTART_HD 0x80
 #define FLOPPY_DIR_DSKCHG 0x80

@@ -124,26 +124,26 @@ mpt_scsi_cmd(u32 iobase, struct disk_op_s *op,
     struct scsi_req {
         MptSCSIIORequest_t      scsi_io;
         MptSGEntrySimple32_t    sge;
-    } __attribute__((packed, aligned(4))) req = {
-        .scsi_io = {
-            .TargetID = target,
-            .Bus = 0,
-            .Function = MPT_MESSAGE_HDR_FUNCTION_SCSI_IO_REQUEST,
-            .CDBLength = 16,
-            .SenseBufferLength = 18,
-            .MessageContext = end & 0x7fffffff,
-            .DataLength = op->count * blocksize,
-            .SenseBufferLowAddr = (u32)MAKE_FLATPTR(GET_SEG(SS), &sense_buf[0]),
-        },
-        .sge = {
-            /* end of list, simple entry, end of buffer, last element */
-            .FlagsLength = (op->count * blocksize) | 0xD1000000,
-            .DataBufferAddressLow = (u32)op->buf_fl,
-        }
-    };
+    } __attribute__((packed, aligned(4))) req;
+    // In 16-bit mode an initializer or memcpy() becomes a string
+    // instruction through %es, which does not address the stack here.
+    memset(&req, 0, sizeof(req));
+    req.scsi_io.TargetID = target;
+    req.scsi_io.Bus = 0;
+    req.scsi_io.Function = MPT_MESSAGE_HDR_FUNCTION_SCSI_IO_REQUEST;
+    req.scsi_io.CDBLength = 16;
+    req.scsi_io.SenseBufferLength = 18;
+    req.scsi_io.MessageContext = end & 0x7fffffff;
+    req.scsi_io.DataLength = op->count * blocksize;
+    req.scsi_io.SenseBufferLowAddr =
+        (u32)MAKE_FLATPTR(GET_SEG(SS), &sense_buf[0]);
+    /* end of list, simple entry, end of buffer, last element */
+    req.sge.FlagsLength = (op->count * blocksize) | 0xD1000000;
+    req.sge.DataBufferAddressLow = (u32)op->buf_fl;
 
     req.scsi_io.LUN[1] = lun;
-    memcpy(req.scsi_io.CDB, cdb, 16);
+    memcpy_fl(MAKE_FLATPTR(GET_SEG(SS), req.scsi_io.CDB),
+              MAKE_FLATPTR(GET_SEG(SS), cdb), 16);
     if (blocksize) {
         if (scsi_is_read(op)) {
             req.scsi_io.Control = 2 << 24;
