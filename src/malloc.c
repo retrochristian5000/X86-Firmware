@@ -532,9 +532,12 @@ malloc_init(void)
         }
     }
 
-    // Initialize low-memory region
+    // Initialize low-memory region; zero-initialized variables have no
+    // copy in the ROM image.
     memmove(VSYMBOL(final_varlow_start), VSYMBOL(varlow_start)
             , SYMBOL(varlow_end) - SYMBOL(varlow_start));
+    memset(VSYMBOL(final_varlowzero_start), 0
+           , SYMBOL(final_varlowzero_end) - SYMBOL(final_varlowzero_start));
     if (CONFIG_MALLOC_UPPERMEMORY) {
         alloc_add(&ZoneLow, SYMBOL(zonelow_base) + OPROM_HEADER_RESERVE
                   , SYMBOL(final_varlow_start));

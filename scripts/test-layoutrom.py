@@ -46,6 +46,38 @@ class LinkerScriptTests(unittest.TestCase):
         self.assertIn('. = ABSOLUTE(0x1234) ;', script)
 
 
+class LowMemoryZeroFillTests(unittest.TestCase):
+    def section(self, size, fileoff, relocs=()):
+        section = layoutrom.Section()
+        section.name = '.data.varlow.test'
+        section.size = size
+        section.fileoff = fileoff
+        section.relocs = list(relocs)
+        return section
+
+    def test_only_unrelocated_zero_data_skips_the_rom_image(self):
+        objdata = bytes(8) + b'\x07' + bytes(7)
+        self.assertTrue(layoutrom.isZeroFilled(self.section(8, 0), objdata))
+        # Initialized, relocated, truncated and empty data keep a ROM copy.
+        self.assertFalse(layoutrom.isZeroFilled(self.section(8, 8), objdata))
+        self.assertFalse(layoutrom.isZeroFilled(
+            self.section(8, 0, relocs=[object()]), objdata))
+        self.assertFalse(layoutrom.isZeroFilled(self.section(8, 12), objdata))
+        self.assertFalse(layoutrom.isZeroFilled(self.section(0, 0), objdata))
+
+    def test_zero_filled_sections_are_not_linked_into_the_image(self):
+        copied = StubSection('.data.varlow.copied', 0xe1000, 0x1000,
+                             fileid='32flat')
+        cleared = StubSection('.data.varlow.cleared', 0xe1010, 0x1010,
+                              fileid='32flat')
+        cleared.zerofill = True
+
+        script = layoutrom.outRelSections([copied, cleared])
+
+        self.assertIn('.data.varlow.copied', script)
+        self.assertNotIn('.data.varlow.cleared', script)
+
+
 class SectionPlacementTests(unittest.TestCase):
     def test_fixed_gap_records_aligned_location(self):
         first = StubSection('.fixedaddr.ff00', None, None, '16', size=3)

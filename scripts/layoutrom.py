@@ -298,8 +298,12 @@ def doLayout(sections, config, genreloc, profile=None):
     li.zonefseg_end = zonefseg_end
     li.final_readonly_start = final_readonly_start
 
-    # Determine "low memory" data positions
+    # Determine "low memory" data positions. Variables that start as zero
+    # need no ROM bytes: they follow the copied ones in low memory and
+    # malloc_preinit() clears them.
     sections32low = getSectionsCategory(sections, '32low')
+    sections32lowcopy = [s for s in sections32low if not s.zerofill]
+    sections32lowzero = [s for s in sections32low if s.zerofill]
     sec32low_end = sec32init_start
     if config.get('CONFIG_MALLOC_UPPERMEMORY'):
         final_sec32low_end = final_readonly_start
@@ -308,13 +312,28 @@ def doLayout(sections, config, genreloc, profile=None):
     else:
         final_sec32low_end = BUILD_LOWRAM_END
         zonelow_base = final_sec32low_end - 64*1024
-    relocdelta = final_sec32low_end - sec32low_end
+    zeroalign = max([16] + [s.align for s in sections32lowzero])
+    zerosize = 0
+    for section in sections32lowzero:
+        zerosize = alignpos(zerosize, section.align) + section.size
+    final_zero_start = aligndown(final_sec32low_end - zerosize, zeroalign)
+    # The copied sections keep their image alignment in low memory.
+    relocdelta = aligndown(final_zero_start - sec32low_end, 16)
     li.sec32low_start, sec32low_align = setSectionsStart(
-        sections32low, sec32low_end, 16
+        sections32lowcopy, sec32low_end, 16
         , segoffset=zonelow_base - relocdelta)
+    curaddr = final_zero_start
+    for section in sections32lowzero:
+        curaddr = alignpos(curaddr, section.align)
+        # Symbols are exported as finalloc plus the copy delta.
+        section.finalloc = curaddr - relocdelta
+        section.finalsegloc = curaddr - zonelow_base
+        curaddr += section.size
     li.sec32low_end = sec32low_end
     li.zonelow_base = zonelow_base
     li.final_sec32low_start = li.sec32low_start + relocdelta
+    li.final_varlowzero_start = final_zero_start
+    li.final_varlowzero_end = curaddr
 
     # Print statistics
     size16 = BUILD_BIOS_ADDR + BUILD_BIOS_SIZE - sec16_start
@@ -328,7 +347,8 @@ def doLayout(sections, config, genreloc, profile=None):
     print("32bit segmented size: %d" % size32seg)
     print("32bit flat size:      %d" % (size32flat + size32textfseg))
     print("32bit flat init size: %d" % size32init)
-    print("Lowmem size:          %d" % sizelow)
+    print("Lowmem size:          %d (+%d cleared at POST)"
+          % (sizelow, li.final_varlowzero_end - li.final_varlowzero_start))
     print("f-segment var size:   %d" % size32fseg)
     return li
 
@@ -538,7 +558,8 @@ def outSections(sections, useseg=0):
 # Write LD script includes for the given sections using fixed locations
 def outRelSections(sections, useseg=0):
     sections = [(section.finalloc, section) for section in sections
-                if section.finalloc is not None]
+                if section.finalloc is not None
+                and not getattr(section, 'zerofill', False)]
     sections.sort(key=operator.itemgetter(0))
     out = ""
     for addr, section in sections:
@@ -644,6 +665,8 @@ def writeLinkerScripts(li, out16, out32seg, out32flat):
     zonefseg_end = 0x%x ;
     zonelow_base = 0x%x ;
     final_varlow_start = 0x%x ;
+    final_varlowzero_start = 0x%x ;
+    final_varlowzero_end = 0x%x ;
     final_readonly_start = 0x%x ;
     varlow_start = 0x%x ;
     varlow_end = 0x%x ;
@@ -662,6 +685,8 @@ def writeLinkerScripts(li, out16, out32seg, out32flat):
        li.zonefseg_end,
        li.zonelow_base,
        li.final_sec32low_start,
+       li.final_varlowzero_start,
+       li.final_varlowzero_end,
        li.final_readonly_start,
        li.sec32low_start,
        li.sec32low_end,
@@ -762,10 +787,20 @@ def checkKeep(reloc, section, symbols, chain):
 class Section:
     name = size = alignment = fileid = relocs = None
     finalloc = finalsegloc = category = None
+    fileoff = None
+    zerofill = False
 class Reloc:
     offset = type = symbolname = symbol = None
 class Symbol:
     name = offset = section = None
+
+# A variable needs no ROM bytes if it starts as zero: no relocations and
+# no non-zero data in the object file.
+def isZeroFilled(section, objdata):
+    if section.relocs or not section.size:
+        return False
+    data = objdata[section.fileoff:section.fileoff + section.size]
+    return len(data) == section.size and not any(data)
 
 # Read in output from objdump
 def parseObjDump(file, fileid):
@@ -804,6 +839,7 @@ def parseObjDump(file, fileid):
                 section.size = int(size, 16)
                 section.align = 2**int(align[3:])
                 section.fileid = fileid
+                section.fileoff = int(fileoff, 16)
                 section.relocs = []
                 sections.append(section)
                 sectionmap[name] = section
@@ -879,6 +915,8 @@ def main():
     info16 = parseObjDump(infile16, '16')
     info32seg = parseObjDump(infile32seg, '32seg')
     info32flat = parseObjDump(infile32flat, '32flat')
+    # The objdump listing sits next to the object it describes.
+    objdata32flat = open(in32flat[:-len('.objdump')], 'rb').read()
 
     # Read kconfig config file
     config = scanconfig(cfgfile)
@@ -918,6 +956,7 @@ def main():
     for section in sections:
         if section.name.startswith('.data.varlow.'):
             section.category = '32low'
+            section.zerofill = isZeroFilled(section, objdata32flat)
         elif section.name.startswith('.data.varfseg.'):
             section.category = '32fseg'
         elif section.name.startswith('.text.32fseg.'):
