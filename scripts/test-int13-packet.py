@@ -25,6 +25,7 @@ typedef uint64_t u64;
 #define CMD_VERIFY 4
 #define CMD_SEEK 7
 #define EXTSTART_CD 0xe0
+#define CDROM_DRIVERS 1
 #define DISK_RET_ECHANGED 0x06
 struct segoff_s {
     union { struct { u16 offset, seg; }; u32 segoff; };

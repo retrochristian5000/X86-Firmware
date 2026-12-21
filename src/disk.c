@@ -266,7 +266,8 @@ extended_access(struct bregs *regs, struct drive_s *drive_fl, u16 command)
 
     // Report media changes and missing media instead of a generic error;
     // reading the sense also lets the next command succeed.
-    if (status && status != DISK_RET_EPARAM && regs->dl >= EXTSTART_CD) {
+    if (CDROM_DRIVERS && status && status != DISK_RET_EPARAM
+        && regs->dl >= EXTSTART_CD) {
         int sense_status = cdrom_sense_status(drive_fl, regs->dl);
         if (sense_status)
             status = sense_status;
@@ -711,6 +712,11 @@ disk_1349(struct bregs *regs, struct drive_s *drive_fl)
     if (regs->dl < EXTSTART_CD) {
         // Always success for HD
         disk_ret(regs, DISK_RET_SUCCESS);
+        return;
+    }
+    if (!CDROM_DRIVERS) {
+        // No CD driver is configured, so no CD drive can be present.
+        disk_ret(regs, DISK_RET_EPARAM);
         return;
     }
     // Report a change seen since the last call, or ask the drive now.

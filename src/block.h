@@ -37,6 +37,12 @@ struct disk_op_s {
 #define CMD_REQUEST_SENSE   0x21
 #define CMD_TEST_UNIT_READY 0x22
 
+// Drivers that can register CD drives (ATA, AHCI and scsi_drive_setup users).
+#define CDROM_DRIVERS (CONFIG_ATA || CONFIG_AHCI || CONFIG_USB_MSC         \
+                       || CONFIG_USB_UAS || CONFIG_VIRTIO_SCSI || CONFIG_PVSCSI \
+                       || CONFIG_ESP_SCSI || CONFIG_LSI_SCSI || CONFIG_MEGASAS  \
+                       || CONFIG_MPT_SCSI)
+
 
 /****************************************************************
  * Global storage

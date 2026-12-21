@@ -28,11 +28,13 @@ typedef uint32_t u32;
 #define VARLOW
 #define noinline
 #define BUILD_MAX_EXTDRIVE 16
+#define CDROM_DRIVERS 1
 #define EXTSTART_HD 0x80
 #define EXTSTART_CD 0xe0
 #define CMD_REQUEST_SENSE 0x21
 #define CMD_TEST_UNIT_READY 0x22
 #define DISK_RET_SUCCESS 0x00
+#define DISK_RET_EPARAM 0x01
 #define DISK_RET_ECHANGED 0x06
 #define DISK_RET_EBADTRACK 0x0c
 #define DISK_RET_ENOMEDIA 0x31
