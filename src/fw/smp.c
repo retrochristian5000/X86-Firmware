@@ -7,6 +7,7 @@
 
 #include "config.h" // CONFIG_*
 #include "hw/rtc.h" // CMOS_BIOS_SMP_COUNT
+#include "malloc.h" // malloc_high
 #include "output.h" // dprintf
 #include "romfile.h" // romfile_loadint
 #include "stacks.h" // yield
@@ -26,20 +27,25 @@
 
 // Up to 40 non-overlapping variable MTRR pairs, 15 other MTRR
 // writes, and one feature-control write. Preserve ordering and repeats.
-static struct { u32 index; u64 val; } smp_msr[96];
+#define SMP_MSR_MAX 96
+// Allocated at the first write rather than stored as zeros in the ROM
+// image; reserved high memory keeps it for AP startup and S3 resume.
+static struct smp_msr_s { u32 index; u64 val; } *smp_msr;
 static u32 smp_msr_count;
 
 int
 smp_msr_available(u32 count)
 {
-    return count <= ARRAY_SIZE(smp_msr) - smp_msr_count;
+    return count <= SMP_MSR_MAX - smp_msr_count;
 }
 
 void
 wrmsr_smp(u32 index, u64 val)
 {
+    if (!smp_msr)
+        smp_msr = malloc_high(sizeof(*smp_msr) * SMP_MSR_MAX);
     // Never apply a write to the BSP that cannot be replayed.
-    if (!smp_msr_available(1)) {
+    if (!smp_msr || !smp_msr_available(1)) {
         warn_noalloc();
         return;
     }

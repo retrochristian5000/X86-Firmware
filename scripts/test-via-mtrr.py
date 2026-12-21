@@ -9,7 +9,7 @@ root = Path(__file__).resolve().parents[1]
 source = (root / "src/fw/mtrr.c").read_text()
 body = source[source.index("#define MSR_MTRRcap"):]
 smp = (root / "src/fw/smp.c").read_text()
-replay = smp[smp.index("static struct { u32 index; u64 val; } smp_msr"):
+replay = smp[smp.index("#define SMP_MSR_MAX"):
              smp.index("u32 MaxCountCPUs;")]
 stub = r"""
 #include <assert.h>
@@ -29,6 +29,16 @@ static u32 vendor, signature, max_extended, width, features, cap;
 static unsigned writes, warnings;
 static u64 msrs[0x300], bsp[0x300];
 static void warn_noalloc(void) { warnings++; }
+static unsigned allocs, fail_alloc;
+static void *malloc_high(u32 size)
+{
+    static u8 heap[96 * 16] __attribute__((aligned(8)));
+    assert(size <= sizeof(heap));
+    if (fail_alloc)
+        return NULL;
+    allocs++;
+    return heap;
+}
 static void cpuid(u32 index, u32 *a, u32 *b, u32 *c, u32 *d)
 {
     *a = *b = *c = *d = 0;
@@ -95,6 +105,11 @@ static void check(u32 v, u32 sig, u32 ext, u32 bits, u32 expected)
 }
 int main(void)
 {
+    // Without replay storage the BSP must not be written either.
+    fail_alloc = 1;
+    wrmsr_smp(0x3a, 1);
+    assert(!writes && warnings == 1 && !smp_msr && !smp_msr_count);
+    fail_alloc = 0;
     cap = 0x108;
     features = CPUID_MTRR | CPUID_MSR;
     check(1, 0x660, 0x80000005u, 0, 32); // Samuel
@@ -134,6 +149,8 @@ int main(void)
     writes = warnings = 0;
     mtrr_setup();
     assert(!writes && warnings == 1 && smp_msr_count == 64);
+    // The table is allocated once and then reused.
+    assert(allocs == 1);
     return 0;
 }
 """
