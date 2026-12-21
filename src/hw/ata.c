@@ -732,6 +732,10 @@ atapi_read_phases(struct disk_op_s *op, int blocksize, u16 limit,
     u32 remaining = (u32)op->count * blocksize;
     u8 *buf_fl = op->buf_fl;
     u32 transferred = 0;
+    // Fixed-format sense through ASC/ASCQ is 14 bytes; devices may stop
+    // there even when 18 were requested.  Everything else must complete.
+    u32 required = op->command == CMD_REQUEST_SENSE && remaining > 14
+        ? 14 : remaining;
 
     for (;;) {
         int status = pause_await_not_bsy(iobase1, iobase2);
@@ -747,7 +751,8 @@ atapi_read_phases(struct disk_op_s *op, int blocksize, u16 limit,
 
         u8 reason = inb(iobase1 + ATA_CB_SC) & ATAPI_REASON_MASK;
         if (!(status & ATA_CB_STAT_DRQ)) {
-            if (!remaining && reason == (ATA_CB_SC_P_IO | ATA_CB_SC_P_CD))
+            if (transferred >= required
+                && reason == (ATA_CB_SC_P_IO | ATA_CB_SC_P_CD))
                 return 0;
             break;
         }

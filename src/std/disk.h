@@ -11,6 +11,7 @@
 #define DISK_RET_ECHANGED      0x06
 #define DISK_RET_EBOUNDARY     0x09
 #define DISK_RET_EBADTRACK     0x0c
+#define DISK_RET_ENOMEDIA      0x31
 #define DISK_RET_ECONTROLLER   0x20
 #define DISK_RET_ETIMEOUT      0x80
 #define DISK_RET_ENOTLOCKED    0xb0

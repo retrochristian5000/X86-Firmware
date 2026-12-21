@@ -96,7 +96,10 @@ typedef uint32_t u32;
 #define dprintf(...) ((void)0)
 #define SET_FLATPTR(p, v) ((p) = (v))
 """ + regs + r"""
-struct disk_op_s { u16 count; void *buf_fl; };
+#define CMD_READ 0x02
+#define CMD_REQUEST_SENSE 0x21
+struct disk_op_s { u16 count; void *buf_fl; int command; };
+static int command = CMD_READ;
 struct phase { int status, reason; u16 bytes; };
 static struct phase phases[5];
 static unsigned next, active, calls, moved;
@@ -154,7 +157,7 @@ static void check(int blocksize, u16 count, u16 limit, int result,
                   unsigned expected_count, unsigned expected_moved,
                   unsigned expected_phases)
 {
-    struct disk_op_s op = { count, buffer };
+    struct disk_op_s op = { count, buffer, command };
     next = active = calls = moved = 0;
     memset(buffer, 0, sizeof(buffer));
     assert(atapi_read_phases(&op, blocksize, limit, 0, 0) == result);
@@ -197,6 +200,23 @@ int main(void)
     check(2048, 1, 2048, -1, 0, 0, 1);
     phases[0] = (struct phase){ ATA_CB_STAT_RDY, 1, 0 };
     check(0, 0, 0, -1, 0, 0, 1);
+
+    // REQUEST SENSE may end after the 14 bytes through ASC/ASCQ.
+    command = CMD_REQUEST_SENSE;
+    phases[0] = data(18);
+    phases[1] = done;
+    check(18, 1, 18, 0, 1, 18, 2);
+    phases[0] = data(14);
+    phases[1] = done;
+    check(18, 1, 18, 0, 1, 14, 2);
+    phases[0] = data(12);
+    phases[1] = done;
+    check(18, 1, 18, -1, 0, 12, 2);
+    // Ordinary reads must still deliver every byte.
+    command = CMD_READ;
+    phases[0] = data(14);
+    phases[1] = done;
+    check(18, 1, 18, -1, 0, 14, 2);
     return 0;
 }
 """
@@ -232,6 +252,8 @@ typedef uint64_t u64;
 #define CMD_READ 2
 #define CMD_WRITE 3
 #define CMD_SCSI 0x20
+#define CMD_REQUEST_SENSE 0x21
+#define CMD_TEST_UNIT_READY 0x22
 #define GET_FLATPTR(p) (p)
 #define cpu_to_be16(x) __builtin_bswap16(x)
 #define cpu_to_be32(x) __builtin_bswap32(x)
@@ -266,6 +288,26 @@ int main(void)
         assert(packet[i] == 0xa5);
     assert(scsi_fill_cmd(&op, packet, 16) == 2048);
     assert(packet[0] == CDB_CMD_READ_16);
+
+    // REQUEST SENSE and TEST UNIT READY are built in every mode and fit
+    // a 12-byte ATAPI packet without touching bytes beyond it.
+    op.command = CMD_REQUEST_SENSE;
+    op.count = 1;
+    memset(packet, 0xa5, sizeof(packet));
+    assert(scsi_fill_cmd(&op, packet, 12) == 18);
+    assert(packet[0] == CDB_CMD_REQUEST_SENSE && packet[4] == 18);
+    for (unsigned i = 1; i < 12; i++)
+        assert(i == 4 || packet[i] == 0);
+    for (unsigned i = 12; i < 16; i++)
+        assert(packet[i] == 0xa5);
+    assert(scsi_fill_cmd(&op, packet, 5) == -1);
+    op.command = CMD_TEST_UNIT_READY;
+    op.count = 0;
+    memset(packet, 0xa5, sizeof(packet));
+    assert(scsi_fill_cmd(&op, packet, 12) == 0);
+    for (unsigned i = 0; i < 12; i++)
+        assert(packet[i] == 0);
+    assert(packet[12] == 0xa5);
     return 0;
 }
 """

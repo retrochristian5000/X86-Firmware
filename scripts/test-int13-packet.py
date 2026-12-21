@@ -24,6 +24,8 @@ typedef uint64_t u64;
 #define CMD_WRITE 3
 #define CMD_VERIFY 4
 #define CMD_SEEK 7
+#define EXTSTART_CD 0xe0
+#define DISK_RET_ECHANGED 0x06
 struct segoff_s {
     union { struct { u16 offset, seg; }; u32 segoff; };
 };
@@ -33,7 +35,7 @@ struct __attribute__((packed)) int13ext_s {
     struct segoff_s data;
     u64 lba;
 };
-struct bregs { u16 si, ds; int status; };
+struct bregs { u16 si, ds; u8 dl; int status; };
 struct drive_s { u64 sectors; };
 struct disk_op_s {
     u64 lba; u16 command, count;
@@ -62,6 +64,15 @@ static int legacy_buffer_fits(u16 offset, u32 size)
 {
     return size <= 0x10000u - offset;
 }
+static unsigned senses;
+static int sense_result;
+static int cdrom_sense_status(struct drive_s *drive, u8 extdrive)
+{
+    (void)drive;
+    assert(extdrive >= EXTSTART_CD);
+    senses++;
+    return sense_result;
+}
 static int send_disk_op(struct disk_op_s *op)
 {
     calls++;
@@ -72,11 +83,12 @@ static int send_disk_op(struct disk_op_s *op)
     return backend_status;
 }
 """ + disk[start:end] + r"""
+static u8 drive_number = 0x80;
 static void run(u16 si, u8 size, u8 reserved, u64 lba, u16 count,
                 u32 data, int command, int want_status,
                 u16 want_count, unsigned want_calls)
 {
-    struct bregs regs = { .si = si, .status = -1 };
+    struct bregs regs = { .si = si, .dl = drive_number, .status = -1 };
     struct drive_s drive = { .sectors = capacity };
     expected_lba = lba;
     packet_offset = si;
@@ -132,6 +144,19 @@ int main(void)
     backend_count = 1;
     backend_status = 0x20;
     run(0x100, 16, 0, 0, 2, 0x1000, CMD_READ, 0x20, 1, 1);
+    assert(senses == 0);
+    /* A failed CD transfer reports what the drive's sense data says. */
+    drive_number = EXTSTART_CD;
+    sense_result = DISK_RET_ECHANGED;
+    run(0x100, 16, 0, 0, 2, 0x1000, CMD_READ, DISK_RET_ECHANGED, 1, 1);
+    assert(senses == 1);
+    sense_result = 0;
+    run(0x100, 16, 0, 0, 2, 0x1000, CMD_READ, 0x20, 1, 1);
+    /* Parameter errors are the caller's, so the drive is not asked. */
+    run(0x100, 16, 0, 0, 128, 0x1000, CMD_READ, 1, 0, 0);
+    backend_status = 0;
+    run(0x100, 16, 0, 0, 2, 0x1000, CMD_READ, 0, 1, 1);
+    assert(senses == 2);
     return 0;
 }
 """

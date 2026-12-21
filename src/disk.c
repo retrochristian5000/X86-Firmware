@@ -9,6 +9,7 @@
 #include "bregs.h" // struct bregs
 #include "config.h" // CONFIG_*
 #include "hw/ata.h" // ATA_CB_DC
+#include "hw/blockcmd.h" // struct cdbres_request_sense
 #include "hw/pic.h" // pic_eoi2
 #include "device-post.h" // bios_device_post
 #include "legacy-memory.h" // legacy_buffer_fits
@@ -116,6 +117,41 @@ send_disk_op(struct disk_op_s *op)
         // Jump on to extra stack
         return stack_hop(__send_disk_op, op, GET_SEG(SS));
     return process_op(op);
+}
+
+// Media changes seen on each CD drive, reported once by INT 13h AH=49h.
+u8 CDRom_changed[BUILD_MAX_EXTDRIVE] VARLOW;
+
+// After a failed CD command, collect the sense data.  Until it is read, an
+// ATAPI device keeps failing commands with UNIT ATTENTION after a disc
+// change.  Returns the INT 13h status for the condition, or 0 if none
+// applies.
+static int noinline
+cdrom_sense_status(struct drive_s *drive_fl, u8 extdrive)
+{
+    struct cdbres_request_sense sense;
+    memset(&sense, 0, sizeof(sense));
+    struct disk_op_s dop;
+    memset(&dop, 0, sizeof(dop));
+    dop.drive_fl = drive_fl;
+    dop.command = CMD_REQUEST_SENSE;
+    dop.count = 1;
+    dop.buf_fl = MAKE_FLATPTR(GET_SEG(SS), &sense);
+    if (send_disk_op(&dop) || dop.count != 1)
+        return 0;
+    switch (sense.flags & 0x0f) {
+    case 0x06:  // UNIT ATTENTION: medium changed or device reset
+        SET_LOW(CDRom_changed[extdrive - EXTSTART_CD], 1);
+        return DISK_RET_ECHANGED;
+    case 0x02:  // NOT READY
+        if (sense.asc == 0x3a) {
+            SET_LOW(CDRom_changed[extdrive - EXTSTART_CD], 1);
+            return DISK_RET_ENOMEDIA;
+        }
+        return DISK_RET_ENOTREADY;
+    default:
+        return 0;
+    }
 }
 
 // Perform read/write/verify using old-style chs accesses
@@ -227,6 +263,14 @@ extended_access(struct bregs *regs, struct drive_s *drive_fl, u16 command)
     int status = send_disk_op(&dop);
 
     SET_FARVAR(regs->ds, param_far->count, dop.count);
+
+    // Report media changes and missing media instead of a generic error;
+    // reading the sense also lets the next command succeed.
+    if (status && status != DISK_RET_EPARAM && regs->dl >= EXTSTART_CD) {
+        int sense_status = cdrom_sense_status(drive_fl, regs->dl);
+        if (sense_status)
+            status = sense_status;
+    }
 
     disk_ret(regs, status);
 }
@@ -669,9 +713,22 @@ disk_1349(struct bregs *regs, struct drive_s *drive_fl)
         disk_ret(regs, DISK_RET_SUCCESS);
         return;
     }
-    set_invalid(regs);
-    // always send changed ??
-    regs->ah = DISK_RET_ECHANGED;
+    // Report a change seen since the last call, or ask the drive now.
+    u8 cdid = regs->dl - EXTSTART_CD;
+    int changed = GET_LOW(CDRom_changed[cdid]);
+    if (!changed) {
+        struct disk_op_s dop;
+        memset(&dop, 0, sizeof(dop));
+        dop.drive_fl = drive_fl;
+        dop.command = CMD_TEST_UNIT_READY;
+        if (send_disk_op(&dop)) {
+            int sense_status = cdrom_sense_status(drive_fl, regs->dl);
+            changed = sense_status == DISK_RET_ECHANGED
+                || sense_status == DISK_RET_ENOMEDIA;
+        }
+    }
+    SET_LOW(CDRom_changed[cdid], 0);
+    disk_ret(regs, changed ? DISK_RET_ECHANGED : DISK_RET_SUCCESS);
 }
 
 static void

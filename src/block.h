@@ -33,6 +33,9 @@ struct disk_op_s {
 #define CMD_ISREADY 0x10
 #define CMD_MEDIACHANGE 0x16
 #define CMD_SCSI    0x20
+// SCSI-style removable drives only; usable from 16-bit code, unlike CMD_SCSI.
+#define CMD_REQUEST_SENSE   0x21
+#define CMD_TEST_UNIT_READY 0x22
 
 
 /****************************************************************

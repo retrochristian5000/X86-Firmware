@@ -168,6 +168,9 @@ jobs:
       - name: Verify ATAPI data and non-data transfer setup
         run: python3 scripts/test-atapi-transfer.py
 
+      - name: Verify CD media-change reporting through INT 13h
+        run: python3 scripts/test-cdrom-media-change.py
+
       - name: Verify optical and floppy DMA buffer transfers
         run: python3 scripts/test-disk-buffers.py
 

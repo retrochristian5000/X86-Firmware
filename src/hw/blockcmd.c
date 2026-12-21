@@ -154,6 +154,20 @@ scsi_fill_cmd(struct disk_op_s *op, void *cdbcmd, int maxcdb)
             return -1;
         memcpy(cdbcmd, op->cdbcmd, maxcdb);
         return op->blocksize;
+    case CMD_REQUEST_SENSE: ;
+        // One block of sense data (op->count must be 1).
+        // The wire CDB is 6 bytes; the structure has trailing padding.
+        struct cdb_request_sense *sense = cdbcmd;
+        if (maxcdb < 6)
+            return -1;
+        memset(cdbcmd, 0, maxcdb);
+        sense->command = CDB_CMD_REQUEST_SENSE;
+        sense->length = sizeof(struct cdbres_request_sense);
+        return sizeof(struct cdbres_request_sense);
+    case CMD_TEST_UNIT_READY:
+        // No data phase (op->count must be 0).
+        memset(cdbcmd, 0, maxcdb);
+        return 0;
     default:
         return -1;
     }
@@ -163,7 +177,7 @@ scsi_fill_cmd(struct disk_op_s *op, void *cdbcmd, int maxcdb)
 int
 scsi_is_read(struct disk_op_s *op)
 {
-    return op->command == CMD_READ || (
+    return op->command == CMD_READ || op->command == CMD_REQUEST_SENSE || (
         !MODESEGMENT && op->command == CMD_SCSI && op->blocksize);
 }
 
