@@ -115,6 +115,14 @@ COMMONCFLAGS += $(call cc-option,$(CC),-fstack-check=no,)
 COMMONCFLAGS += $(call cc-option,$(CC),-Wno-address-of-packed-member,)
 COMMONCFLAGS += $(call cc-option,$(CC),-Wno-array-bounds,)
 COMMONCFLAGS += $(call cc-option,$(CC),-fcf-protection=none,)
+
+# Generic x86 ELF GAS can treat '/' in generated section names as a
+# comment, merging sections that layoutrom.py needs to place separately.
+section-name-cc := $(shell CC="$(CC)" OBJDUMP="$(OBJDUMP)" sh scripts/probe-section-names.sh cc -m32 $(BIOS_CPU_CFLAGS))
+ifeq ($(section-name-cc),)
+$(error Firmware compiler cannot preserve '/' in ELF section names)
+endif
+COMMONCFLAGS += $(filter-out none,$(section-name-cc))
 COMMA := ,
 
 CFLAGS32FLAT := $(COMMONCFLAGS) -DMODE16=0 -DMODESEGMENT=0
@@ -157,6 +165,13 @@ endif
 # Default targets
 ifneq ($(config-only),y)
 -include $(KCONFIG_CONFIG)
+ifeq ($(CONFIG_VGA_FIXUP_ASM),y)
+section-name-as := $(shell AS="$(AS)" OBJDUMP="$(OBJDUMP)" sh scripts/probe-section-names.sh as --32)
+ifeq ($(section-name-as),)
+$(error VGA assembler cannot preserve '/' in ELF section names)
+endif
+VGA_SECTION_ASFLAGS := $(filter-out none,$(section-name-as))
+endif
 endif
 
 # Optional size experiments for the 128 KiB BIOS only.  Keep the 16-bit
@@ -263,6 +278,7 @@ $(OUT)bios-cpu.profile: FORCE
 			$(call profile-quote,OBJDUMP=$(OBJDUMP)) \
 			$(call profile-quote,STRIP=$(STRIP)) \
 			$(call profile-quote,AS=$(AS)) \
+			$(call profile-quote,VGA_SECTION_ASFLAGS=$(VGA_SECTION_ASFLAGS)) \
 			$(call profile-quote,LD=$(LD)) \
 			$(call profile-quote,CPPFLAGS=$(CPPFLAGS)) \
 			$(call profile-quote,LD32BIT_FLAG=$(LD32BIT_FLAG)) \
@@ -478,7 +494,7 @@ $(OUT)vgaccode16.o: $(OUT)vgaccode16.raw.s scripts/vgafixup.py src/code16gcc.s s
 	@echo "  Fixup VGA rom assembler"
 	$(Q)AS="$(AS)" OBJCOPY="$(OBJCOPY)" sh scripts/test-gas.sh
 	$(Q)$(PYTHON) ./scripts/vgafixup.py $< $(OUT)vgaccode16.s
-	$(Q)$(AS) --32 src/code16gcc.s $(OUT)vgaccode16.s -o $@
+	$(Q)$(AS) --32 $(VGA_SECTION_ASFLAGS) src/code16gcc.s $(OUT)vgaccode16.s -o $@
 else
 $(OUT)vgaccode16.o: $(OUT)autoconf.h $(OUT)bios-cpu.profile $(patsubst %.c, $(OUT)%.o,$(SRCVGA)) ; $(call whole-compile, $(CFLAGS16) -Isrc, $(SRCVGA),$@)
 endif
