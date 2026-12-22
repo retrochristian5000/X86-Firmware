@@ -359,27 +359,27 @@ handle_1700(struct bregs *regs)
 
     u32 end = irqtimer_calc_ticks(GET_BDA(lpt_timeout[regs->dx]));
 
+    // PC/AT printer BIOS: poll the inverted BUSY input before strobing.
+    // ACK is a transient pulse and can be missed by a polled BIOS.
+    for (;;) {
+        u8 v = inb(addr+1);
+        if (v & 0x80)
+            break;
+        if (irqtimer_check(end)) {
+            regs->ah = ((v ^ 0x48) & 0xf8) | 0x01;
+            set_success(regs);
+            return;
+        }
+        yield();
+    }
+
+    // Keep the caller's other control outputs intact, including IRQ enable.
     outb(regs->al, addr);
     u8 val8 = inb(addr+2);
     outb(val8 | 0x01, addr+2); // send strobe
     udelay(5);
     outb(val8 & ~0x01, addr+2);
-
-    for (;;) {
-        u8 v = inb(addr+1);
-        if (!(v & 0x40)) {
-            // Success
-            regs->ah = v ^ 0x48;
-            break;
-        }
-        if (irqtimer_check(end)) {
-            // Timeout
-            regs->ah = (v ^ 0x48) | 0x01;
-            break;
-        }
-        yield();
-    }
-
+    regs->ah = (inb(addr+1) ^ 0x48) & 0xf8;
     set_success(regs);
 }
 
@@ -396,7 +396,7 @@ handle_1701(struct bregs *regs)
     udelay(5);
     outb(val8 | 0x04, addr+2);
 
-    regs->ah = inb(addr+1) ^ 0x48;
+    regs->ah = (inb(addr+1) ^ 0x48) & 0xf8;
     set_success(regs);
 }
 
@@ -407,7 +407,7 @@ handle_1702(struct bregs *regs)
     u16 addr = getLptAddr(regs);
     if (!addr)
         return;
-    regs->ah = inb(addr+1) ^ 0x48;
+    regs->ah = (inb(addr+1) ^ 0x48) & 0xf8;
     set_success(regs);
 }
 

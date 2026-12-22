@@ -77,6 +77,9 @@ jobs:
       - name: Verify QEMU SeaBIOS memory reporting contract
         run: python3 scripts/test-memory-report.py
 
+      - name: Verify ISA printer BUSY and strobe handshake
+        run: python3 scripts/test-isa-printer.py
+
       - name: Verify EISA slot and memory BIOS services
         run: python3 scripts/test-eisa-memory.py
 
