@@ -679,6 +679,10 @@ disk_1345(struct bregs *regs, struct drive_s *drive_fl)
 static void noinline
 disk_1346(struct bregs *regs, struct drive_s *drive_fl)
 {
+    if (regs->al) {
+        disk_ret(regs, DISK_RET_EPARAM);
+        return;
+    }
     if (regs->dl < EXTSTART_CD) {
         // Volume Not Removable
         disk_ret(regs, DISK_RET_ENOTREMOVABLE);
@@ -700,6 +704,14 @@ disk_1346(struct bregs *regs, struct drive_s *drive_fl)
     call16_int(0x15, &br);
 
     if (br.ah || br.flags & F_CF) {
+        // EDD 3.0 section 6: preserve the cache/OS "media in use"
+        // veto separately from a drive lock. Fail closed for other errors.
+        disk_ret(regs, br.ah == DISK_RET_EINUSE
+                 ? DISK_RET_EINUSE : DISK_RET_ELOCKED);
+        return;
+    }
+    // The INT 15h hook may have acquired a lock while flushing media.
+    if (GET_LOW(CDRom_locks[cdid])) {
         disk_ret(regs, DISK_RET_ELOCKED);
         return;
     }

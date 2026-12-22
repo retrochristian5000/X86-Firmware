@@ -43,6 +43,7 @@ typedef uint64_t u64;
 #define CMD_EJECT 0x24
 #define DISK_RET_ELOCKED 0xb1
 #define DISK_RET_ENOTREMOVABLE 0xb2
+#define DISK_RET_EINUSE 0xb3
 #define DISK_RET_EEJECTFAILED 0xb5
 #define F_CF 1
 /* param_far points at offset 0; redirect each field into the test's edd. */
@@ -73,13 +74,17 @@ struct cdbres_request_sense {
     u8 asc, ascq;
     u32 reserved_0e;
 } __attribute__((packed));
-struct bregs { u8 dl, ah; int cf; uintptr_t si; u16 ds, flags; };
+struct bregs { u8 dl, ah, al; int cf; uintptr_t si; u16 ds, flags; };
 static u8 CDRom_locks[16];
-static int veto;
+static int veto, lock_during_hook;
+static unsigned hooks;
 static void call16_int(int vector, struct bregs *br)
 {
     assert(vector == 0x15 && br->ah == 0x52 && br->dl >= 0xe0);
-    br->ah = veto ? 0x86 : 0;
+    hooks++;
+    if (lock_during_hook)
+        CDRom_locks[br->dl - EXTSTART_CD]++;
+    br->ah = veto;
     br->flags = veto ? F_CF : 0;
 }
 static void disk_ret(struct bregs *regs, u8 code)
@@ -256,12 +261,39 @@ int main(void)
     eject_key = 0;
 
     // The OS may veto the eject through INT 15h AH=52h.
-    veto = 1;
+    veto = 0x86;
     unsigned before_ejects = ejects;
     regs = (struct bregs){ .dl = 0xe0 };
     disk_1346(&regs, &cdd);
     assert(regs.ah == DISK_RET_ELOCKED && ejects == before_ejects);
+    // A cache may veto removal because media is in use, not locked.
+    veto = DISK_RET_EINUSE;
+    regs = (struct bregs){ .dl = 0xe0 };
+    disk_1346(&regs, &cdd);
+    assert(regs.ah == DISK_RET_EINUSE && regs.cf && ejects == before_ejects);
+    veto = DISK_RET_ELOCKED;
+    regs = (struct bregs){ .dl = 0xe0 };
+    disk_1346(&regs, &cdd);
+    assert(regs.ah == DISK_RET_ELOCKED && regs.cf && ejects == before_ejects);
     veto = 0;
+
+    // The hook can acquire a lock before returning success.
+    lock_during_hook = 1;
+    regs = (struct bregs){ .dl = 0xe0 };
+    disk_1346(&regs, &cdd);
+    assert(regs.ah == DISK_RET_ELOCKED && regs.cf && ejects == before_ejects);
+    assert(CDRom_locks[0] == 1);
+    lock_during_hook = CDRom_locks[0] = 0;
+
+    // AH=46h only accepts AL=0. Reserved values must not call the
+    // operating system hook or touch the drive.
+    unsigned before_hooks = hooks;
+    for (unsigned al = 1; al < 256; al++) {
+        regs = (struct bregs){ .dl = 0xe0, .al = al };
+        disk_1346(&regs, &cdd);
+        assert(regs.ah == DISK_RET_EPARAM && regs.cf);
+        assert(hooks == before_hooks && ejects == before_ejects);
+    }
 
     // A pending unit attention is cleared and the eject retried once.
     assert(ah49() == DISK_RET_SUCCESS);
