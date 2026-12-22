@@ -39,7 +39,6 @@
  *
  */
 
-#define __LITTLE_ENDIAN
 #include "malloc.h"
 #include "string.h"
 #include "util.h"
@@ -117,9 +116,7 @@ static void scaleidctqtab __P((PREC *, PREC));
 
 static void initcol __P((PREC[][64]));
 
-static void col221111 __P((int *, unsigned char *, int));
-static void col221111_16 __P((int *, unsigned char *, int));
-static void col221111_32 __P((int *, unsigned char *, int));
+static void col221111(int *out, unsigned char *pic, int width, int bpp);
 
 /*********************************/
 
@@ -435,26 +432,12 @@ int jpeg_show(struct jpeg_decdata *jpeg, unsigned char *pic, int width
             idct(jpeg->dcts + 320, jpeg->out + 320, jpeg->dquant[2],
                  IFIX(0.5), max[5]);
 
-            switch (depth) {
-            case 32:
-                col221111_32(jpeg->out,
-                             pic + (my * 16 * mloffset + mx * 16 * 4),
-                             mloffset);
-                break;
-            case 24:
-                col221111(jpeg->out,
-                          pic + (my * 16 * mloffset + mx * 16 * 3),
-                          mloffset);
-                break;
-            case 16:
-                col221111_16(jpeg->out,
-                             pic + (my * 16 * mloffset + mx * 16 * 2),
-                             mloffset);
-                break;
-            default:
+            if (depth != 16 && depth != 24 && depth != 32)
                 return ERR_DEPTH_MISMATCH;
-                break;
-            }
+            int bpp = depth / 8;
+            col221111(jpeg->out,
+                      pic + (my * 16 * mloffset + mx * 16 * bpp),
+                      mloffset, bpp);
         }
     }
 
@@ -830,7 +813,6 @@ static void scaleidctqtab(PREC * q, PREC sc)
 /**************          color decoder            ***************/
 /****************************************************************/
 
-#define ROUND
 
 /*
  * YCbCr Color transformation:
@@ -859,197 +841,57 @@ static void initcol(PREC q[][64])
     scaleidctqtab(q[2], IFIX(1.40200));
 }
 
-/* This is optimized for the stupid sun SUNWspro compiler. */
-#define STORECLAMP(a,x)                          \
-(                                                \
-  (a) = (x),                                     \
-  (unsigned int)(x) >= 256 ?                     \
-    ((a) = (x) < 0 ? 0 : 255)                    \
-  :                                              \
-    0                                            \
-)
-
-#define CLAMP(x) ((unsigned int)(x) >= 256 ? ((x) < 0 ? 0 : 255) : (x))
-
-#ifdef ROUND
-
-#define CBCRCG(yin, xin)                         \
-(                                                \
-  cb = outc[0 +yin*8+xin],                       \
-  cr = outc[64+yin*8+xin],                       \
-  cg = (50 * cb + 130 * cr + 128) >> 8           \
-)
-
-#else
-
-#define CBCRCG(yin, xin)                         \
-(                                                \
-  cb = outc[0 +yin*8+xin],                       \
-  cr = outc[64+yin*8+xin],                       \
-  cg = (3 * cb + 8 * cr) >> 4                    \
-)
-
-#endif
-
-#ifdef __LITTLE_ENDIAN
-#define PIC(yin, xin, p, xout)                   \
-(                                                \
-  y = outy[(yin) * 8 + xin],                     \
-  STORECLAMP(p[(xout) * 3 + 2], y + cr),         \
-  STORECLAMP(p[(xout) * 3 + 1], y - cg),         \
-  STORECLAMP(p[(xout) * 3 + 0], y + cb)          \
-)
-#else
-#define PIC(yin, xin, p, xout)                   \
-(                                                \
-  y = outy[(yin) * 8 + xin],                     \
-  STORECLAMP(p[(xout) * 3 + 0], y + cr),         \
-  STORECLAMP(p[(xout) * 3 + 1], y - cg),         \
-  STORECLAMP(p[(xout) * 3 + 2], y + cb)          \
-)
-#endif
-
-#ifdef __LITTLE_ENDIAN
-#define PIC_16(yin, xin, p, xout, add)           \
-(                                                \
-  y = outy[(yin) * 8 + xin],                     \
-  y = ((CLAMP(y + cr + add*2+1) & 0xf8) <<  8) | \
-      ((CLAMP(y - cg + add    ) & 0xfc) <<  3) | \
-      ((CLAMP(y + cb + add*2+1)       ) >>  3),  \
-  p[(xout) * 2 + 0] = y & 0xff,                  \
-  p[(xout) * 2 + 1] = y >> 8                     \
-)
-#else
-#ifdef CONFIG_PPC
-#define PIC_16(yin, xin, p, xout, add)           \
-(                                                \
-  y = outy[(yin) * 8 + xin],                     \
-  y = ((CLAMP(y + cr + add*2+1) & 0xf8) <<  7) | \
-      ((CLAMP(y - cg + add*2+1) & 0xf8) <<  2) | \
-      ((CLAMP(y + cb + add*2+1)       ) >>  3),  \
-  p[(xout) * 2 + 0] = y >> 8,                    \
-  p[(xout) * 2 + 1] = y & 0xff                   \
-)
-#else
-#define PIC_16(yin, xin, p, xout, add)           \
-(                                                \
-  y = outy[(yin) * 8 + xin],                     \
-  y = ((CLAMP(y + cr + add*2+1) & 0xf8) <<  8) | \
-      ((CLAMP(y - cg + add    ) & 0xfc) <<  3) | \
-      ((CLAMP(y + cb + add*2+1)       ) >>  3),  \
-  p[(xout) * 2 + 0] = y >> 8,                    \
-  p[(xout) * 2 + 1] = y & 0xff                   \
-)
-#endif
-#endif
-
-#define PIC_32(yin, xin, p, xout)               \
-(                                               \
-  y = outy[(yin) * 8 + xin],                    \
-  STORECLAMP(p[(xout) * 4 + 0], y + cr),        \
-  STORECLAMP(p[(xout) * 4 + 1], y - cg),        \
-  STORECLAMP(p[(xout) * 4 + 2], y + cb),        \
-  p[(xout) * 4 + 3] = 0                         \
-)
-
-#define PIC221111(xin)                                              \
-(                                                                   \
-  CBCRCG(0, xin),                                                   \
-  PIC(xin / 4 * 8 + 0, (xin & 3) * 2 + 0, pic0, xin * 2 + 0),       \
-  PIC(xin / 4 * 8 + 0, (xin & 3) * 2 + 1, pic0, xin * 2 + 1),       \
-  PIC(xin / 4 * 8 + 1, (xin & 3) * 2 + 0, pic1, xin * 2 + 0),       \
-  PIC(xin / 4 * 8 + 1, (xin & 3) * 2 + 1, pic1, xin * 2 + 1)        \
-)
-
-#define PIC221111_16(xin)                                           \
-(                                                                   \
-  CBCRCG(0, xin),                                                   \
-  PIC_16(xin / 4 * 8 + 0, (xin & 3) * 2 + 0, pic0, xin * 2 + 0, 3), \
-  PIC_16(xin / 4 * 8 + 0, (xin & 3) * 2 + 1, pic0, xin * 2 + 1, 0), \
-  PIC_16(xin / 4 * 8 + 1, (xin & 3) * 2 + 0, pic1, xin * 2 + 0, 1), \
-  PIC_16(xin / 4 * 8 + 1, (xin & 3) * 2 + 1, pic1, xin * 2 + 1, 2)  \
-)
-
-#define PIC221111_32(xin)                                           \
-(                                                                   \
-  CBCRCG(0, xin),                                                   \
-  PIC_32(xin / 4 * 8 + 0, (xin & 3) * 2 + 0, pic0, xin * 2 + 0),    \
-  PIC_32(xin / 4 * 8 + 0, (xin & 3) * 2 + 1, pic0, xin * 2 + 1),    \
-  PIC_32(xin / 4 * 8 + 1, (xin & 3) * 2 + 0, pic1, xin * 2 + 0),    \
-  PIC_32(xin / 4 * 8 + 1, (xin & 3) * 2 + 1, pic1, xin * 2 + 1)     \
-)
-
-static void col221111(int *out, unsigned char *pic, int width)
+// Clamp samples before storing either channel bytes or packed RGB565.
+static inline int clamp_color(int color)
 {
-    int i, j, k;
-    unsigned char *pic0, *pic1;
-    int *outy, *outc;
-    int cr, cg, cb, y;
-
-    pic0 = pic;
-    pic1 = pic + width;
-    outy = out;
-    outc = out + 64 * 4;
-    for (i = 2; i > 0; i--) {
-        for (j = 4; j > 0; j--) {
-            for (k = 0; k < 8; k++) {
-                PIC221111(k);
-            }
-            outc += 8;
-            outy += 16;
-            pic0 += 2 * width;
-            pic1 += 2 * width;
-        }
-        outy += 64 * 2 - 16 * 4;
-    }
+    if ((unsigned int)color < 256)
+        return color;
+    return color < 0 ? 0 : 255;
 }
 
-static void col221111_16(int *out, unsigned char *pic, int width)
+// Convert one 16x16 MCU (four Y blocks and two 8x8 chroma blocks).
+// The x86 firmware uses little-endian RGB565, BGR24 and the historical
+// four-byte R,G,B,0 layout.  Share the chroma and luma traversal so
+// each output mode does not need its own expanded four-pixel converter.
+static void col221111(int *out, unsigned char *pic, int width, int bpp)
 {
-    int i, j, k;
-    unsigned char *pic0, *pic1;
-    int *outy, *outc;
-    int cr, cg, cb, y;
-
-    pic0 = pic;
-    pic1 = pic + width;
-    outy = out;
-    outc = out + 64 * 4;
-    for (i = 2; i > 0; i--) {
-        for (j = 4; j > 0; j--) {
-            for (k = 0; k < 8; k++) {
-                PIC221111_16(k);
+    static const unsigned char dither[] = { 3, 0, 1, 2 };
+    for (int cy = 0; cy < 8; cy++) {
+        int *outy = out + (cy / 4) * 128 + (cy & 3) * 16;
+        int *outc = out + 256 + cy * 8;
+        unsigned char *pair = pic + cy * 2 * width;
+        for (int cx = 0; cx < 8; cx++, pair += 2 * bpp) {
+            int cb = outc[cx];
+            int cr = outc[64 + cx];
+            int cg = (50 * cb + 130 * cr + 128) >> 8;
+            int *luma = outy + (cx / 4) * 64 + (cx & 3) * 2;
+            for (int dy = 0; dy < 2; dy++) {
+                unsigned char *pixel = pair + dy * width;
+                for (int dx = 0; dx < 2; dx++, pixel += bpp) {
+                    int y = luma[dy * 8 + dx];
+                    if (bpp == 2) {
+                        int add = dither[dy * 2 + dx];
+                        int rgb = ((clamp_color(y + cr + add * 2 + 1) & 0xf8) << 8)
+                            | ((clamp_color(y - cg + add) & 0xfc) << 3)
+                            | (clamp_color(y + cb + add * 2 + 1) >> 3);
+                        pixel[0] = rgb & 0xff;
+                        pixel[1] = rgb >> 8;
+                    } else {
+                        int red = clamp_color(y + cr);
+                        int green = clamp_color(y - cg);
+                        int blue = clamp_color(y + cb);
+                        if (bpp == 3) {
+                            pixel[0] = blue;
+                            pixel[2] = red;
+                        } else {
+                            pixel[0] = red;
+                            pixel[2] = blue;
+                            pixel[3] = 0;
+                        }
+                        pixel[1] = green;
+                    }
+                }
             }
-            outc += 8;
-            outy += 16;
-            pic0 += 2 * width;
-            pic1 += 2 * width;
         }
-        outy += 64 * 2 - 16 * 4;
-    }
-}
-
-static void col221111_32(int *out, unsigned char *pic, int width)
-{
-    int i, j, k;
-    unsigned char *pic0, *pic1;
-    int *outy, *outc;
-    int cr, cg, cb, y;
-
-    pic0 = pic;
-    pic1 = pic + width;
-    outy = out;
-    outc = out + 64 * 4;
-    for (i = 2; i > 0; i--) {
-        for (j = 4; j > 0; j--) {
-            for (k = 0; k < 8; k++) {
-                PIC221111_32(k);
-            }
-            outc += 8;
-            outy += 16;
-            pic0 += 2 * width;
-            pic1 += 2 * width;
-        }
-        outy += 64 * 2 - 16 * 4;
     }
 }
