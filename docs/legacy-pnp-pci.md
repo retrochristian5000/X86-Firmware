@@ -74,6 +74,23 @@ persisted across boots. Secondary-bus routing and other routers are
 not implemented by this service. Root device 1 denotes the onboard
 PIIX (slot zero); other device numbers retain the virtual board's
 existing expansion-slot convention, not a claim about a physical PC.
+At PIIX POST, SeaBIOS programs both ELCR bytes before enabling the
+selected PCI routes, rather than connecting a potentially asserted PIRQ
+while its destination is still in edge mode. The existing ISA reservation
+policy and final route values are unchanged. Intel 82371FB/SB datasheet
+section 2.2.10 (PIRQ route control) and 2.5.3.9-10 (ELCR) describe
+the required level-sensitive PCI destinations:
+https://bitsavers.trailing-edge.com/components/intel/pci/290550-001_82371FB_82371SB_PCI_ISA_IDE_Xcelerator_199605.pdf
+
+The Plug and Play ISA specification 1.0a section 6.2.2.4 explicitly
+defines a two-byte IRQ mask without the optional information byte as
+active-high edge-sensitive. The fixed ISA nodes already use that format;
+no ISA PnP card isolation or register 71h programming is added here.
+https://www.osdever.net/documents/PNP-ISA-v1.0a.pdf
+Motorola's March 1997 advisory AN2028 documents an Award ISA PnP
+polarity bug, which is distinct from this POST routing-order repair:
+https://www.nxp.com/docs/en/application-note/AN2028.pdf
+
 The boot allocator and $PIR generator share the same PIRQ link
 calculation. B10Eh rejects far-offset wrap in both caller modes.
 The boot regression checks the managed IRQ bitmap, table checksum,

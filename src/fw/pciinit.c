@@ -167,11 +167,13 @@ static void piix_isa_bridge_setup(struct pci_device *pci, void *arg)
         /* Leave reserved ISA interrupt lines edge-triggered. */
         if (irq != 0x80)
             elcr[irq >> 3] |= (1 << (irq & 7));
-        /* activate irq remapping in PIIX */
-        pci_config_writeb(pci->bdf, 0x60 + i, irq);
     }
+    /* Configure trigger mode before enabling any PIRQ route.  A PCI
+     * interrupt may already be asserted when POST connects it. */
     outb(elcr[0], PIIX_PORT_ELCR1);
     outb(elcr[1], PIIX_PORT_ELCR2);
+    for (i = 0; i < 4; i++)
+        pci_config_writeb(pci->bdf, 0x60 + i, piix_pci_irqs[i]);
     dprintf(1, "PIIX3/PIIX4 init: elcr=%02x %02x\n", elcr[0], elcr[1]);
 }
 
