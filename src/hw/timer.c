@@ -207,17 +207,25 @@ timer_read(void)
 
         return timer_tsc_low32(tsc.lo, tsc.hi, GET_GLOBAL(ShiftTSC));
     }
-    if (CONFIG_PMTIMER && port != PORT_PIT_COUNTER0)
-        // Read from PMTIMER
-        return timer_adjust_bits(inl(port), 0xffffff);
-    // Latch channel 0 using the command shared by the 8253 and 8254.
-    outb(PM_SEL_TIMER0 | PM_ACCESS_LATCH, PORT_PIT_MODE);
-    // The PIT supplies the low byte first. Separate the port reads so
-    // compiler operand evaluation order cannot reverse the two bytes.
-    u8 low = inb(PORT_PIT_COUNTER0);
-    u8 high = inb(PORT_PIT_COUNTER0);
-    u16 v = low | ((u16)high << 8);
-    return timer_adjust_bits(-v, 0xffff);
+    // An IRQ handler or a preempted BIOS thread may also read the timer.
+    // Keep the PIT latch transaction and the shared wrap tracker atomic.
+    // Intel 8254, Counter Latch Command: both bytes belong to one sample.
+    u32 flags = save_flags();
+    irq_disable();
+    u32 value;
+    if (CONFIG_PMTIMER && port != PORT_PIT_COUNTER0) {
+        value = timer_adjust_bits(inl(port), 0xffffff);
+    } else {
+        // Latch channel 0 using the command shared by the 8253 and 8254.
+        outb(PM_SEL_TIMER0 | PM_ACCESS_LATCH, PORT_PIT_MODE);
+        // The PIT supplies the low byte first.
+        u8 low = inb(PORT_PIT_COUNTER0);
+        u8 high = inb(PORT_PIT_COUNTER0);
+        u16 v = low | ((u16)high << 8);
+        value = timer_adjust_bits(-v, 0xffff);
+    }
+    restore_flags(flags);
+    return value;
 }
 
 // Return the TSC value that is 'msecs' time in the future.

@@ -213,6 +213,9 @@ jobs:
           python3 scripts/test-log-severity.py
           python3 scripts/test-output-hexdump.py
 
+      - name: Verify PIT and PM timer sampling across interrupts
+        run: python3 scripts/test-timer-read.py
+
       - name: Test laptop APM record validator
         run: |
           test_bin="$(mktemp)"
