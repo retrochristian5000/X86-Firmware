@@ -73,6 +73,8 @@ struct disk_op_s;
 int cdemu_process_op(struct disk_op_s *op);
 void cdrom_prepboot(void);
 int cdrom_boot(struct drive_s *drive_g);
+int cdrom_load_image(struct drive_s *drive, u32 lba, u16 sectors,
+                     void *dest, u8 *scratch);
 char *cdrom_media_info(struct drive_s *drive_g);
 
 // clock.c

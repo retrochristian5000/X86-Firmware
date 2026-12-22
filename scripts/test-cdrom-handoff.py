@@ -9,7 +9,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 source = (ROOT / "src/cdrom.c").read_text(encoding="utf-8")
-start = source.index("int\ncdrom_boot(")
+start = source.index("int\ncdrom_load_image(")
 end = source.index("// check if media is present", start)
 
 STUB = r"""

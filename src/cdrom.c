@@ -141,6 +141,39 @@ cdrom_prepboot(void)
  * CD booting
  ****************************************************************/
 
+// El Torito Figure 3: the load count uses 512-byte virtual sectors.
+int
+cdrom_load_image(struct drive_s *drive, u32 lba, u16 sectors,
+                 void *dest, u8 *scratch)
+{
+    struct disk_op_s dop = { .drive_fl = drive, .command = CMD_READ,
+                             .lba = lba, .buf_fl = dest };
+    unsigned tail = sectors % 4;
+    sectors /= 4;
+    while (sectors) {
+        int count = sectors;
+        if (count > 64*1024/CDROM_SECTOR_SIZE)
+            count = 64*1024/CDROM_SECTOR_SIZE;
+        dop.count = count;
+        int ret = process_op(&dop);
+        if (ret || dop.count != count)
+            return -1;
+        sectors -= count;
+        dop.lba += count;
+        dop.buf_fl += count*CDROM_SECTOR_SIZE;
+    }
+    if (tail) {
+        dest = dop.buf_fl;
+        dop.buf_fl = scratch;
+        dop.count = 1;
+        int ret = process_op(&dop);
+        if (ret || dop.count != 1)
+            return -1;
+        memcpy(dest, scratch, tail * (CDROM_SECTOR_SIZE / 4));
+    }
+    return 0;
+}
+
 int
 cdrom_boot(struct drive_s *drive)
 {
@@ -227,33 +260,9 @@ cdrom_boot(struct drive_s *drive)
     lba = *(u32*)&buffer[0x28];
     u32 image_lba = lba;
 
-    // El Torito 1.0, Figure 3: load count is in 512-byte virtual sectors.
-    // Transfer full CD blocks directly and stage a partial final block.
-    unsigned tail = nbsectors % 4;
-    nbsectors /= 4;
-    dop.lba = lba;
-    dop.buf_fl = MAKE_FLATPTR(boot_segment, 0);
-    while (nbsectors) {
-        int count = nbsectors;
-        if (count > 64*1024/CDROM_SECTOR_SIZE)
-            count = 64*1024/CDROM_SECTOR_SIZE;
-        dop.count = count;
-        ret = process_op(&dop);
-        if (ret || dop.count != count)
-            return 12;
-        nbsectors -= count;
-        dop.lba += count;
-        dop.buf_fl += count*CDROM_SECTOR_SIZE;
-    }
-    if (tail) {
-        void *dest = dop.buf_fl;
-        dop.buf_fl = buffer;
-        dop.count = 1;
-        ret = process_op(&dop);
-        if (ret || dop.count != 1)
-            return 12;
-        memcpy(dest, buffer, tail * (CDROM_SECTOR_SIZE / 4));
-    }
+    if (cdrom_load_image(drive, image_lba, load_count,
+                         MAKE_FLATPTR(boot_segment, 0), buffer))
+        return 12;
 
     // Publish the selected drive only after the entire image was read.
     emulated_drive_gf = drive;

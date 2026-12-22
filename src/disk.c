@@ -1105,11 +1105,11 @@ cdemu_134c(struct bregs *regs)
     memcpy_far(GET_SEG(SS), &spec, regs->ds, (void*)(regs->si+0),
                sizeof(spec));
 
-    // The initial implementation supports one staged 2048-byte CD block.
-    // Do not modify the current emulation or caller's load area on error.
+    // Stage the initial block before abandoning the caller. INT 19h loads
+    // remaining blocks on a fresh stack, not over the active caller.
     if (spec.size != sizeof(spec) || spec.media > 4 || !spec.ilba
-        || !spec.sector_count || spec.sector_count > 4
-        || spec.device_spec > 1)
+        || !spec.sector_count || spec.device_spec > 1
+        || (spec.sector_count - 1U) / 4 > 0xffffffffU - spec.ilba)
         goto invalid;
     if (spec.media && !GET_GLOBAL(cdemu_drive_gf))
         goto invalid;

@@ -1254,8 +1254,16 @@ handle_19(void)
         u16 seg = CDEmu.load_segment;
         u8 drive = CDEmu.emulated_drive;
         void *dest = MAKE_FLATPTR(seg, 0);
-        memcpy(dest, bounce_buf_fl, CDEmu.sector_count * DISK_SECTOR_SIZE);
-        boot_cdrom_entry(SEGOFF(seg, 0), drive);
+        u16 sectors = CDEmu.sector_count;
+        u16 first = sectors > 4 ? 4 : sectors;
+        memcpy(dest, bounce_buf_fl, first * DISK_SECTOR_SIZE);
+        if (sectors <= first
+            || !cdrom_load_image(emulated_drive_gf, CDEmu.ilba + 1,
+                                 sectors - first,
+                                 dest + CDROM_SECTOR_SIZE, bounce_buf_fl))
+            boot_cdrom_entry(SEGOFF(seg, 0), drive);
+        else
+            printf("Boot failed: Could not read selected CD image\n");
         cdemu_terminate();
     }
     BootSequence = 0;

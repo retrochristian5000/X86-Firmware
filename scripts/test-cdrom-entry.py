@@ -21,20 +21,24 @@ stub = r"""
 #include <string.h>
 typedef uint8_t u8;
 typedef uint16_t u16;
+typedef uint32_t u32;
 #define noinline __attribute__((noinline))
 #define VISIBLE32FLAT
 #define CONFIG_CDROM_BOOT 1
 #define CONFIG_CDROM_EMU 1
 #define F_IF 0x200
 #define DISK_SECTOR_SIZE 512
+#define CDROM_SECTOR_SIZE 2048
 #define dprintf(...) ((void)0)
 #define debug_enter(...) ((void)0)
 struct segoff_s { u16 seg, offset; };
 #define SEGOFF(s, o) ((struct segoff_s){(s), (o)})
 struct bregs { u16 flags, ax; u8 dl; struct segoff_s code; };
 struct drive_s { int unused; };
-static struct { u16 load_segment, sector_count; u8 emulated_drive; } CDEmu;
-static u8 image[2048], bounce_buf_fl[2048], CDEmuBootPending;
+static struct { u16 load_segment, sector_count; u8 emulated_drive; u32 ilba; } CDEmu;
+static u8 image[8192], bounce_buf_fl[2048], CDEmuBootPending;
+static struct drive_s *emulated_drive_gf;
+static int remaining_reads, remaining_failure;
 static int BootSequence, measurements, entries, terminations, fallbacks, failed;
 static struct segoff_s expected;
 static void *SEGOFF_TO_FLATPTR(struct segoff_s so)
@@ -54,6 +58,17 @@ static void farcall16(struct bregs *br)
     assert(measurements == 1 && !entries++);
     assert(br->code.seg == expected.seg && br->code.offset == expected.offset);
     assert(br->dl == CDEmu.emulated_drive && br->ax == 0xaa55 && br->flags == F_IF);
+}
+static int cdrom_load_image(struct drive_s *drive, u32 lba, u16 sectors,
+                             void *dest, u8 *scratch)
+{
+    assert(drive == emulated_drive_gf && lba == 43 && sectors == 5);
+    assert(dest == image + 2048 && scratch == bounce_buf_fl);
+    remaining_reads++;
+    if (remaining_failure)
+        return -1;
+    memset(dest, 0x5a, sectors * 512);
+    return 0;
 }
 static void cdemu_terminate(void) { terminations++; }
 static void do_boot(int seq) { assert(!seq && !BootSequence); fallbacks++; }
@@ -84,11 +99,26 @@ int main(void)
     memset(bounce_buf_fl, 0xa5, sizeof(bounce_buf_fl));
     handle_19();
     assert(!CDEmuBootPending && measurements == 1 && entries == 1);
-    assert(!memcmp(image, bounce_buf_fl, sizeof(image)));
+    assert(!memcmp(image, bounce_buf_fl, sizeof(bounce_buf_fl)));
     assert(terminations == 1 && fallbacks == 1);
     entries = measurements = 0;
+    CDEmuBootPending = 1;
+    CDEmu.sector_count = 9;
+    CDEmu.ilba = 42;
+    emulated_drive_gf = &drive;
+    memset(image, 0xcc, sizeof(image));
     handle_19();
-    assert(!measurements && !entries && fallbacks == 2);
+    assert(!CDEmuBootPending && entries == 1 && remaining_reads == 1);
+    assert(!memcmp(image, bounce_buf_fl, sizeof(bounce_buf_fl)));
+    for (unsigned i = 2048; i < sizeof(image); i++)
+        assert(image[i] == (i < 9 * 512 ? 0x5a : 0xcc));
+    entries = measurements = 0;
+    CDEmuBootPending = 1;
+    remaining_failure = 1;
+    handle_19();
+    assert(!measurements && !entries && remaining_reads == 2 && fallbacks == 3);
+    handle_19();
+    assert(!measurements && !entries && fallbacks == 4);
     return 0;
 }
 """
@@ -99,4 +129,4 @@ with tempfile.TemporaryDirectory() as tmp:
     subprocess.run([os.environ.get("CC", "cc"), "-std=gnu11", "-Wall",
                     "-Wextra", "-Werror", str(c), "-o", str(exe)], check=True)
     subprocess.run([str(exe)], check=True)
-print("SeaBIOS shared CD boot handoff: 5 cases passed")
+print("SeaBIOS shared CD boot handoff: 7 cases passed")

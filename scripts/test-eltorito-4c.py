@@ -178,7 +178,9 @@ int main(void)
     call(1, 0x100, 1);
     call(0, 0xffee, 1);
     request.size = 18; call(0, 0x100, 1); request.size = 19;
-    request.sector_count = 5; call(0, 0x100, 1); request.sector_count = 4;
+    request.sector_count = 0; call(0, 0x100, 1); request.sector_count = 4;
+    request.ilba = UINT32_MAX; request.sector_count = 5;
+    call(0, 0x100, 1); request.ilba = 42; request.sector_count = 4;
     request.emulated_drive = 0xe0; call(0, 0x100, 1);
     request.emulated_drive = 0xe1;
     request.controller_index = 0; call(0, 0x100, 1);
@@ -194,6 +196,10 @@ int main(void)
     call(0, 0xffed, 0);
     assert(CDEmu.load_segment == 0x7c0 && CDEmu.emulated_drive == 0xe1);
     assert(emulated_drive_gf == &drives[1] && !CDEmu.media);
+    CDEmuBootPending = 0;
+    request.sector_count = 33;
+    call(0, 0x100, 0);
+    assert(CDEmu.sector_count == 33 && CDEmuBootPending);
     CDEmuBootPending = 0;
     request.media = 2; request.emulated_drive = 0; request.sector_count = 1;
     equipment_list_flags = 0x220;
