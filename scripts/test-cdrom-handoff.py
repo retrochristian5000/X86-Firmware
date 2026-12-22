@@ -20,6 +20,7 @@ STUB = r"""
 typedef uint8_t u8;
 typedef uint16_t u16;
 typedef uint32_t u32;
+typedef uint64_t u64;
 #define ASSERT32FLAT() ((void)0)
 #define dprintf(...) ((void)0)
 #define CDROM_SECTOR_SIZE 2048
@@ -32,7 +33,7 @@ typedef uint32_t u32;
 #define GET_BDA(x) (x)
 #define SET_BDA(x, v) ((x) = (v))
 
-struct drive_s { int cntl_id; };
+struct drive_s { int cntl_id; u64 sectors; };
 struct disk_op_s {
     struct drive_s *drive_fl;
     int command, count;
@@ -47,7 +48,7 @@ static struct {
     u8 controller_index, device_spec, emulated_drive, media;
     struct chs_s chs;
 } CDEmu;
-static struct drive_s drive, *emulated_drive_gf, *cdemu_drive_gf = &drive;
+static struct drive_s drive = {0, 128}, *emulated_drive_gf, *cdemu_drive_gf = &drive;
 static int hdcount;
 static unsigned mem_size_kb = 640;
 static unsigned requested_segment;
@@ -57,7 +58,8 @@ static u8 image[2 * CDROM_SECTOR_SIZE];
 static int reads, measured;
 static unsigned requested;
 enum mode { GOOD, BAD_SUM, BAD_MEDIA, EMPTY, SHORT_RECORD,
-            SHORT_CATALOG, SHORT_IMAGE, IO_ERROR, SHORT_TAIL };
+            SHORT_CATALOG, SHORT_IMAGE, IO_ERROR, SHORT_TAIL, ZERO_CATALOG,
+            OUTSIDE_CATALOG, OUTSIDE_IMAGE, WRAP_IMAGE };
 static enum mode mode;
 
 static int getDriveId(int type, struct drive_s *d)
@@ -101,7 +103,8 @@ static int process_op(struct disk_op_s *op)
         memset(buf, 0, CDROM_SECTOR_SIZE);
         memcpy(buf + 1, "CD001\001EL TORITO SPECIFICATION",
                sizeof("CD001\001EL TORITO SPECIFICATION"));
-        buf[0x47] = 0x20;
+        buf[0x47] = mode == ZERO_CATALOG ? 0 :
+                    mode == OUTSIDE_CATALOG ? 128 : 0x20;
         return 0;
     case 1:
         assert(op->lba == 0x20 && op->count == 1);
@@ -124,7 +127,9 @@ static int process_op(struct disk_op_s *op)
         unsigned sectors = mode == EMPTY ? 0 : requested;
         buf[0x26] = sectors;
         buf[0x27] = sectors >> 8;
-        buf[0x28] = 0x30;
+        buf[0x28] = mode == OUTSIDE_IMAGE ? 127 : 0x30;
+        if (mode == WRAP_IMAGE)
+            memset(buf + 0x28, 0xff, 4);
         return 0;
     case 2:
         assert(op->lba == 0x30);
@@ -258,6 +263,12 @@ int main(void)
     run_case(EMPTY, 11, 2, 0);
     run_case(SHORT_RECORD, 3, 1, 0);
     run_case(SHORT_CATALOG, 7, 2, 0);
+    run_case(ZERO_CATALOG, 7, 1, 0);
+    run_case(OUTSIDE_CATALOG, 7, 1, 0);
+    run_case(OUTSIDE_IMAGE, 12, 2, 1);
+    drive.sectors = (u64)-1;
+    run_case(WRAP_IMAGE, 12, 2, 1);
+    drive.sectors = 128;
     run_case(SHORT_IMAGE, 12, 3, 1);
     run_case(IO_ERROR, 12, 3, 1);
     run_partial(1, GOOD);
@@ -305,3 +316,122 @@ assert "buffer[40 + 32] = 0;" in source[end:]
 assert "if (volume)\n        nullTrailingSpace(volume);" in source[end:]
 
 print("SeaBIOS El Torito handoff: boot range and read completion cases passed; lazy menu labels checked")
+# Execute the optional menu-label path as well as checking its call site.
+LABEL_STUB = r"""
+#include <assert.h>
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+typedef uint8_t u8;
+typedef uint32_t u32;
+#define ASSERT32FLAT() ((void)0)
+#define CDROM_SECTOR_SIZE 2048
+#define CMD_READ 2
+struct drive_s { int unused; };
+struct disk_op_s {
+    struct drive_s *drive_fl;
+    int command, count;
+    u32 lba;
+    void *buf_fl;
+};
+static struct drive_s drive;
+static unsigned pvd_lba, stop_lba, short_lba, reads;
+static int invalid, busy, bad_boot;
+static int scsi_is_ready_now(struct disk_op_s *op)
+{
+    assert(op->drive_fl == &drive);
+    return busy;
+}
+#define malloc_tmp malloc
+static char *znprintf(unsigned size, const char *fmt, ...)
+{
+    char *s = malloc(size);
+    assert(s);
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(s, size, fmt, ap);
+    va_end(ap);
+    return s;
+}
+static void nullTrailingSpace(char *s)
+{
+    size_t n = strlen(s);
+    while (n && s[n - 1] == ' ')
+        s[--n] = 0;
+}
+static void descriptor(u8 *buf, unsigned lba)
+{
+    memset(buf, 0, CDROM_SECTOR_SIZE);
+    memcpy(buf + 1, "CD001\001", 6);
+    if (lba == 17) {
+        memcpy(buf + 7, "EL TORITO SPECIFICATION", 23);
+        buf[7] ^= bad_boot;
+    } else if (lba == stop_lba) {
+        buf[0] = 255;
+        if (invalid)
+            buf[1] = 'X';
+    } else if (lba == pvd_lba) {
+        buf[0] = 1;
+        memset(buf + 40, ' ', 32);
+        memcpy(buf + 40, "BOOT_DISC", 9);
+        buf[72] = 'X'; // Outside the 32-byte volume identifier.
+    } else {
+        buf[0] = 2;
+    }
+}
+static int process_op(struct disk_op_s *op)
+{
+    assert(op->command == CMD_READ && op->drive_fl == &drive);
+    assert(op->lba <= 63);
+    if (!reads)
+        assert(op->lba == 16 && op->count == 2);
+    else
+        assert(op->lba == 17 + reads && op->count == 1);
+    reads++;
+    if (op->lba == short_lba) {
+        op->count = 0;
+        return 0;
+    }
+    for (int i = 0; i < op->count; i++)
+        descriptor((u8 *)op->buf_fl + i * CDROM_SECTOR_SIZE, op->lba + i);
+    return 0;
+}
+"""
+LABEL_CHECKS = r"""
+static void run(unsigned pvd, unsigned stop, int expected, unsigned count)
+{
+    pvd_lba = pvd;
+    stop_lba = stop;
+    reads = 0;
+    char *label = cdrom_media_info(&drive);
+    assert(!!label == expected && reads == count);
+    if (label)
+        assert(!strcmp(label, "BOOT_DISC"));
+    free(label);
+}
+int main(void)
+{
+    run(16, 18, 1, 1);
+    for (unsigned pvd = 18; pvd <= 63; pvd++)
+        run(pvd, pvd + 1, 1, pvd - 16);
+    run(64, 65, 0, 47);
+    run(20, 16, 0, 1);
+    run(20, 19, 0, 3);
+    invalid = 1; run(20, 18, 0, 2); invalid = 0;
+    short_lba = 18; run(20, 21, 0, 2); short_lba = 0;
+    bad_boot = 1; run(16, 18, 0, 1); bad_boot = 0;
+    busy = 1; run(16, 18, 0, 0);
+    return 0;
+}
+"""
+with tempfile.TemporaryDirectory(prefix="seabios-iso9660-label-") as temp:
+    program = Path(temp) / "label.c"
+    binary = Path(temp) / "label"
+    program.write_text(LABEL_STUB + source[end:] + LABEL_CHECKS,
+                       encoding="utf-8")
+    subprocess.run([cc, "-std=gnu11", "-Wall", "-Wextra", "-Werror",
+                    str(program), "-o", str(binary)], check=True)
+    subprocess.run([str(binary)], check=True)
+print("ISO 9660 menu labels: 54 descriptor sequence and read failure checks passed")

@@ -148,6 +148,12 @@ cdrom_load_image(struct drive_s *drive, u32 lba, u16 sectors,
 {
     struct disk_op_s dop = { .drive_fl = drive, .command = CMD_READ,
                              .lba = lba, .buf_fl = dest };
+    // El Torito addresses are 32-bit optical sectors, not virtual sectors.
+    // Refuse an image crossing the addressable range before the first read.
+    u32 blocks = (sectors + 3U) / 4;
+    if (blocks && (blocks - 1 > 0xffffffffU - lba
+                   || (u64)lba + blocks > drive->sectors))
+        return -1;
     unsigned tail = sectors % 4;
     sectors /= 4;
     while (sectors) {
@@ -205,8 +211,11 @@ cdrom_boot(struct drive_s *drive)
     if (strcmp((char*)&buffer[1], "CD001\001EL TORITO SPECIFICATION") != 0)
         return 5;
 
-    // ok, now we calculate the Boot catalog address
+    // The Boot Catalog address is an absolute optical sector number.
+    // Match the INT 13h/4Dh bounds check before issuing a catalog read.
     u32 lba = *(u32*)&buffer[0x47];
+    if (!lba || lba >= drive->sectors)
+        return 7;
 
     // And we read the Boot Catalog
     dop.lba = lba;
@@ -360,8 +369,20 @@ cdrom_media_info(struct drive_s *drive)
         memcmp(bootrec + 1, "CD001\001EL TORITO SPECIFICATION",
                sizeof("CD001\001EL TORITO SPECIFICATION")))
         goto done;
-    if (memcmp(buffer, "\001CD001\001", 7))
-        goto done;
+    // ISO 9660 allows the primary descriptor anywhere in its descriptor
+    // sequence. Keep the common two-block lookup, but allow intervening
+    // descriptors before the PVD. Never search beyond a terminator,
+    // non-ISO record, or a bounded optional menu-label probe.
+    while (memcmp(buffer, "\001CD001\001", 7)) {
+        if (buffer[0] == 255 || memcmp(buffer + 1, "CD001", 5)
+            || dop.lba >= 63)
+            goto done;
+        dop.lba = dop.lba == 0x10 ? 0x12 : dop.lba + 1;
+        dop.count = 1;
+        ret = process_op(&dop);
+        if (ret || dop.count != 1)
+            goto done;
+    }
 
     // The ISO 9660 volume identifier occupies exactly 32 bytes.
     buffer[40 + 32] = 0;
