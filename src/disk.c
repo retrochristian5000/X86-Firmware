@@ -933,6 +933,13 @@ cdemu_134b(struct bregs *regs)
         disk_ret(regs, DISK_RET_EPARAM);
         return;
     }
+    // El Torito 1.0 section 6.2: DL selects the emulated drive or 7Fh
+    // for all drives. Preserve the status interface for no-emulation boots.
+    if (GET_LOW(CDEmu.media) && regs->dl != 0x7f
+        && regs->dl != GET_LOW(CDEmu.emulated_drive)) {
+        disk_ret(regs, DISK_RET_EPARAM);
+        return;
+    }
     memcpy_far(regs->ds, (void*)(regs->si+0), SEG_LOW, &CDEmu, sizeof(CDEmu));
 
     // Return the old status packet before restoring normal drive numbering.
@@ -1197,6 +1204,13 @@ handle_13(struct bregs *regs)
                     return;
                 }
                 disk_13(regs, cdemu_gf);
+                return;
+            }
+            // El Torito floppy emulation exposes only A: and B:.
+            // The original A: becomes B:; the original B: is hidden.
+            if (emudrive < EXTSTART_HD && extdrive < EXTSTART_HD
+                && extdrive > 1) {
+                disk_ret(regs, DISK_RET_EPARAM);
                 return;
             }
             if (extdrive < EXTSTART_CD && ((emudrive ^ extdrive) & 0x80) == 0)

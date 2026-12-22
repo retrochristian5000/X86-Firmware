@@ -11,12 +11,20 @@ edd = src[src.index("static void\ndisk_1341("):
           src.index("// IBM/MS extended read")]
 dispatch = src[src.index("static void\nhandle_legacy_disk("):
                src.index("void VISIBLE16\nhandle_40(")]
+entry = src[src.index("void VISIBLE16\nhandle_13("):
+            src.index("// record completion in BIOS task complete flag")]
 stub = r"""
 #include <assert.h>
 #include <stdint.h>
 typedef uint8_t u8;
 typedef uint16_t u16;
 #define CONFIG_DRIVES 1
+#define CONFIG_CDROM_EMU 1
+#define GET_LOW(x) (x)
+#define GET_GLOBAL(x) (x)
+#define VISIBLE16
+#define DEBUG_HDL_13 0
+#define debug_enter(...) ((void)0)
 #define EXTSTART_HD 0x80
 #define EXTSTART_CD 0xe0
 #define EXTTYPE_FLOPPY 0
@@ -30,6 +38,13 @@ static struct drive_s drives[3][2] = {
     {{0}, {1}}, {{2}, {3}}, {{4}, {5}}
 };
 static int last_id, calls;
+static struct { u8 media, emulated_drive; } CDEmu;
+static struct drive_s emulated = {6};
+static struct drive_s *cdemu_drive_gf = &emulated;
+static void cdemu_134b(struct bregs *r) { assert(0); }
+static void cdemu_134c(struct bregs *r) { assert(0); }
+static void cdemu_134d(struct bregs *r) { assert(0); }
+
 static void disk_ret(struct bregs *r, int status)
 {
     r->ah = status;
@@ -51,6 +66,8 @@ static void disk_13(struct bregs *r, struct drive_s *d)
     else
         disk_ret(r, DISK_RET_SUCCESS);
 }
+static void disk_13XX(struct bregs *r, struct drive_s *d)
+{ disk_ret(r, DISK_RET_EPARAM); }
 static void floppy_13(struct bregs *r, struct drive_s *d)
 {
     calls++;
@@ -64,7 +81,7 @@ static void check(u8 dl, u8 ah, u16 bx, int id, int success)
     struct bregs r = {ah, dl, bx, 0xabcd, 1};
     last_id = -1;
     calls = 0;
-    handle_legacy_disk(&r, dl);
+    handle_13(&r);
     assert(calls == (id >= 0) && last_id == id);
     assert(r.dl == dl && r.cf == !success);
     if (ah == 0x41 && success)
@@ -95,6 +112,28 @@ int main(void)
     }
     check(0x82, 0x41, 0x55aa, -1, 0);
     check(0x00, 0x41, 0x55aa, 0, 0);
+    /* Q167685: emulated A:, old A: becomes B:, old B: hidden. */
+    for (u8 media = 1; media <= 3; media++) {
+        CDEmu.media = media;
+        CDEmu.emulated_drive = 0;
+        check(0, 0x02, 0, 6, 1);
+        check(1, 0x02, 0, 0, 1);
+        check(2, 0x02, 0, -1, 0);
+        check(0x80, 0x02, 0, 2, 1);
+        check(0xe0, 0x02, 0, 4, 1);
+    }
+    /* Hard-disk emulation shifts disks, not floppies or optical drives. */
+    CDEmu.media = 4;
+    CDEmu.emulated_drive = 0x80;
+    check(0, 0x02, 0, 0, 1);
+    check(1, 0x02, 0, 1, 1);
+    check(0x80, 0x02, 0, 6, 1);
+    check(0x81, 0x02, 0, 2, 1);
+    check(0x82, 0x02, 0, 3, 1);
+    check(0xe0, 0x02, 0, 4, 1);
+    CDEmu.media = 0;
+    check(1, 0x02, 0, 1, 1);
+    check(0x80, 0x02, 0, 2, 1);
     return 0;
 }
 """
@@ -104,8 +143,8 @@ if not cc:
 with tempfile.TemporaryDirectory(prefix="seabios-int13-dispatch-") as tmp:
     c = Path(tmp) / "test.c"
     exe = Path(tmp) / "test"
-    c.write_text(stub + edd + helpers + dispatch + checks)
+    c.write_text(stub + edd + helpers + dispatch + entry + checks)
     subprocess.run([cc, "-std=gnu11", "-Wall", "-Wextra", "-Werror",
                     "-Wno-unused-parameter", str(c), "-o", str(exe)], check=True)
     subprocess.run([str(exe)], check=True)
-print("INT 13h drive dispatch and EDD handshake: 27 cases passed")
+print("INT 13h drive dispatch and EDD handshake: 50 cases passed")

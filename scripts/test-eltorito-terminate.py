@@ -22,8 +22,8 @@ typedef uint16_t u16;
 #define SET_BDA(x, v) ((x) = (v))
 #define DISK_RET_EPARAM 1
 #define DISK_RET_SUCCESS 0
-struct bregs { u8 al; u16 ds, si; int status; };
-struct __attribute__((packed)) packet { u8 size, media, drive, rest[16]; };
+struct bregs { u8 al, dl; u16 ds, si; int status; };
+struct __attribute__((packed)) packet { u8 size, media, emulated_drive, rest[16]; };
 static struct packet CDEmu, returned;
 static u16 CDEmuSavedEquipment, equipment_list_flags;
 static u8 hdcount;
@@ -43,9 +43,9 @@ static void memcpy_far(u16 ds, void *dst, u16 seg, void *src, unsigned n)
 }
 """
 checks = r"""
-static void call(u8 al, u16 si, int expected)
+static void call(u8 al, u8 dl, u16 si, int expected)
 {
-    struct bregs regs = {al, 0x1000, si, -1};
+    struct bregs regs = {al, dl, 0x1000, si, -1};
     int before = copies;
     cdemu_134b(&regs);
     assert(regs.status == expected && copies == before + !expected);
@@ -54,28 +54,35 @@ int main(void)
 {
     CDEmu = (struct packet){19, 4, 0x80, {0}};
     hdcount = 3;
-    call(1, 0x100, 0);
+    call(1, CDEmu.emulated_drive, 0x100, 0);
     assert(CDEmu.media == 4 && hdcount == 3 && returned.media == 4);
-    call(2, 0x100, 1);
-    call(0, 0xffee, 1);
+    call(2, 0x80, 0x100, 1);
+    call(0, 0x80, 0xffee, 1);
     assert(CDEmu.media == 4 && hdcount == 3);
-    call(0, 0xffed, 0);
+    call(1, 0x81, 0x100, 1);
+    call(0, 0x81, 0x100, 1);
+    assert(CDEmu.media == 4 && hdcount == 3);
+    call(0, 0x7f, 0xffed, 0);
     assert(!CDEmu.media && hdcount == 2 && returned.media == 4);
-    call(0, 0x100, 0);
+    call(0, CDEmu.emulated_drive, 0x100, 0);
     assert(hdcount == 2 && !returned.media);
     for (unsigned i = 0; i < 3; i++) {
         CDEmu.media = i + 1;
+        CDEmu.emulated_drive = 0;
         CDEmuSavedEquipment = i == 0 ? 0 : i == 1 ? 1 : 0x41;
         equipment_list_flags = 0x4241;
-        call(1, 0x100, 0);
+        call(1, CDEmu.emulated_drive, 0x100, 0);
         assert(equipment_list_flags == 0x4241);
-        call(0, 0x100, 0);
+        call(0, 1, 0x100, 1);
+        assert(CDEmu.media == i + 1 && equipment_list_flags == 0x4241);
+        call(0, CDEmu.emulated_drive, 0x100, 0);
         assert(!CDEmu.media && hdcount == 2);
         assert(equipment_list_flags == (0x4200 | CDEmuSavedEquipment));
     }
     CDEmu.media = 4;
+    CDEmu.emulated_drive = 0x80;
     hdcount = 0;
-    call(0, 0x100, 0);
+    call(0, CDEmu.emulated_drive, 0x100, 0);
     assert(!hdcount && !CDEmu.media);
     return 0;
 }
