@@ -36,7 +36,7 @@ struct __attribute__((packed)) int13ext_s {
     struct segoff_s data;
     u64 lba;
 };
-struct bregs { u16 si, ds; u8 dl; int status; };
+struct bregs { u16 si, ds; u8 dl, al; int status; };
 struct drive_s { u64 sectors; };
 struct disk_op_s {
     u64 lba; u16 command, count;
@@ -84,12 +84,13 @@ static int send_disk_op(struct disk_op_s *op)
     return backend_status;
 }
 """ + disk[start:end] + r"""
-static u8 drive_number = 0x80;
+static u8 drive_number = 0x80, write_flag;
 static void run(u16 si, u8 size, u8 reserved, u64 lba, u16 count,
                 u32 data, int command, int want_status,
                 u16 want_count, unsigned want_calls)
 {
-    struct bregs regs = { .si = si, .dl = drive_number, .status = -1 };
+    struct bregs regs = { .si = si, .dl = drive_number, .al = write_flag,
+                          .status = -1 };
     struct drive_s drive = { .sectors = capacity };
     expected_lba = lba;
     packet_offset = si;
@@ -141,6 +142,19 @@ int main(void)
     run(0x100, 16, 0, 0, 128, UINT32_MAX, CMD_VERIFY, 1, 0, 0);
     run(0x100, 16, 0, 0, 2, UINT32_MAX, CMD_WRITE, 1, 0, 0);
     run(0x100, 16, 0, 0, 2, UINT32_MAX, CMD_SEEK, 0, 2, 1);
+    /* EDD 3.0 AH=43h: no verify is advertised by AH=48h.
+     * Only AL=0 and 1 may reach the write backend; reject all others. */
+    for (unsigned flag = 0; flag <= UINT8_MAX; flag++) {
+        write_flag = flag;
+        run(0x100, 16, 0, 10, 2, 0x1000, CMD_WRITE,
+            flag > 1, flag > 1 ? 0 : 2, flag > 1 ? 0 : 1);
+    }
+    /* Verify flags belong only to the write function. */
+    write_flag = 0xff;
+    run(0x100, 16, 0, 10, 2, 0x1000, CMD_READ, 0, 2, 1);
+    run(0x100, 16, 0, 10, 0, 0x1000, CMD_WRITE, 1, 0, 0);
+    run(0xfff1, 16, 0, 10, 2, 0x1000, CMD_WRITE, 1, 2, 0);
+    write_flag = 0;
     capacity = 100;
     backend_count = 1;
     backend_status = 0x20;

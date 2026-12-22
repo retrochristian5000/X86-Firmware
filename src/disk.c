@@ -233,6 +233,15 @@ extended_access(struct bregs *regs, struct drive_s *drive_fl, u16 command)
         return;
     }
 
+    // EDD 3.0 section 5.3: AL=0 or 1 writes without verify.
+    // We do not advertise WRITE VERIFY in AH=48h. Reject AL=2 and
+    // reserved values before issuing any write to the device.
+    if (command == CMD_WRITE && regs->al > 1) {
+        SET_FARVAR(regs->ds, param_far->count, 0);
+        disk_ret(regs, DISK_RET_EPARAM);
+        return;
+    }
+
     // Get lba and check.
     dop.lba = GET_FARVAR(regs->ds, param_far->lba);
     dop.command = command;
