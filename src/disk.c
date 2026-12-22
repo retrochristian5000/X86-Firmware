@@ -768,10 +768,16 @@ cdrom_edd_capacity(struct bregs *regs, struct drive_s *drive_fl)
     dop.command = CMD_READ_CAPACITY;
     dop.count = 1;
     dop.buf_fl = MAKE_FLATPTR(GET_SEG(SS), &cap);
-    if (send_disk_op(&dop) || dop.count != 1) {
-        // Collect the sense so a pending change is reported by AH=49h.
-        cdrom_sense_status(drive_fl, regs->dl);
-        return;
+    int tries;
+    for (tries = 0; ; tries++) {
+        dop.count = 1;
+        if (!send_disk_op(&dop) && dop.count == 1)
+            break;
+        // Unit attention can hide an inserted disc's real capacity.
+        // Consume it, preserve AH=49h's change latch and retry once.
+        int status = cdrom_sense_status(drive_fl, regs->dl);
+        if (tries || status != DISK_RET_ECHANGED)
+            return;
     }
     u32 last = be32_to_cpu(cap.sectors);
     if (be32_to_cpu(cap.blksize) != GET_FLATPTR(drive_fl->blksize)
@@ -825,46 +831,35 @@ disk_1349(struct bregs *regs, struct drive_s *drive_fl)
     disk_ret(regs, changed ? DISK_RET_ECHANGED : DISK_RET_SUCCESS);
 }
 
-static void
-disk_134e01(struct bregs *regs, struct drive_s *drive_fl)
-{
-    disk_ret(regs, DISK_RET_SUCCESS);
-}
-
-static void
-disk_134e03(struct bregs *regs, struct drive_s *drive_fl)
-{
-    disk_ret(regs, DISK_RET_SUCCESS);
-}
-
-static void
-disk_134e04(struct bregs *regs, struct drive_s *drive_fl)
-{
-    disk_ret(regs, DISK_RET_SUCCESS);
-}
-
-static void
-disk_134e06(struct bregs *regs, struct drive_s *drive_fl)
-{
-    disk_ret(regs, DISK_RET_SUCCESS);
-}
-
-static void
-disk_134eXX(struct bregs *regs, struct drive_s *drive_fl)
-{
-    disk_ret(regs, DISK_RET_EPARAM);
-}
-
-// IBM/MS set hardware configuration
+// IBM/MS set hardware configuration (Phoenix EDD 3.0 section 5.10).
 static void
 disk_134e(struct bregs *regs, struct drive_s *drive_fl)
 {
+    if (regs->dl >= EXTSTART_CD) {
+        // Legacy ATA packet commands always use PIO, so disabling BIOS
+        // DMA is already satisfied and does not affect another device.
+        // Neither PIO timing nor prefetch is configured by this service.
+        if (regs->al == 0x06
+            && GET_FLATPTR(drive_fl->type) == DTYPE_ATA_ATAPI) {
+            regs->al = 0;
+            disk_ret(regs, DISK_RET_SUCCESS);
+        } else {
+            disk_ret(regs, DISK_RET_EPARAM);
+        }
+        return;
+    }
+
+    // Preserve existing fixed-disk behavior.
     switch (regs->al) {
-    case 0x01: disk_134e01(regs, drive_fl); break;
-    case 0x03: disk_134e03(regs, drive_fl); break;
-    case 0x04: disk_134e04(regs, drive_fl); break;
-    case 0x06: disk_134e06(regs, drive_fl); break;
-    default:   disk_134eXX(regs, drive_fl); break;
+    case 0x01:
+    case 0x03:
+    case 0x04:
+    case 0x06:
+        disk_ret(regs, DISK_RET_SUCCESS);
+        break;
+    default:
+        disk_ret(regs, DISK_RET_EPARAM);
+        break;
     }
 }
 

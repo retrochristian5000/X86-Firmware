@@ -10,7 +10,9 @@ disk = (root / "src/disk.c").read_text()
 sense_fn = disk[disk.index("// Media changes seen on each CD drive"):
                 disk.index("// Perform read/write/verify using old-style")]
 ah49 = disk[disk.index("static void\ndisk_1349("):
-            disk.index("static void\ndisk_134e01(")]
+            disk.index("// IBM/MS set hardware configuration")]
+config = disk[disk.index("// IBM/MS set hardware configuration"):
+              disk.index("static void\ndisk_13XX(")]
 eject = disk[disk.index("// IBM/MS eject media"):
              disk.index("// IBM/MS extended seek")]
 capacity = disk[disk.index("// Report the capacity of the disc"):
@@ -41,6 +43,9 @@ typedef uint64_t u64;
 #define CMD_TEST_UNIT_READY 0x22
 #define CMD_READ_CAPACITY 0x23
 #define CMD_EJECT 0x24
+#define DTYPE_ATA_ATAPI 5
+#define DTYPE_AHCI_ATAPI 6
+#define DTYPE_ATA 7
 #define DISK_RET_ELOCKED 0xb1
 #define DISK_RET_ENOTREMOVABLE 0xb2
 #define DISK_RET_EINUSE 0xb3
@@ -61,7 +66,7 @@ typedef uint64_t u64;
 #define SET_LOW(v, x) ((v) = (x))
 #define GET_SEG(s) 0
 #define MAKE_FLATPTR(seg, p) ((void *)(p))
-struct drive_s { u16 blksize; };
+struct drive_s { u16 blksize; u8 type; };
 struct cdbres_read_capacity { u32 sectors; u32 blksize; } __attribute__((packed));
 struct int13dpt_s { u16 size, infos; u32 cylinders, heads, spt; uint64_t sector_count; u16 blksize; } __attribute__((packed));
 static struct int13dpt_s edd;
@@ -101,6 +106,7 @@ static unsigned head, tail, turs, senses;
 static int sense_fails;
 static u8 pending_key, pending_asc, pending_ascq;
 static u32 disc = 1000;
+static unsigned capacity_reads, capacity_ua;
 static unsigned ejects;
 static int eject_unit_attention;
 static u8 eject_key, eject_asc, eject_ascq;
@@ -127,6 +133,11 @@ static int send_disk_op(struct disk_op_s *op)
     }
     if (op->command == CMD_READ_CAPACITY) {
         assert(op->count == 1);
+        capacity_reads++;
+        if (capacity_ua) {
+            capacity_ua--;
+            return eject_fail(0x06, 0x28, 0);
+        }
         if (!disc)
             return eject_fail(0x02, 0x3a, 0);
         struct cdbres_read_capacity *c = op->buf_fl;
@@ -229,12 +240,55 @@ int main(void)
     CDRom_changed[0] = CDRom_changed[1] = 0;
 
     // AH=48h: a readable disc reports its real capacity.
-    struct drive_s cdd = { 2048 };
+    struct drive_s cdd = { .blksize = 2048, .type = DTYPE_ATA_ATAPI };
     struct bregs regs = { .dl = 0xe0 };
     edd = (struct int13dpt_s){ .infos = 0x74, .sector_count = ~0ULL };
     regs.si = 0;
     cdrom_edd_capacity(&regs, &cdd);
     assert(edd.infos == 0x34 && edd.sector_count == 1000);
+
+    // AH=48h immediately after a media swap must retry the capacity
+    // command once after clearing unit attention, retaining AH=49h's latch.
+    disc = 1734;
+    capacity_ua = 1;
+    edd = (struct int13dpt_s){ .infos = 0x74, .sector_count = ~0ULL };
+    unsigned cap_before = capacity_reads;
+    cdrom_edd_capacity(&regs, &cdd);
+    assert(capacity_reads == cap_before + 2);
+    assert(edd.infos == 0x34 && edd.sector_count == 1734);
+    assert(ah49() == DISK_RET_ECHANGED);
+    assert(ah49() == DISK_RET_SUCCESS);
+
+    // Repeated unit attention must not cause an unbounded BIOS wait.
+    capacity_ua = 3;
+    cap_before = capacity_reads;
+    edd = (struct int13dpt_s){ .infos = 0x74, .sector_count = ~0ULL };
+    cdrom_edd_capacity(&regs, &cdd);
+    assert(capacity_reads == cap_before + 2 && capacity_ua == 1);
+    assert(edd.infos == 0x74 && edd.sector_count == ~0ULL);
+    capacity_ua = 0;
+    assert(ah49() == DISK_RET_ECHANGED);
+
+    // Phoenix EDD AH=4Eh must not claim unsupported optical mode changes.
+    // Legacy ATA packet transfers already use PIO; disabling DMA is safe.
+    for (unsigned type = DTYPE_ATA_ATAPI; type <= DTYPE_AHCI_ATAPI; type++) {
+        cdd.type = type;
+        for (unsigned al = 0; al < 256; al++) {
+            regs = (struct bregs){ .dl = 0xe0, .al = al };
+            disk_134e(&regs, &cdd);
+            if (type == DTYPE_ATA_ATAPI && al == 6)
+                assert(!regs.cf && !regs.ah && !regs.al);
+            else
+                assert(regs.cf && regs.ah == DISK_RET_EPARAM);
+        }
+    }
+    cdd.type = DTYPE_ATA_ATAPI;
+    // Existing fixed disk behavior is outside this optical-drive change.
+    for (unsigned al = 0; al < 256; al++) {
+        regs = (struct bregs){ .dl = 0x80, .al = al };
+        disk_134e(&regs, &cdd);
+        assert(regs.cf == !(al == 1 || al == 3 || al == 4 || al == 6));
+    }
 
     // AH=46h refuses while the BIOS lock count is held.
     CDRom_locks[0] = 1;
@@ -319,7 +373,7 @@ int main(void)
 with tempfile.TemporaryDirectory(prefix="seabios-cd-change-") as tmp:
     src = Path(tmp) / "test.c"
     exe = Path(tmp) / "test"
-    src.write_text(stub + sense_fn + ah49 + eject + capacity + checks)
+    src.write_text(stub + sense_fn + ah49 + config + eject + capacity + checks)
     subprocess.run(["cc", "-std=gnu11", "-Wall", "-Wextra", "-Werror",
                     "-o", str(exe), str(src)], check=True)
     subprocess.run([str(exe)], check=True)

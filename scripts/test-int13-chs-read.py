@@ -20,9 +20,10 @@ typedef uint64_t u64;
 #define noinline
 #define DISK_RET_EPARAM 1
 #define CMD_READ 2
+#define GET_FLATPTR(x) (x)
 #define MAKE_FLATPTR(s, o) ((void *)(uintptr_t)(((u32)(s)<<4)+(o)))
 struct chs_s { u16 cylinder, head, sector; };
-struct drive_s { struct chs_s lchs; };
+struct drive_s { struct chs_s lchs; u64 sectors; };
 struct disk_op_s {
     struct drive_s *drive_fl;
     u16 command, count;
@@ -68,7 +69,7 @@ static void check(struct drive_s *d, unsigned c, unsigned h, unsigned s,
 }
 int main(void)
 {
-    struct drive_s f = {{80,2,18}}, h = {{1024,256,63}};
+    struct drive_s f = {{80,2,18}, 2880}, h = {{1024,256,63}, 16515072};
     check(&f,0,0,1,1,1);
     check(&f,0,0,18,2,1);
     check(&f,79,1,18,1,1);
@@ -83,6 +84,11 @@ int main(void)
     check(&h,1023,255,63,1,1);
     check(&h,1023,255,63,2,0);
     check(&h,0,0,1,128,1);
+    // A disk may be shorter than its advertised CHS geometry.
+    f.sectors = 2879;
+    check(&f,79,1,17,1,1);
+    check(&f,79,1,17,2,0);
+    check(&f,79,1,18,1,0);
     partial=1;
     check(&f,0,0,1,2,1);
     return 0;
@@ -98,4 +104,4 @@ with tempfile.TemporaryDirectory(prefix="seabios-int13-chs-") as tmp:
     subprocess.run([cc, "-std=gnu11", "-Wall", "-Wextra", "-Werror",
                     str(source), "-o", str(binary)], check=True)
     subprocess.run([str(binary)], check=True)
-print("INT 13h CHS read: 15 boundary and status checks passed")
+print("INT 13h CHS read: 18 boundary and status checks passed")
