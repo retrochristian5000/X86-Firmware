@@ -202,6 +202,19 @@ prepareboot(void)
     malloc_prepboot();
     e820_prepboot();
 
+    // Existing QEMU Dell EISA machines supply this platform selector.
+    // Check the actual slot-0 I/O ID, not the marker alone, before
+    // writing the BIOS signature (the checksum is recalculated below).
+    if (CONFIG_QEMU) {
+        u64 model = romfile_loadint("opt/org.seabios/whp-dell-model", 0);
+        u32 id = model == 1 ? 0x0100ac10 : model == 2 ? 0x0200ac10
+                            : model == 3 ? 0x0500ac10 : 0;
+        if (id && inl(0xc80) == id) {
+            EisaBoardId = id;
+            memcpy(BiosEisaSignature, "EISA", 4);
+        }
+    }
+
     HaveRunPost = 2;
 
     // Setup bios checksum.

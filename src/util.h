@@ -240,6 +240,8 @@ extern int HaveRunPost;
 extern struct bios_config_table_s BIOS_CONFIG_TABLE;
 extern struct floppy_dbt_s diskette_param_table;
 extern u8 BiosChecksum;
+extern u32 EisaBoardId;
+extern char BiosEisaSignature[4];
 int in_post(void);
 void mathcp_setup(void);
 

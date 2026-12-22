@@ -472,6 +472,100 @@ handle_15c1(struct bregs *regs)
     set_code_success(regs);
 }
 
+// EISA v3.10 sections 4.8.1.1-3: advertise the bus only on the
+// existing QEMU Dell EISA profiles, after validating their board ID.
+u32 EisaBoardId VARFSEG;
+char BiosEisaSignature[4] VARFSEGFIXED(0xffd9);
+
+// Each descriptor represents up to 64 MiB of usable RAM. Splitting into
+// separate functions avoids a fixed nine-descriptor truncation and never
+// exposes reserved E820 regions as system memory.
+static int
+eisa_memory_function(unsigned function, u32 *base, u32 *kib)
+{
+    unsigned count = 0;
+    for (int i = 0; i < GET_GLOBAL(e820_count); i++) {
+        if (GET_GLOBAL(e820_list[i].type) != E820_RAM)
+            continue;
+        u64 start = GET_GLOBAL(e820_list[i].start);
+        u64 size = GET_GLOBAL(e820_list[i].size);
+        if (start >= LEGACY_4_GIB || !size)
+            continue;
+        u64 end = size > LEGACY_4_GIB - start
+            ? LEGACY_4_GIB : start + size;
+        start = (start + 1023) & ~1023ull;
+        end &= ~1023ull;
+        while (start < end) {
+            u32 length = end - start > 0x4000000u
+                ? 0x4000000u : (u32)(end - start);
+            if (count == function && base && kib) {
+                *base = start;
+                *kib = length >> 10;
+                return 1;
+            }
+            count++;
+            start += length;
+        }
+    }
+    return base ? 0 : count;
+}
+
+static void
+handle_15d8(struct bregs *regs)
+{
+    u32 id = GET_GLOBAL(EisaBoardId);
+    if (!id || (regs->al != 0 && regs->al != 1)) {
+        set_code_invalid_silent(regs, RET_EUNSUPPORTED);
+        return;
+    }
+    // The QEMU EISA bus exposes 16 logical slots; only slot 0 has
+    // configuration data. Do not invent entries for expansion cards.
+    if (regs->cl) {
+        set_code_invalid_silent(regs, regs->cl >= 16 ? 0x80 : 0x83);
+        return;
+    }
+    unsigned count = eisa_memory_function(0, NULL, NULL);
+    if (count > 255) {
+        set_code_invalid_silent(regs, 0x87);
+        return;
+    }
+    if (regs->al == 0) {
+        regs->al = 0x10; // Embedded system board, readable ID
+        regs->bx = regs->cx = 0; // No external configuration utility/file
+        regs->dh = count;
+        regs->dl = count ? 2 : 0; // Memory entries
+        regs->di = id;
+        regs->si = id >> 16;
+        set_code_success(regs);
+        return;
+    }
+    u32 base, kib;
+    if (!eisa_memory_function(regs->ch, &base, &kib)) {
+        set_code_invalid_silent(regs, 0x81);
+        return;
+    }
+    if (!legacy_buffer_fits(regs->si, 320)) {
+        set_code_invalid_silent(regs, RET_EUNSUPPORTED);
+        return;
+    }
+    // Fixed 320-byte function record, including the seven-byte memory
+    // descriptor at offset 73h. Zero size encodes exactly 64 MiB.
+    u8 *buf = (void*)(u32)regs->si;
+    memset_far(regs->ds, buf, 0, 320);
+    for (int i = 0; i < 4; i++)
+        SET_FARVAR(regs->ds, buf[i], (u8)(id >> (8 * i)));
+    SET_FARVAR(regs->ds, buf[4], 0x10);
+    SET_FARVAR(regs->ds, buf[0x22], 2);
+    SET_FARVAR(regs->ds, buf[0x73], 1); // Writable system RAM, last entry
+    SET_FARVAR(regs->ds, buf[0x74], 0x0a); // 32-bit decode/data width
+    SET_FARVAR(regs->ds, buf[0x75], (u8)(base >> 8));
+    SET_FARVAR(regs->ds, buf[0x76], (u8)(base >> 16));
+    SET_FARVAR(regs->ds, buf[0x77], (u8)(base >> 24));
+    SET_FARVAR(regs->ds, buf[0x78], (u8)kib);
+    SET_FARVAR(regs->ds, buf[0x79], (u8)(kib >> 8));
+    set_code_success(regs);
+}
+
 static void
 handle_15e801(struct bregs *regs)
 {
@@ -574,6 +668,7 @@ handle_15(struct bregs *regs)
     case 0xc0: handle_15c0(regs); break;
     case 0xc1: handle_15c1(regs); break;
     case 0xc2: handle_15c2(regs); break;
+    case 0xd8: handle_15d8(regs); break;
     case 0xda: handle_15da(regs); break;
     case 0xe8: handle_15e8(regs); break;
     default:   handle_15XX(regs); break;
