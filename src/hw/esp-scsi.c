@@ -57,6 +57,11 @@
 #define ESP_STAT_CD      0x02
 #define ESP_STAT_MSG     0x04
 #define ESP_STAT_TC      0x10
+#define ESP_STAT_INT     0x80
+#define ESP_STAT_PHASE   0x07
+#define ESP_PHASE_STATUS (ESP_STAT_CD | ESP_STAT_DI)
+
+#define ESP_SCSI_TIMEOUT 32000 // ms, as AHCI and ATA requests
 
 #define ESP_INTR_FC      0x08
 #define ESP_INTR_BS      0x10
@@ -117,6 +122,7 @@ esp_scsi_process_op(struct disk_op_s *op)
         outb(cdbcmd[i], iobase + ESP_FIFO);
     outb(ESP_CMD_SELATN, iobase + ESP_CMD);
 
+    u32 end = timer_calc(ESP_SCSI_TIMEOUT);
     for (state = 0;;) {
         u8 stat = inb(iobase + ESP_RSTAT);
         u8 intr;
@@ -153,9 +159,16 @@ esp_scsi_process_op(struct disk_op_s *op)
             continue;
         }
 
-        /* Request message in data.  */
-        if (state == 2) {
+        /*
+         * Request status and message in data, but only once the target has
+         * entered the STATUS phase.  After a DMA write, TC is set when the
+         * data reaches the chip, before the device finishes the command; an
+         * ICCS issued during DATA OUT is lost and the bus stays in STATUS.
+         */
+        if (state == 2 && (stat & ESP_STAT_INT)
+            && (stat & ESP_STAT_PHASE) == ESP_PHASE_STATUS) {
             state++;
+            inb(iobase + ESP_RINTR);
             outb(ESP_CMD_ICCS, iobase + ESP_CMD);
             continue;
         }
@@ -167,6 +180,10 @@ esp_scsi_process_op(struct disk_op_s *op)
             inb(iobase + ESP_FIFO);
             outb(ESP_CMD_MSGACC, iobase + ESP_CMD);
             break;
+        }
+        if (timer_check(end)) {
+            warn_timeout();
+            return DISK_RET_ETIMEOUT;
         }
         usleep(5);
     }

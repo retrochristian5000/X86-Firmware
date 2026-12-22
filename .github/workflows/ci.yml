@@ -171,6 +171,9 @@ jobs:
       - name: Verify AHCI command waits end on dead or stuck controllers
         run: python3 scripts/test-ahci-timeouts.py
 
+      - name: Verify ESP SCSI waits for STATUS before ICCS and times out
+        run: python3 scripts/test-esp-scsi-phases.py
+
       - name: Verify CD media-change reporting through INT 13h
         run: python3 scripts/test-cdrom-media-change.py
 
