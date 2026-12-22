@@ -219,6 +219,9 @@ jobs:
       - name: Verify RTC alarm ownership across interrupt yields
         run: python3 scripts/test-rtc-alarm-race.py
 
+      - name: Assemble DOS COM real-mode BIOS compatibility probe
+        run: python3 scripts/test-com-bios.py --assemble-only
+
       - name: Test laptop APM record validator
         run: |
           test_bin="$(mktemp)"
