@@ -9,7 +9,7 @@ import tempfile
 root = Path(__file__).resolve().parents[1]
 source = (root / "src/hw/ata.c").read_text()
 start = source.index("static int\nata_pio_transfer(")
-end = source.index("// ATA DMA transfers", start)
+end = source.index(" * ATA DMA transfers", start)
 body = source[start:source.rindex("/****", start, end)]
 program = r"""
 #include <assert.h>
