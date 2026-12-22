@@ -282,8 +282,11 @@ extended_access(struct bregs *regs, struct drive_s *drive_fl, u16 command)
 
     // Report media changes and missing media instead of a generic error;
     // reading the sense also lets the next command succeed.
+    // A locally rejected optical write sent no packet to the drive.
+    // REQUEST SENSE could consume a pending notification and mislabel
+    // write protection as a media change.
     if (CDROM_DRIVERS && status && status != DISK_RET_EPARAM
-        && regs->dl >= EXTSTART_CD) {
+        && status != DISK_RET_EWRITEPROTECT && regs->dl >= EXTSTART_CD) {
         int sense_status = cdrom_sense_status(drive_fl, regs->dl);
         if (sense_status)
             status = sense_status;

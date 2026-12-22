@@ -13,7 +13,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 ahci_c = (ROOT / "src/hw/ahci.c").read_text(encoding="utf-8")
 start = ahci_c.index("static int ahci_command(")
-end = ahci_c.index("#define CDROM_CDB_SIZE", start)
+end = ahci_c.index("int ahci_atapi_process_op(", start)
 function = ahci_c[start:end]
 
 def defines(path, names):

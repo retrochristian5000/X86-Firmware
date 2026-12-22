@@ -468,3 +468,128 @@ with tempfile.TemporaryDirectory(prefix="seabios-atapi-packet-") as temp:
                     str(test), "-o", str(binary)], check=True)
     subprocess.run([str(binary)], check=True)
 print("ATAPI negotiated packet size checks passed")
+
+# Exercise actual AHCI PACKET preparation. Required DMADIR is the
+# device-to-host bit, not the W bit in the AHCI command header.
+fis_start = source.index("static void sata_prep_atapi(")
+fis_end = source.index("// ahci register access helpers", fis_start)
+op_start = source.index("int ahci_atapi_process_op(")
+op_end = source.index("// read/write count blocks", op_start)
+ahci_header = (ROOT / "src/hw/ahci.h").read_text(encoding="utf-8")
+ahci_header = ahci_header.replace('#include "block.h" // struct drive_s', "")
+ahci_header = ahci_header.replace('#include "types.h" // u32', "")
+packet_test = r"""
+#include <assert.h>
+#include <stdint.h>
+#include <stddef.h>
+#include <string.h>
+typedef uint8_t u8;
+typedef uint16_t u16;
+typedef uint32_t u32;
+struct drive_s { int dummy; };
+struct disk_op_s {
+    struct drive_s *drive_fl;
+    int command;
+    u16 count;
+    void *buf_fl;
+};
+#define CONFIG_AHCI 1
+#define CMD_READ 2
+#define CMD_WRITE 3
+#define CMD_FORMAT 5
+#define CMD_TEST_UNIT_READY 0x22
+#define DISK_RET_SUCCESS 0
+#define DISK_RET_EPARAM 1
+#define DISK_RET_EWRITEPROTECT 3
+#define DISK_RET_EBADTRACK 0x0c
+#define ATA_CMD_PACKET 0xa0
+#define memset_fl memset
+#define container_of(ptr, type, field) ((type *)((char *)(ptr)-offsetof(type,field)))
+""" + ahci_header + r"""
+static int blocksize, fills, submits;
+static unsigned wanted_size;
+static u8 wanted_feature;
+static u32 wanted_total;
+static int scsi_fill_cmd(struct disk_op_s *op, void *cmd, int maxcdb)
+{
+    (void)op;
+    assert((unsigned)maxcdb == wanted_size);
+    for (unsigned i=0; i<16; i++)
+        assert(((u8 *)cmd)[i] == 0);
+    memset(cmd, 0x5a, maxcdb);
+    fills++;
+    return blocksize;
+}
+static int default_process_op(struct disk_op_s *op)
+{ (void)op; return 1; }
+static int ahci_command(struct ahci_port_s *port, int iswrite, int isatapi,
+                        void *buffer, u32 total)
+{
+    (void)buffer;
+    assert(!iswrite && isatapi && total == wanted_total);
+    assert(port->cmd->fis.feature == wanted_feature);
+    assert(port->cmd->fis.command == ATA_CMD_PACKET);
+    assert(port->cmd->fis.lba_mid == (u8)blocksize);
+    assert(port->cmd->fis.lba_high == (blocksize >> 8));
+    for (unsigned i=wanted_size; i<16; i++)
+        assert(port->cmd->atapi[i] == 0);
+    submits++;
+    return 0;
+}
+""" + source[fis_start:fis_end] + source[op_start:op_end] + r"""
+int main(void)
+{
+    struct ahci_cmd_s cmd;
+    struct ahci_port_s port = {.cmd=&cmd};
+    struct disk_op_s op = {.drive_fl=&port.drive, .count=1,
+                            .buf_fl=(void *)(uintptr_t)0x10000};
+    for (unsigned size=12; size<=16; size+=4) {
+        wanted_size = port.atapi_packet_size = size;
+        for (unsigned required=0; required<2; required++) {
+            port.atapi_dmadir=required;
+            for (unsigned count=0; count<=2; count++) {
+                op.command=CMD_READ;
+                op.count=count;
+                blocksize=2048;
+                wanted_total=count*2048;
+                wanted_feature=1|(count && required ? 4:0);
+                memset(&cmd, 0xff, sizeof(cmd));
+                fills=submits=0;
+                assert(!ahci_atapi_process_op(&op));
+                assert(fills==1 && submits==(count!=0));
+            }
+            op.command=CMD_TEST_UNIT_READY;
+            op.count=0;
+            blocksize=0;
+            wanted_total=0;
+            wanted_feature=1;
+            memset(&cmd, 0xff, sizeof(cmd));
+            fills=submits=0;
+            assert(!ahci_atapi_process_op(&op) && fills==1 && submits==1);
+            for (int command=CMD_WRITE; command<=CMD_FORMAT; command+=2) {
+                op.command=command;
+                op.count=1;
+                fills=submits=0;
+                assert(ahci_atapi_process_op(&op)==DISK_RET_EWRITEPROTECT);
+                assert(!fills && !submits);
+            }
+        }
+    }
+    op.command=CMD_READ;
+    port.atapi_packet_size=0;
+    assert(ahci_atapi_process_op(&op)==DISK_RET_EPARAM);
+    port.atapi_packet_size=13;
+    assert(ahci_atapi_process_op(&op)==DISK_RET_EPARAM);
+    return 0;
+}
+"""
+with tempfile.TemporaryDirectory(prefix="seabios-ahci-packet-") as temp:
+    test = Path(temp) / "test.c"
+    binary = Path(temp) / "test"
+    test.write_text(packet_test, encoding="utf-8")
+    subprocess.run([cc, "-std=gnu11", "-Wall", "-Wextra", "-Werror",
+                    str(test), "-o", str(binary)], check=True)
+    subprocess.run([str(binary)], check=True)
+assert "port->atapi_dmadir = !!(buffer[62] & (1 << 15))" in source
+assert "port->atapi_packet_size = ata_packet_size(buffer[0])" in source
+print("26 AHCI PACKET direction, length and read-only command cases passed")

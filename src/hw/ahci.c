@@ -61,11 +61,15 @@ static void sata_prep_readwrite(struct sata_cmd_fis *fis,
     fis->device       = ((lba >> 24) & 0xf) | ATA_CB_DH_LBA;
 }
 
-static void sata_prep_atapi(struct sata_cmd_fis *fis, u16 blocksize)
+static void sata_prep_atapi(struct sata_cmd_fis *fis, u16 blocksize,
+                            u32 total, u8 dmadir)
 {
     memset_fl(fis, 0, sizeof(*fis));
     fis->command  = ATA_CMD_PACKET;
-    fis->feature  = 1; /* dma */
+    // ACS-3 7.18.4: DMA direction is required only when IDENTIFY word
+    // 62 bit 15 says so. Set DMADIR for device-to-host data, never for
+    // a command with no data phase or a legacy drive.
+    fis->feature  = 1 | (total && dmadir ? 4 : 0);
     fis->lba_mid  = blocksize;
     fis->lba_high = blocksize >> 8;
 }
@@ -246,8 +250,6 @@ static int ahci_command(struct ahci_port_s *port_gf, int iswrite, int isatapi,
     return success ? 0 : -1;
 }
 
-#define CDROM_CDB_SIZE 12
-
 int ahci_atapi_process_op(struct disk_op_s *op)
 {
     if (! CONFIG_AHCI)
@@ -259,11 +261,19 @@ int ahci_atapi_process_op(struct disk_op_s *op)
 
     if (op->command == CMD_WRITE || op->command == CMD_FORMAT)
         return DISK_RET_EWRITEPROTECT;
-    int blocksize = scsi_fill_cmd(op, cmd->atapi, CDROM_CDB_SIZE);
+    u8 packet_size = port_gf->atapi_packet_size;
+    if (packet_size != 12 && packet_size != 16)
+        return DISK_RET_EPARAM;
+    // AHCI's ACMD field is 16 bytes even for a 12-byte ATA packet.
+    memset_fl(cmd->atapi, 0, 16);
+    int blocksize = scsi_fill_cmd(op, cmd->atapi, packet_size);
     if (blocksize < 0)
         return default_process_op(op);
-    sata_prep_atapi(&cmd->fis, blocksize);
-    int rc = ahci_command(port_gf, 0, 1, op->buf_fl, op->count * blocksize);
+    u32 total = (u32)op->count * blocksize;
+    if (op->command == CMD_READ && !total)
+        return DISK_RET_SUCCESS;
+    sata_prep_atapi(&cmd->fis, blocksize, total, port_gf->atapi_dmadir);
+    int rc = ahci_command(port_gf, 0, 1, op->buf_fl, total);
     if (rc < 0)
         return DISK_RET_EBADTRACK;
     return DISK_RET_SUCCESS;
@@ -613,6 +623,10 @@ static int ahci_port_setup(struct ahci_port_s *port)
         }
     } else {
         // found cdrom (atapi)
+        port->atapi_packet_size = ata_packet_size(buffer[0]);
+        if (!port->atapi_packet_size)
+            return -1;
+        port->atapi_dmadir = !!(buffer[62] & (1 << 15));
         port->drive.type = DTYPE_AHCI_ATAPI;
         port->drive.blksize = CDROM_SECTOR_SIZE;
         port->drive.sectors = (u64)-1;

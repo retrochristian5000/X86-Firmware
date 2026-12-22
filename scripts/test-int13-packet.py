@@ -20,6 +20,7 @@ typedef uint64_t u64;
 #define noinline
 #define DISK_RET_SUCCESS 0
 #define DISK_RET_EPARAM 1
+#define DISK_RET_EWRITEPROTECT 3
 #define CMD_READ 2
 #define CMD_WRITE 3
 #define CMD_VERIFY 4
@@ -167,6 +168,17 @@ int main(void)
     assert(senses == 1);
     sense_result = 0;
     run(0x100, 16, 0, 0, 2, 0x1000, CMD_READ, 0x20, 1, 1);
+    assert(senses == 2);
+    // A rejected write must not ask for or consume stale sense data.
+    backend_status = DISK_RET_EWRITEPROTECT;
+    backend_count = 0;
+    sense_result = DISK_RET_ECHANGED;
+    for (unsigned flag = 0; flag < 2; flag++) {
+        write_flag = flag;
+        run(0x100, 16, 0, 0, 2, 0x1000, CMD_WRITE, 3, 0, 1);
+        assert(senses == 2);
+    }
+    backend_count = 1;
     /* Parameter errors are the caller's, so the drive is not asked. */
     run(0x100, 16, 0, 0, 128, 0x1000, CMD_READ, 1, 0, 0);
     backend_status = 0;

@@ -77,6 +77,8 @@ struct ahci_port_s {
     struct ahci_cmd_s  *cmd;
     u32                pnr;
     u32                atapi;
+    u8                 atapi_packet_size;
+    u8                 atapi_dmadir;
     char               *desc;
     int                prio;
 };
