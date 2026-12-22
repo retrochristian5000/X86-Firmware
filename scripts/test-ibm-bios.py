@@ -9,8 +9,8 @@ root = Path(__file__).resolve().parents[1]
 system = (root / "src/system.c").read_text()
 mouse = (root / "src/mouse.c").read_text()
 usb = (root / "src/hw/usb-hid.c").read_text()
-ebda = system[system.index("static void\nhandle_15c1("):
-              system.index("static void\nhandle_15e801(")]
+ebda_start = system.index("static void\nhandle_15c1(")
+ebda = system[ebda_start:system.index("\n}\n", ebda_start) + 3]
 disable = mouse[mouse.index("static void\nmouse_15c20000("):
                 mouse.index("// Enable Mouse")]
 reset = mouse[mouse.index("static void\nmouse_15c201("):
