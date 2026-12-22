@@ -118,7 +118,7 @@ putc(struct putcinfo *action, char c)
     func(action, c);
 }
 
-// Ouptut a string.
+// Output a string.
 static void
 puts(struct putcinfo *action, const char *s)
 {
@@ -200,16 +200,12 @@ putsinglehex(struct putcinfo *action, u32 val, int uc)
 static void
 puthex(struct putcinfo *action, u32 val, int width, int uc)
 {
-    switch (width) {
-    default: putsinglehex(action, (val >> 28) & 0xf, uc);
-    case 7:  putsinglehex(action, (val >> 24) & 0xf, uc);
-    case 6:  putsinglehex(action, (val >> 20) & 0xf, uc);
-    case 5:  putsinglehex(action, (val >> 16) & 0xf, uc);
-    case 4:  putsinglehex(action, (val >> 12) & 0xf, uc);
-    case 3:  putsinglehex(action, (val >> 8) & 0xf, uc);
-    case 2:  putsinglehex(action, (val >> 4) & 0xf, uc);
-    case 1:  putsinglehex(action, (val >> 0) & 0xf, uc);
-    }
+    // Keep one digit-output path in the ROM. Out-of-range widths use
+    // eight digits; shorter widths select the low-order digits.
+    if (width < 1 || width > 8)
+        width = 8;
+    for (int shift = (width - 1) * 4; shift >= 0; shift -= 4)
+        putsinglehex(action, (val >> shift) & 0xf, uc);
 }
 
 // Output an integer in hexadecimal with a minimum width.
