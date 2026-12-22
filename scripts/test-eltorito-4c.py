@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: LGPL-3.0-or-later
-"""Exercise the actual INT 13h 4Ch handler with a mocked bootstrap."""
+"""Exercise actual El Torito 4Ah/4Ch with mocked optical I/O and bootstrap."""
 from pathlib import Path
 import os
 import subprocess
@@ -66,6 +66,7 @@ static struct eltorito_s CDEmu, request;
 static u16 CDEmuSavedEquipment, equipment_list_flags, mem_size_kb = 576;
 static u8 CDEmuBootPending, FloppyCount, hdcount = 2;
 static unsigned reads, read_error, short_read, disabled;
+static u32 expected_lba;
 static jmp_buf boot;
 static int legacy_buffer_fits(u16 off, unsigned n) { return n <= 65536u - off; }
 static void set_equipment_flags(u16 mask, u16 val)
@@ -89,7 +90,8 @@ static int send_disk_op(struct disk_op_s *op)
 {
     reads++;
     assert(op->command == CMD_READ && op->count == 1);
-    assert(op->lba == request.ilba && op->buf_fl == bounce_buf_fl);
+    assert(op->lba == (expected_lba ? expected_lba : request.ilba)
+           && op->buf_fl == bounce_buf_fl);
     assert(op->drive_fl == &drives[1]);
     if (short_read)
         op->count = 0;
@@ -111,6 +113,63 @@ static void call(u8 al, u16 si, int want)
         assert(!want && disabled == before + 1 && CDEmuBootPending);
     }
 }
+static void call4a(u8 al, u16 si, int want)
+{
+    struct bregs regs = {al, 0x1000, si, -1};
+    unsigned before = disabled;
+    assert(setjmp(boot) == 0);
+    cdemu_134a(&regs);
+    assert(regs.status == want && disabled == before);
+}
+
+static void check4a(void)
+{
+    request = (struct eltorito_s){.size = 19, .media = 2,
+        .emulated_drive = 0, .controller_index = 1, .ilba = 42,
+        .device_spec = 1, .load_segment = 0xffff, .sector_count = 0xffff,
+        .buffer_segment = 0xffff};
+    unsigned before = reads;
+    call4a(1, 0x100, 1);
+    call4a(0, 0xffee, 1);
+    request.size = 18; call4a(0, 0x100, 1); request.size = 19;
+    request.media = 0; call4a(0, 0x100, 1); request.media = 2;
+    request.emulated_drive = 1; call4a(0, 0x100, 1); request.emulated_drive = 0;
+    request.controller_index = 2; call4a(0, 0x100, 1); request.controller_index = 1;
+    request.device_spec = 2; call4a(0, 0x100, 1); request.device_spec = 1;
+    request.ilba = UINT32_MAX; call4a(0, 0x100, 1); request.ilba = 42;
+    assert(reads == before && !CDEmu.media && hdcount == 2);
+
+    static const u32 last[] = {599, 719, 1439};
+    equipment_list_flags = 0x220;
+    CDEmuBootPending = 1;
+    for (unsigned media = 1; media <= 3; media++) {
+        request.media = media;
+        expected_lba = request.ilba + last[media - 1];
+        call4a(0, 0x100, 0);
+        assert(CDEmu.media == media && emulated_drive_gf == &drives[1]);
+        assert(CDEmu.chs.cyllow == 79 && CDEmu.chs.heads == 1);
+        assert(CDEmu.chs.sptcyl == (media == 1 ? 15 : media == 2 ? 18 : 36));
+        assert(!CDEmu.load_segment && !CDEmu.sector_count && !CDEmu.buffer_segment);
+        assert(!CDEmuBootPending && equipment_list_flags == 0x221);
+        assert(hdcount == 2);
+    }
+    struct eltorito_s old = CDEmu;
+    request.media = 4; request.emulated_drive = 0x80;
+    request.chs.cyllow = 1; request.chs.heads = 15; request.chs.sptcyl = 63;
+    expected_lba = request.ilba + 503;
+    read_error = 1; call4a(0, 0x100, 0x20); read_error = 0;
+    short_read = 1; call4a(0, 0x100, 0x20); short_read = 0;
+    assert(!memcmp(&old, &CDEmu, sizeof(old)) && equipment_list_flags == 0x221);
+    assert(hdcount == 2 && !CDEmuBootPending);
+    call4a(0, 0x100, 0);
+    assert(CDEmu.media == 4 && hdcount == 3 && equipment_list_flags == 0x220);
+    call4a(0, 0x100, 0);
+    assert(hdcount == 3);
+    cdemu_terminate();
+    assert(!CDEmu.media && hdcount == 2);
+    expected_lba = 0;
+}
+
 int main(void)
 {
     request = (struct eltorito_s){.size = 19, .media = 0,
@@ -154,6 +213,7 @@ int main(void)
     assert(hdcount == 3);
     cdemu_terminate();
     assert(!CDEmu.media && hdcount == 2);
+    check4a();
     return 0;
 }
 """
@@ -164,4 +224,4 @@ with tempfile.TemporaryDirectory() as temp:
     subprocess.run([os.environ.get("CC", "cc"), "-std=c11", "-Wall",
                     "-Wextra", "-Werror", str(c), "-o", str(exe)], check=True)
     subprocess.run([str(exe)], check=True)
-print("El Torito 4Ch packet, read and handoff preparation passed")
+print("El Torito 4Ah emulation and 4Ch boot packet validation passed")

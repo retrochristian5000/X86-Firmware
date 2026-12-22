@@ -41,6 +41,9 @@ static int last_id, calls;
 static struct { u8 media, emulated_drive; } CDEmu;
 static struct drive_s emulated = {6};
 static struct drive_s *cdemu_drive_gf = &emulated;
+static int initiated;
+static void __attribute__((unused)) cdemu_134a(struct bregs *r)
+{ initiated++; r->cf = 0; }
 static void cdemu_134b(struct bregs *r) { assert(0); }
 static void cdemu_134c(struct bregs *r) { assert(0); }
 static void cdemu_134d(struct bregs *r) { assert(0); }
@@ -91,6 +94,9 @@ static void check(u8 dl, u8 ah, u16 bx, int id, int success)
 }
 int main(void)
 {
+    struct bregs emu = {.ah = 0x4a, .dl = 0xe0, .cf = 1};
+    handle_13(&emu);
+    assert(initiated == 1 && !emu.cf);
     /* Each call selects its own drive, with no cached prior DL. */
     check(0x80, 0x02, 0, 2, 1);
     check(0x81, 0x02, 0, 3, 1);

@@ -172,6 +172,8 @@ jobs:
         run: |
           python3 scripts/test-cdrom-handoff.py
           python3 scripts/test-eltorito-terminate.py
+          python3 scripts/test-eltorito-4c.py
+          python3 scripts/test-eltorito-4d.py
 
       - name: Verify ATAPI data and non-data transfer setup
         run: python3 scripts/test-atapi-transfer.py

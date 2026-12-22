@@ -374,8 +374,11 @@ legacy_chs_valid(struct chs_s chs)
 
 // Preserve the historical reserved-cylinder policy, except on tiny disks.
 static u16
-legacy_hd_cylinders(u16 cylinders)
+legacy_hd_cylinders(struct drive_s *drive, u16 cylinders)
 {
+    // El Torito Figure 9 already supplies the exact maximum cylinder.
+    if (CONFIG_CDROM_EMU && drive == GET_GLOBAL(cdemu_drive_gf))
+        return cylinders;
     return cylinders > 1 ? cylinders - 1 : cylinders;
 }
 
@@ -410,7 +413,7 @@ disk_1308(struct bregs *regs, struct drive_s *drive_fl)
     } else if (regs->dl < EXTSTART_CD) {
         // Hard drive
         count = GET_BDA(hdcount);
-        nlc = legacy_hd_cylinders(chs.cylinder) - 1;
+        nlc = legacy_hd_cylinders(drive_fl, chs.cylinder) - 1;
 
         // AMIBIOS 98 returns the fixed disk table for the first two disks.
         if (CONFIG_AMI_BIOS_EXTENSIONS
@@ -528,7 +531,7 @@ disk_1315(struct bregs *regs, struct drive_s *drive_fl)
     }
 
     // Match the logical capacity advertised by AH=08h.
-    u32 lba = (u32)legacy_hd_cylinders(nlc) * (u32)nlh * (u32)nls;
+    u32 lba = (u32)legacy_hd_cylinders(drive_fl, nlc) * (u32)nlh * (u32)nls;
     disk_ret(regs, DISK_RET_SUCCESS);
     regs->cx = lba >> 16;
     regs->dx = lba & 0xffff;
@@ -976,6 +979,105 @@ cdemu_read_blocks(struct drive_s *drive, u32 lba, u16 count, void *buf)
     return dop.count == count ? DISK_RET_SUCCESS : DISK_RET_ECONTROLLER;
 }
 
+// Select the physical ATAPI CD drive from Figure 9's controller tuple.
+static struct drive_s *noinline
+cdemu_find_atapi(const struct eltorito_s *spec, u8 *cdid)
+{
+    int i;
+    for (i = 0; i < BUILD_MAX_EXTDRIVE; i++) {
+        struct drive_s *candidate = getDrive(EXTTYPE_CD, i);
+        if (!candidate || GET_FLATPTR(candidate->type) != DTYPE_ATA_ATAPI)
+            continue;
+        u32 id = GET_FLATPTR(candidate->cntl_id);
+        if (id / 2 == spec->controller_index && id % 2 == spec->device_spec) {
+            *cdid = EXTSTART_CD + i;
+            return candidate;
+        }
+    }
+    return NULL;
+}
+
+static void
+cdemu_floppy_geometry(struct eltorito_s *spec)
+{
+    spec->chs.cyllow = 79;
+    spec->chs.heads = 1;
+    spec->chs.sptcyl = spec->media == 1 ? 15 : spec->media == 2 ? 18 : 36;
+}
+
+// Publish the mapping only after validation and a complete optical read.
+static void noinline
+cdemu_install(struct eltorito_s *spec, struct drive_s *drive)
+{
+    cdemu_terminate();
+    if (spec->media && spec->media < 4) {
+        cdemu_floppy_geometry(spec);
+        SET_LOW(CDEmuSavedEquipment, GET_BDA(equipment_list_flags) & 0xc1);
+        set_equipment_flags(0xc1, GET_GLOBAL(FloppyCount) ? 0x41 : 0x01);
+    } else if (spec->media == 4) {
+        SET_BDA(hdcount, GET_BDA(hdcount) + 1);
+    }
+    // The firmware uses its own cache rather than the optional user buffer.
+    spec->buffer_segment = 0;
+    memcpy_far(SEG_LOW, &CDEmu, GET_SEG(SS), spec, sizeof(*spec));
+    SET_LOW(emulated_drive_gf, drive);
+}
+
+// El Torito 4Ah: initiate disk emulation and return to the current caller.
+static void
+cdemu_134a(struct bregs *regs)
+{
+    struct eltorito_s spec;
+    if (regs->al || !legacy_buffer_fits(regs->si, sizeof(spec)))
+        goto invalid;
+    memcpy_far(GET_SEG(SS), &spec, regs->ds, (void*)(regs->si+0),
+               sizeof(spec));
+
+    // This implementation supports floppy A: and hard-disk C: on ATAPI.
+    if (spec.size != sizeof(spec) || !spec.media || spec.media > 4
+        || !spec.ilba || spec.device_spec > 1 || !GET_GLOBAL(cdemu_drive_gf)
+        || spec.emulated_drive != (spec.media == 4 ? EXTSTART_HD : 0))
+        goto invalid;
+
+    u8 cdid;
+    struct drive_s *drive = cdemu_find_atapi(&spec, &cdid);
+    if (!drive || !GET_GLOBAL(bounce_buf_fl))
+        goto invalid;
+    if (spec.media == 4) {
+        if (!(spec.chs.sptcyl & 0x3f)
+            || (GET_BDA(hdcount) >= EXTSTART_CD - EXTSTART_HD
+                && GET_LOW(CDEmu.media) != 4))
+            goto invalid;
+    } else {
+        cdemu_floppy_geometry(&spec);
+    }
+
+    // Probe the last optical block covered by the virtual geometry.
+    // CDs often have an unknown drive->sectors value until media is read.
+    u32 cylinders = spec.chs.cyllow + ((spec.chs.sptcyl << 2) & 0x300) + 1;
+    u32 sectors = cylinders * (spec.chs.heads + 1) * (spec.chs.sptcyl & 0x3f);
+    u32 last = (sectors - 1) / 4;
+    if (last > 0xffffffffU - spec.ilba)
+        goto invalid;
+    int status = cdemu_read_blocks(drive, spec.ilba + last, 1,
+                                   GET_GLOBAL(bounce_buf_fl));
+    if (status) {
+        disk_ret(regs, status);
+        return;
+    }
+
+    // Figure 9's load address and load count apply only to 4Ch.
+    // 4Ah never writes to the guest's boot image buffer or calls INT 19h.
+    spec.load_segment = 0;
+    spec.sector_count = 0;
+    cdemu_install(&spec, drive);
+    SET_LOW(CDEmuBootPending, 0);
+    disk_ret(regs, DISK_RET_SUCCESS);
+    return;
+invalid:
+    disk_ret(regs, DISK_RET_EPARAM);
+}
+
 // El Torito 4Ch: stage one optical block before abandoning the caller.
 static void
 cdemu_134c(struct bregs *regs)
@@ -996,22 +1098,12 @@ cdemu_134c(struct bregs *regs)
     if (spec.media && !GET_GLOBAL(cdemu_drive_gf))
         goto invalid;
 
-    struct drive_s *drive = NULL;
-    int i;
-    for (i = 0; i < BUILD_MAX_EXTDRIVE; i++) {
-        struct drive_s *candidate = getDrive(EXTTYPE_CD, i);
-        if (!candidate || GET_FLATPTR(candidate->type) != DTYPE_ATA_ATAPI)
-            continue;
-        u32 id = GET_FLATPTR(candidate->cntl_id);
-        if (id / 2 == spec.controller_index && id % 2 == spec.device_spec) {
-            drive = candidate;
-            break;
-        }
-    }
+    u8 cdid;
+    struct drive_s *drive = cdemu_find_atapi(&spec, &cdid);
     if (!drive)
         goto invalid;
 
-    u8 bootdrv = spec.media == 0 ? EXTSTART_CD + i
+    u8 bootdrv = spec.media == 0 ? cdid
         : spec.media == 4 ? EXTSTART_HD : 0;
     if (spec.emulated_drive != bootdrv)
         goto invalid;
@@ -1037,21 +1129,7 @@ cdemu_134c(struct bregs *regs)
         return;
     }
 
-    // Only commit the replacement emulation after the complete staged read.
-    cdemu_terminate();
-    if (spec.media && spec.media < 4) {
-        spec.chs.cyllow = 79;
-        spec.chs.heads = 1;
-        spec.chs.sptcyl = spec.media == 1 ? 15 : spec.media == 2 ? 18 : 36;
-        SET_LOW(CDEmuSavedEquipment, GET_BDA(equipment_list_flags) & 0xc1);
-        set_equipment_flags(0xc1, GET_GLOBAL(FloppyCount) ? 0x41 : 0x01);
-    } else if (spec.media == 4) {
-        SET_BDA(hdcount, GET_BDA(hdcount) + 1);
-    }
-    // The firmware uses its own cache rather than the optional user buffer.
-    spec.buffer_segment = 0;
-    memcpy_far(SEG_LOW, &CDEmu, GET_SEG(SS), &spec, sizeof(spec));
-    SET_LOW(emulated_drive_gf, drive);
+    cdemu_install(&spec, drive);
     SET_LOW(CDEmuBootPending, 1);
 
     // INT 19's internal entry resets the stack; do not return on success.
@@ -1181,6 +1259,10 @@ handle_13(struct bregs *regs)
     u8 extdrive = regs->dl;
 
     if (CONFIG_CDROM_EMU) {
+        if (regs->ah == 0x4a) {
+            cdemu_134a(regs);
+            return;
+        }
         if (regs->ah == 0x4b) {
             cdemu_134b(regs);
             return;

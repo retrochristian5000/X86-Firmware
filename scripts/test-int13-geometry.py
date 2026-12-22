@@ -100,6 +100,7 @@ static void check_capacity(u8 drive, u16 c, u16 h, u16 s, int valid)
     struct bregs size = {.ah = 0x15, .cx = 0x1234, .dl = drive,
                          .dh = 0xab, .cf = 1};
     u16 old_dx = size.dx;
+    cdemu_drive_gf = CDEmu.media && drive == CDEmu.emulated_drive ? &d : 0;
     disk_1308(&geo, &d);
     assert(geo.cf == !valid);
     disk_1315(&size, &d);
@@ -114,7 +115,7 @@ static void check_capacity(u8 drive, u16 c, u16 h, u16 s, int valid)
     u32 expected = visible_c * (geo.dh + 1) * (geo.cl & 0x3f);
     u32 actual = ((u32)size.cx << 16) | size.dx;
     assert(actual == expected && actual != 0);
-    assert(visible_c == (u32)(c > 1 ? c - 1 : c));
+    assert(visible_c == (u32)(cdemu_drive_gf || c == 1 ? c : c - 1));
 }
 static void check_type(u8 drive, u8 type, u8 floppy_type, u8 expected)
 {
@@ -171,9 +172,10 @@ int main(void)
     CDEmu.media = 4;
     CDEmu.emulated_drive = 0x80;
     hdcount = 3; // Includes the emulated disk, as set by cdrom_boot().
-    check(0x80, 1024, 16, 63, 1, 1022, 3);
+    check(0x80, 1024, 16, 63, 1, 1023, 3);
     check(0x81, 1024, 16, 63, 1, 1022, 3);
     check(0x01, 80, 2, 18, 1, 79, 2);
+    check_capacity(0x80, 1024, 16, 63, 1);
     CDEmu.media = 0;
     hdcount = 2;
     for (unsigned i = 0; i < sizeof(bad)/sizeof(*bad); i++)

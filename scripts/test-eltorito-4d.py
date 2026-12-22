@@ -12,7 +12,7 @@ header = (root / "src/std/disk.h").read_text()
 packet = header[header.index("struct eltorito_command_s {"):
                 header.index("} PACKED;", header.index("struct eltorito_command_s {")) + 9]
 helper = disk[disk.index("// Common El Torito transfer checks"):
-              disk.index("// El Torito 4Ch:")]
+              disk.index("// Select the physical ATAPI")]
 handler = helper + disk[disk.index("// El Torito 4Dh returns optical blocks"):
                disk.index("// INT 13h Fixed Disk Services Entry Point")]
 handler = handler.replace("(void*)(regs->si+0)", "(void*)(uintptr_t)regs->si")
