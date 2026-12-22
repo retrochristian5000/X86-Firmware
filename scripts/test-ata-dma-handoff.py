@@ -16,6 +16,8 @@ program = r"""
 #include <assert.h>
 #include <stdint.h>
 #include <stddef.h>
+#include <stdarg.h>
+#include <string.h>
 typedef uint8_t u8;
 typedef uint16_t u16;
 typedef uint32_t u32;
@@ -44,7 +46,7 @@ struct atadrive_s { struct drive_s drive; struct ata_channel_s *chan_gf; };
 struct disk_op_s { struct drive_s *drive_fl; void *buf_fl; };
 
 static u8 command, status, completion, caps;
-static int ide_status, timeout, started, stopped, ata_read, acked, yields;
+static int ide_status, timeout, started, stopped, ata_read, acked, yields, warnings;
 static u8 inb(u16 port)
 {
     if (port == 0xc000)
@@ -83,7 +85,16 @@ static int pause_await_not_bsy(u16 base, u16 control)
 }
 static u32 timer_calc(u32 ms) { assert(ms == IDE_TIMEOUT); return 1; }
 static int timer_check(u32 end) { assert(end == 1); return timeout; }
-static void warn_timeout(void) {}
+static void warn_printf(const char *fmt, ...)
+{
+    assert(!strcmp(fmt, "IDE DMA timeout: bus-master=%x status=%02x\n"));
+    va_list args;
+    va_start(args, fmt);
+    assert(va_arg(args, int) == 0xc000);
+    assert(va_arg(args, int) == status);
+    va_end(args);
+    warnings++;
+}
 static void yield(void) { yields++; status = caps | completion; }
 """ + header + body + r"""
 static void run(u8 cap, u8 initial, u8 final, int ide, int timed_out,
@@ -98,11 +109,12 @@ static void run(u8 cap, u8 initial, u8 final, int ide, int timed_out,
     completion = final;
     ide_status = ide;
     timeout = timed_out;
-    started = stopped = ata_read = acked = yields = 0;
+    started = stopped = ata_read = acked = yields = warnings = 0;
     assert(ata_dma_transfer(&op) == expected);
     assert(started == 1 && stopped == 1 && ata_read == 1 && acked == 1);
     assert(command == 8 && status == caps);
     assert(yields == (initial == 1 && !timeout));
+    assert(warnings == (initial == 1 && timeout));
 }
 int main(void)
 {

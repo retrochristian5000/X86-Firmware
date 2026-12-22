@@ -48,7 +48,8 @@ await_ide(u8 mask, u8 flags, u16 base, u16 timeout)
     u32 end = timer_calc(timeout);
     for (;;) {
         if (timer_check(end)) {
-            warn_timeout();
+            warn_printf("IDE wait timeout: base=%x status=%02x mask=%02x expected=%02x timeout=%u ms\n",
+                        base, status, mask, flags, timeout);
             return -1;
         }
         yield();
@@ -123,7 +124,8 @@ ata_reset(struct atadrive_s *adrive_gf)
                 break;
             // Change drive request failed to take effect - retry.
             if (timer_check(end)) {
-                warn_timeout();
+                warn_printf("IDE slave selection timeout: base=%x status=%02x\n",
+                            iobase1, status);
                 status = -1;
                 goto done;
             }
@@ -480,7 +482,8 @@ ata_dma_transfer(struct disk_op_s *op)
         u32 end = timer_calc(IDE_TIMEOUT);
         do {
             if (timer_check(end)) {
-                warn_timeout();
+                warn_printf("IDE DMA timeout: bus-master=%x status=%02x\n",
+                            iomaster, status);
                 break;
             }
             yield();
@@ -1085,7 +1088,8 @@ powerup_await_non_bsy(u16 base)
             return orstatus;
         }
         if (timer_check(SpinupEnd)) {
-            warn_timeout();
+            warn_printf("IDE spin-up timeout: base=%x status=%02x\n",
+                        base, status);
             return -1;
         }
         // Spin-up is a mechanical-scale wait, not a data transfer.

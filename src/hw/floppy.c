@@ -229,14 +229,17 @@ floppy_disable_controller(void)
 }
 
 static int
-floppy_wait_irq(void)
+floppy_wait_irq(int command)
 {
     u8 frs = GET_BDA(floppy_recalibration_status);
     SET_BDA(floppy_recalibration_status, frs & ~FRS_IRQ);
     u32 end = timer_calc(FLOPPY_IRQ_TIMEOUT);
     for (;;) {
         if (timer_check(end)) {
-            warn_timeout();
+            if (command < 0)
+                warn_printf("FDC reset: IRQ6 timeout\n");
+            else
+                warn_printf("FDC command %02x: IRQ6 timeout\n", command);
             floppy_disable_controller();
             return DISK_RET_ETIMEOUT;
         }
@@ -263,6 +266,19 @@ floppy_wait_irq(void)
 #define FC_FORMAT      (0x4d | (5<<8) | (7<<12) | FCF_WAITIRQ)
 #define FC_SPECIFY     (0x03 | (2<<8) | (0<<12))
 
+// Report the last sampled MSR; do not read another register for logging.
+static int
+floppy_pio_fail(int command, const char *phase, u8 sts, int done,
+                int expected, int ret)
+{
+    warn_printf("FDC command %02x: %s %s (MSR=%02x bytes=%d/%d)\n",
+                command & 0xff, phase,
+                ret == DISK_RET_ETIMEOUT ? "timeout" : "phase error",
+                sts, done, expected);
+    floppy_disable_controller();
+    return ret;
+}
+
 // Send the specified command and it's parameters to the floppy controller.
 static int
 floppy_pio(int command, u8 *param)
@@ -276,16 +292,15 @@ floppy_pio(int command, u8 *param)
         u8 sts = inb(PORT_FD_STATUS);
         if (!(sts & 0x80)) {
             if (timer_check(end)) {
-                warn_timeout();
-                floppy_disable_controller();
-                return DISK_RET_ETIMEOUT;
+                return floppy_pio_fail(command, "send", sts, i, send + 1,
+                                       DISK_RET_ETIMEOUT);
             }
             yield();
             continue;
         }
         if (sts & 0x40) {
-            floppy_disable_controller();
-            return DISK_RET_ECONTROLLER;
+            return floppy_pio_fail(command, "send", sts, i, send + 1,
+                                   DISK_RET_ECONTROLLER);
         }
         if (i == 0)
             outb(command & 0xff, PORT_FD_DATA);
@@ -297,7 +312,7 @@ floppy_pio(int command, u8 *param)
 
     // Wait for command to complete.
     if (command & FCF_WAITIRQ) {
-        int ret = floppy_wait_irq();
+        int ret = floppy_wait_irq(command & 0xff);
         if (ret)
             return ret;
     }
@@ -310,23 +325,22 @@ floppy_pio(int command, u8 *param)
         u8 sts = inb(PORT_FD_STATUS);
         if (!(sts & 0x80)) {
             if (timer_check(end)) {
-                warn_timeout();
-                floppy_disable_controller();
-                return DISK_RET_ETIMEOUT;
+                return floppy_pio_fail(command, "receive", sts, i, receive,
+                                       DISK_RET_ETIMEOUT);
             }
             yield();
             continue;
         }
         if (i >= receive) {
             if (sts & 0x40) {
-                floppy_disable_controller();
-                return DISK_RET_ECONTROLLER;
+                return floppy_pio_fail(command, "receive", sts, i, receive,
+                                       DISK_RET_ECONTROLLER);
             }
             break;
         }
         if (!(sts & 0x40)) {
-            floppy_disable_controller();
-            return DISK_RET_ECONTROLLER;
+            return floppy_pio_fail(command, "receive", sts, i, receive,
+                                   DISK_RET_ECONTROLLER);
         }
         param[i++] = inb(PORT_FD_DATA);
     }
@@ -344,7 +358,7 @@ floppy_enable_controller(void)
     usleep(4);
     // Set the reset bit (normal operation) and keep 'enable IRQ and DMA' on
     floppy_dor_mask(0, FLOPPY_DOR_IRQ | FLOPPY_DOR_RESET);
-    int ret = floppy_wait_irq();
+    int ret = floppy_wait_irq(-1);
     if (ret)
         return ret;
 
