@@ -230,13 +230,51 @@ static void mch_isa_bridge_setup(struct pci_device *dev, void *arg)
     pmtimer_setup(acpi_pm_base + 0x08);
 }
 
+// Legacy ISA IDE ranges given to a native-mode channel so far (bit 0
+// primary 1F0h/3F6h, bit 1 secondary 170h/376h).
+static u8 LegacyIdeMapped;
+
+// Does another IDE function decode this channel's ISA range itself?
+static int legacy_ide_decoded_elsewhere(struct pci_device *self, int channel)
+{
+    struct pci_device *pci;
+    foreachpci(pci) {
+        if (pci == self || pci->class != PCI_CLASS_STORAGE_IDE)
+            continue;
+        // A compatibility-mode channel (mode bit clear) owns the ISA ports.
+        if (!(pci->prog_if & (1 << (channel * 2))))
+            return 1;
+    }
+    return 0;
+}
+
 static void storage_ide_setup(struct pci_device *pci, void *arg)
 {
-    /* IDE: we map it as in ISA mode */
-    pci_set_io_region_addr(pci, 0, PORT_ATA1_CMD_BASE, 0);
-    pci_set_io_region_addr(pci, 1, PORT_ATA1_CTRL_BASE, 0);
-    pci_set_io_region_addr(pci, 2, PORT_ATA2_CMD_BASE, 0);
-    pci_set_io_region_addr(pci, 3, PORT_ATA2_CTRL_BASE, 0);
+    /*
+     * IDE: map a native-mode channel's BARs at the ISA addresses, so that
+     * software which ignores the BARs still finds it, but only while no
+     * other controller decodes that range.  Otherwise (an add-in card
+     * beside the chipset IDE) both would answer at 1F0h/170h; keep the
+     * BARs the allocator assigned and let the ATA driver use them.
+     */
+    int channel;
+    for (channel = 0; channel < 2; channel++) {
+        int bit = 1 << channel;
+        if (!(pci->prog_if & (1 << (channel * 2))))
+            continue;               // compatibility mode: no BARs used
+        if ((LegacyIdeMapped & bit)
+            || legacy_ide_decoded_elsewhere(pci, channel)) {
+            dprintf(1, "IDE %pP: channel %d keeps native BARs\n", pci, channel);
+            continue;
+        }
+        pci_set_io_region_addr(pci, channel * 2
+                               , channel ? PORT_ATA2_CMD_BASE : PORT_ATA1_CMD_BASE
+                               , 0);
+        pci_set_io_region_addr(pci, channel * 2 + 1
+                               , channel ? PORT_ATA2_CTRL_BASE : PORT_ATA1_CTRL_BASE
+                               , 0);
+        LegacyIdeMapped |= bit;
+    }
 }
 
 /* PIIX3/PIIX4 IDE */

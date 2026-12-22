@@ -10,7 +10,25 @@ start:
     mov ss, ax
     mov sp, 0x7c00
     sti
+    ; The checks outgrew one sector: load sectors 2-3 behind the boot sector.
+    mov es, ax
+    mov bx, 0x7e00
+    mov ax, 0x0202
+    mov cx, 2
+    xor dh, dh
+    mov dl, 0x80
+    int 0x13
+    jc load_failed
+    jmp main
+load_failed:
+    mov al, 0x12
+    out 0xf4, al
+    cli
+    hlt
+times 510-($-$$) db 0
+dw 0xaa55
 
+main:
     mov dl, 0x80
     mov si, params
     call query
@@ -182,5 +200,4 @@ exit:
     jmp .halt
 first: dd 0
 params: times 74 db 0
-times 510-($-$$) db 0
-dw 0xaa55
+times 1536-($-$$) db 0

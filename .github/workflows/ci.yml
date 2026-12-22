@@ -83,6 +83,9 @@ jobs:
       - name: Verify AMI/EDD ATA I/O discovery and DPTE IRQ validity
         run: python3 scripts/test-ata-native-discovery.py
 
+      - name: Verify native-mode IDE BARs avoid ISA ranges owned elsewhere
+        run: python3 scripts/test-ide-legacy-bars.py
+
       - name: Verify ISA printer BUSY and strobe handshake
         run: python3 scripts/test-isa-printer.py
 

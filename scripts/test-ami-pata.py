@@ -16,7 +16,9 @@ with tempfile.TemporaryDirectory(prefix="seabios-ami-pata-") as tmp:
     root = Path(tmp)
     boot = root / "boot.bin"
     subprocess.run(["nasm", "-f", "bin", str(source), "-o", str(boot)], check=True)
-    assert len(boot.read_bytes()) == 512
+    image = boot.read_bytes()
+    # Boot sector plus two sectors of checks, loaded by the boot sector.
+    assert len(image) == 1536 and image[510:512] == b"\x55\xaa"
     images = [root / f"disk{i}.img" for i in range(3)]
     for i, image in enumerate(images):
         with image.open("wb") as stream:
