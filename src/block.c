@@ -523,21 +523,29 @@ fill_ata_edd(struct segoff_s edd, struct drive_s *drive_gf)
     if (CONFIG_ATA_PIO32)
         options |= 1<<7;
 
-    SET_LOW(dpte->iobase1, iobase1);
-    SET_LOW(dpte->iobase2, iobase2 + ATA_CB_DC);
-    SET_LOW(dpte->prefix, ((slave ? ATA_CB_DH_DEV1 : ATA_CB_DH_DEV0)
-                                 | (atapi ? 0 : ATA_CB_DH_LBA)));
-    SET_LOW(dpte->unused, 0xcb);
-    SET_LOW(dpte->irq, irq);
-    SET_LOW(dpte->blkcount, 1);
-    SET_LOW(dpte->dma, 0);
-    SET_LOW(dpte->pio, 0);
-    SET_LOW(dpte->options, options);
-    SET_LOW(dpte->reserved, 0);
-    SET_LOW(dpte->revision, 0x11);
+    // EDD/AMIBIOS DPTE IRQ occupies only bits 3:0. A native PCI
+    // controller can have an unassigned (FFh) Interrupt Line; do not
+    // let a direct-access driver mistake that for a usable ISA IRQ.
+    u32 dpte_so = 0xffffffff;
+    if (irq && irq <= 15) {
+        SET_LOW(dpte->iobase1, iobase1);
+        SET_LOW(dpte->iobase2, iobase2 + ATA_CB_DC);
+        SET_LOW(dpte->prefix, ((slave ? ATA_CB_DH_DEV1 : ATA_CB_DH_DEV0)
+                                     | (atapi ? 0 : ATA_CB_DH_LBA)));
+        // AMIBIOS 98 Chapter 4 defines byte 5 as reserved zero.
+        SET_LOW(dpte->unused, CONFIG_AMI_BIOS_EXTENSIONS ? 0 : 0xcb);
+        SET_LOW(dpte->irq, irq);
+        SET_LOW(dpte->blkcount, 1);
+        SET_LOW(dpte->dma, 0);
+        SET_LOW(dpte->pio, 0);
+        SET_LOW(dpte->options, options);
+        SET_LOW(dpte->reserved, 0);
+        SET_LOW(dpte->revision, 0x11);
 
-    u8 sum = checksum_far(SEG_LOW, dpte, 15);
-    SET_LOW(dpte->checksum, -sum);
+        u8 sum = checksum_far(SEG_LOW, dpte, 15);
+        SET_LOW(dpte->checksum, -sum);
+        dpte_so = SEGOFF(SEG_LOW, (u32)dpte).segoff;
+    }
 
     u32 bustype = EDD_ISA, ifpath = iobase1;
     if (bdf >= 0) {
@@ -545,7 +553,7 @@ fill_ata_edd(struct segoff_s edd, struct drive_s *drive_gf)
         ifpath = edd_pci_path(bdf, channel);
     }
     return fill_generic_edd(
-        edd, drive_gf, SEGOFF(SEG_LOW, (u32)dpte).segoff
+        edd, drive_gf, dpte_so
         , bustype | (atapi ? EDD_ATAPI : EDD_ATA), ifpath, slave);
 }
 

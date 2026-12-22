@@ -25,6 +25,8 @@ start:
     jne fail
     cmp byte [es:di+6], 14
     jne fail
+    cmp byte [es:di+5], 0
+    jne fail
     call sum
 
     mov dl, 0x81

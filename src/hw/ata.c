@@ -1226,32 +1226,27 @@ init_pciata(struct pci_device *pci, u8 prog_if)
         }
     }
 
-    u32 port1, port2, irq;
-    if (prog_if & 1) {
-        port1 = pci_enable_iobar(pci, PCI_BASE_ADDRESS_0);
-        port2 = pci_enable_iobar(pci, PCI_BASE_ADDRESS_1);
-        if (!port1 || !port2)
-            return;
-        irq = pciirq;
-    } else {
-        port1 = PORT_ATA1_CMD_BASE;
-        port2 = PORT_ATA1_CTRL_BASE;
-        irq = IRQ_ATA1;
+    // PCI IDE specification: each channel has an independent mode bit
+    // and independent 8-byte command / 4-byte control I/O BARs.
+    for (int channel = 0; channel < 2; channel++) {
+        u32 port1, port2, irq;
+        if (prog_if & (1 << (channel * 2))) {
+            port1 = pci_enable_iobar(pci, PCI_BASE_ADDRESS_0 + channel * 8);
+            port2 = pci_enable_iobar(pci, PCI_BASE_ADDRESS_1 + channel * 8);
+            if (!port1 || !port2 || (port1 & 7) || (port2 & 3)
+                || (port1 < port2 + 4 && port2 < port1 + 8)) {
+                dprintf(3, "Invalid native ATA channel %d I/O BARs\n", channel);
+                continue;
+            }
+            irq = pciirq;
+        } else {
+            port1 = channel ? PORT_ATA2_CMD_BASE : PORT_ATA1_CMD_BASE;
+            port2 = channel ? PORT_ATA2_CTRL_BASE : PORT_ATA1_CTRL_BASE;
+            irq = channel ? IRQ_ATA2 : IRQ_ATA1;
+        }
+        init_controller(pci, channel, irq, port1, port2,
+                        master ? master + channel * 8 : 0);
     }
-    init_controller(pci, 0, irq, port1, port2, master);
-
-    if (prog_if & 4) {
-        port1 = pci_enable_iobar(pci, PCI_BASE_ADDRESS_2);
-        port2 = pci_enable_iobar(pci, PCI_BASE_ADDRESS_3);
-        if (!port1 || !port2)
-            return;
-        irq = pciirq;
-    } else {
-        port1 = PORT_ATA2_CMD_BASE;
-        port2 = PORT_ATA2_CTRL_BASE;
-        irq = IRQ_ATA2;
-    }
-    init_controller(pci, 1, irq, port1, port2, master ? master + 8 : 0);
 }
 
 static void
