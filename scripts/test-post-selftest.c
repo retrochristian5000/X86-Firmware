@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 // Host-executable regression checks for the same pure helpers as POST.
+// This host test checks policy, not the firmware's ILP32 layout.
+#include <stdint.h>
+#define __TYPES_H
+typedef uint32_t u32;
+typedef uint64_t u64;
 #include "post-selftest.h"
 
 #define CHECK(condition) do { if (!(condition)) return __LINE__; } while (0)

@@ -31,10 +31,10 @@ remove_e820(int i)
 static void
 insert_e820(int i, u64 start, u64 size, u32 type)
 {
-    if (e820_count >= BUILD_MAX_E820) {
-        warn_noalloc();
-        return;
-    }
+    // The caller may already have split or removed existing entries.
+    // Continuing would publish an incomplete map to INT 15h/E820.
+    if (e820_count >= BUILD_MAX_E820)
+        panic("E820: map exceeds %d entries\n", BUILD_MAX_E820);
 
     memmove(&e820_list[i+1], &e820_list[i]
             , sizeof(e820_list[0]) * (e820_count - i));
@@ -84,6 +84,11 @@ e820_add(u64 start, u64 size, u32 type)
     if (! size)
         // Huh?  Nothing to do.
         return;
+
+    // Never let an invalid interval wrap into low physical memory.
+    // All map producers, including legacy fw_cfg, share this boundary.
+    if (size > ~(u64)0 - start)
+        panic("E820: address range overflow\n");
 
     // Find position of new item (splitting existing item if needed).
     u64 end = start + size;
@@ -154,6 +159,11 @@ e820_prepboot(void)
 int
 e820_is_used(u64 start, u64 size)
 {
+    if (!size)
+        return 0;
+    // An unrepresentable range cannot be safely used for PCI resources.
+    if (size > ~(u64)0 - start)
+        return 1;
     int i;
     for (i=0; i<e820_count; i++) {
         struct e820entry *e = &e820_list[i];
