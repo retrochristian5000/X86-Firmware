@@ -9,6 +9,11 @@ import tempfile
 root = Path(__file__).resolve().parents[1]
 kbd = (root / "src/kbd.c").read_text()
 ring = kbd[kbd.index("#define KBD_BUF_START"):kbd.index("static int\nkbd_command")]
+typematic = kbd[kbd.index("// IBM AT/PS/2 typematic rate"):kbd.index("// store key-stroke")]
+capability = kbd[kbd.index("static void\nhandle_1609("):kbd.index("// GET KEYBOARD ID")]
+ps2 = (root / "src/hw/ps2port.h").read_text()
+typematic_command = next(line for line in ps2.splitlines()
+                         if line.startswith("#define ATKBD_CMD_SETREP "))
 ctrl = kbd[kbd.index("static void\nkbd_set_flag"):kbd.index("static void\nkbd_sysreq")]
 table = kbd[kbd.index("#define none 0"):kbd.index("u16 ascii_to_keycode")]
 translate = kbd[kbd.index("static void\n__process_key"):kbd.index("void\nprocess_key(")]
@@ -55,9 +60,31 @@ static union {
 #define F_ZF 0x40
 #define F_IF 0x200
 #define dprintf(...) ((void)0)
-struct bregs { u16 flags, ax; };
+struct bregs {
+    u16 flags;
+    union { u16 ax; struct { u8 al, ah; }; };
+    union { u16 bx; struct { u8 bl, bh; }; };
+};
+static int ps2_enabled = 1, usb_active, repeat_calls;
+static u8 repeat_byte;
+#define CONFIG_PS2PORT ps2_enabled
+static int usb_kbd_active(void) { return usb_active; }
+static int ps2_kbd_command(int command, u8 *param)
+{
+    assert(command == ATKBD_CMD_SETREP && param);
+    repeat_calls++;
+    repeat_byte = *param;
+    return 0;
+}
 static void yield(void) {}
-static void yield_toirq(void) { assert(0); }
+static int inject_key;
+u8 enqueue_key(u16 keycode);
+static void yield_toirq(void)
+{
+    assert(inject_key);
+    assert(enqueue_key(inject_key));
+    inject_key = 0;
+}
 static void kbd_prtscr(int release) { (void)release; assert(0); }
 static void kbd_sysreq(int release) { (void)release; assert(0); }
 static void reset(void) { assert(0); }
@@ -87,20 +114,18 @@ static void read_key(u16 expected)
     dequeue_key(&r, 1, 1);
     assert(r.ax == expected);
 }
-/* ANSI.SYS /K selects legacy INT 16h; the default uses enhanced reads.
- * Exercise the common dequeue implementation without changing its policy.
- */
+/* ANSI.SYS /K selects legacy INT 16h; the default uses enhanced reads. */
 static void check_console_keys(void)
 {
     static const u16 cases[][3] = {
         {0x1e61, 0x1e61, 0x1e61}, {0x4be0, 0x4b00, 0x4be0},
         {0xe00d, 0x1c0d, 0xe00d}, {0xe00a, 0x1c0a, 0xe00a},
-        {0xe02f, 0x352f, 0xe02f}, {0x4bf0, 0x4b00, 0x4b00},
+        {0xe02f, 0x352f, 0xe02f},
         {0x00e0, 0x00e0, 0x00e0}, {0x00f0, 0x00f0, 0x00f0}
     };
     for (unsigned i = 0; i < sizeof(cases)/sizeof(cases[0]); i++) {
         for (int mode = 0; mode <= 1; mode++) {
-            struct bregs r = {F_ZF, 0};
+            struct bregs r = {.flags = F_ZF};
             u16 head = GET_BDA(kbd_buf_head);
             assert(enqueue_key(cases[i][0]));
             assert(enqueue_key(0x3062));
@@ -131,6 +156,90 @@ static void check_console_keys(void)
     assert(!(GET_BDA(kbd_flag0) & KF0_CTRLACTIVE));
 }
 
+/* IBM PS/2 BIOS 2-105: legacy polling consumes incompatible entries
+ * but leaves the first compatible key in the ring. Enhanced polling
+ * must leave even the enhanced-only keys available. */
+static void check_filtered_keys(void)
+{
+    static const u16 incompatible[] = {
+        0x8500, 0x8600, 0x8700, 0x8c00, 0x91e0, 0xa500, 0x01f0, 0x4bf0
+    };
+    for (unsigned i = 0; i < ARRAY_SIZE(incompatible); i++) {
+        kbd_init();
+        assert(enqueue_key(incompatible[i]));
+        assert(enqueue_key(0x1c0d));
+        struct bregs r = {.flags = F_ZF};
+        u16 head = GET_BDA(kbd_buf_head);
+        dequeue_key(&r, 0, 1);
+        u16 enhanced = incompatible[i];
+        if ((enhanced & 0xff) == 0xf0)
+            enhanced &= 0xff00;
+        assert(!(r.flags & F_ZF) && r.ax == enhanced);
+        assert(GET_BDA(kbd_buf_head) == head);
+        dequeue_key(&r, 0, 0);
+        assert(!(r.flags & F_ZF) && r.ax == 0x1c0d);
+        assert(GET_BDA(kbd_buf_head) == head + 2);
+        dequeue_key(&r, 1, 0);
+        assert(r.ax == 0x1c0d);
+        dequeue_key(&r, 0, 0);
+        assert(r.flags & F_ZF);
+
+        /* A queue containing only incompatible keys must report empty. */
+        assert(enqueue_key(incompatible[i]));
+        dequeue_key(&r, 0, 0);
+        assert(r.flags & F_ZF);
+        assert(GET_BDA(kbd_buf_head) == GET_BDA(kbd_buf_tail));
+
+        /* Blocking legacy read skips the incompatible head and waits. */
+        assert(enqueue_key(incompatible[i]));
+        inject_key = 0x0231;
+        dequeue_key(&r, 1, 0);
+        assert(r.ax == 0x0231 && !inject_key);
+    }
+    /* Scan-code 84h is still a standard Ctrl+PageUp. */
+    assert(enqueue_key(0x84e0));
+    struct bregs r = {0};
+    dequeue_key(&r, 1, 0);
+    assert(r.ax == 0x8400);
+}
+
+static void check_typematic(void)
+{
+    struct bregs r = {.al = 5};
+    handle_1609(&r);
+    assert(r.al == 0x34);
+    for (unsigned delay = 0; delay < 4; delay++) {
+        for (unsigned rate = 0; rate < 32; rate++) {
+            int before = repeat_calls;
+            r.al = 5;
+            r.bh = delay;
+            r.bl = rate;
+            handle_1603(&r);
+            assert(repeat_calls == before + 1);
+            assert(repeat_byte == delay * 32 + rate);
+        }
+    }
+    int before = repeat_calls;
+    r.al = 5; r.bh = 4; r.bl = 0;
+    handle_1603(&r);
+    r.bh = 0; r.bl = 32;
+    handle_1603(&r);
+    r.al = 0; r.bl = 0;
+    handle_1603(&r);
+    assert(repeat_calls == before);
+    for (unsigned i = 0; i < 2; i++) {
+        ps2_enabled = i;
+        usb_active = i;
+        r.al = 5;
+        handle_1603(&r);
+        assert(repeat_calls == before);
+        handle_1609(&r);
+        assert(r.al == 0x30);
+    }
+    usb_active = 0;
+    ps2_enabled = 1;
+}
+
 static void check_startup_keys(void)
 {
     static const u8 scans[] = {0x3f, 0x42};
@@ -140,7 +249,7 @@ static void check_startup_keys(void)
     for (unsigned i = 0; i < sizeof(scans); i++) {
         for (int modifier = 0; modifier < 4; modifier++) {
             for (int mode = 0; mode <= 1; mode++) {
-                struct bregs r = {F_ZF, 0};
+                struct bregs r = {.flags = F_ZF};
                 kbd_init();
                 SET_BDA(kbd_flag0, 0);
                 if (modifier == 1)
@@ -263,6 +372,8 @@ int main(void)
     kbd_init();
     assert(GET_BDA(break_flag) == 0);
     check_console_keys();
+    check_filtered_keys();
+    check_typematic();
     check_startup_keys();
     return 0;
 }
@@ -273,10 +384,12 @@ if not cc:
 with tempfile.TemporaryDirectory(prefix="seabios-kbd-ring-") as tmp:
     source = Path(tmp) / "test.c"
     binary = Path(tmp) / "test"
-    source.write_text(defines + "\n" + stub + ring + table + ctrl + translate + checks)
+    source.write_text(defines + "\n" + typematic_command + "\n" + stub
+                      + ring + typematic + capability + table + ctrl
+                      + translate + checks)
     # Firmware offsets are 16-bit integers; the host pointer is wider.
     subprocess.run([cc, "-std=gnu11", "-Wall", "-Wextra", "-Werror",
                     "-Wno-int-to-pointer-cast", str(source), "-o", str(binary)],
                    check=True)
     subprocess.run([str(binary)], check=True)
-print("SeaBIOS BDA keyboard ring: wrap, full, empty, malformed, relocated, break and console-key and startup-key checks passed")
+print("SeaBIOS BDA keyboard ring: wrap, full, empty, malformed, relocated, break and console, startup-key, legacy filtering and 128 typematic values passed")

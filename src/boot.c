@@ -669,7 +669,8 @@ check_for_keystroke(void)
     struct bregs br;
     memset(&br, 0, sizeof(br));
     br.flags = F_IF|F_ZF;
-    br.ah = 1;
+    // Firmware hotkeys include F11/F12, unlike standard DOS INT 16h.
+    br.ah = 0x11;
     call16_int(0x16, &br);
     return !(br.flags & F_ZF);
 }
@@ -681,7 +682,16 @@ get_raw_keystroke(void)
     struct bregs br;
     memset(&br, 0, sizeof(br));
     br.flags = F_IF;
+    br.ah = 0x10;
     call16_int(0x16, &br);
+
+    // Keep menu navigation and both Enter keys interchangeable.
+    if (br.al == 0xe0 && br.ah)
+        return br.ax & 0xff00;
+    if (br.ax == 0xe00d || br.ax == 0xe00a)
+        return 0x1c00 | br.al;
+    if (br.ax == 0xe02f)
+        return 0x352f;
     return br.ax;
 }
 

@@ -107,41 +107,45 @@ dequeue_key(struct bregs *regs, int incr, int extended)
     for (;;) {
         kbd_ring_load(&ring);
 
-        if (ring.head != ring.tail)
-            break;
+        if (ring.head == ring.tail) {
+            if (!incr) {
+                regs->flags |= F_ZF;
+                return;
+            }
+            yield_toirq();
+            continue;
+        }
+
+        u16 keycode = GET_FARVAR(SEG_BDA, *(u16*)(ring.head+0));
+        u8 ascii = keycode & 0xff;
+        if (!extended) {
+            // Convert enhanced equivalents of standard keys first.
+            if (ascii == 0xe0 && keycode & 0xff00)
+                keycode &= 0xff00;
+            else if (keycode == 0xe00d || keycode == 0xe00a)
+                keycode = 0x1c00 | ascii;
+            else if (keycode == 0xe02f)
+                keycode = 0x352f;
+
+            // IBM PS/2 BIOS 2-105: even AH=01 discards incompatible
+            // enhanced-only entries before reporting a compatible key.
+            if ((ascii == 0xf0 && keycode & 0xff00)
+                || (keycode >> 8) > 0x84) {
+                SET_BDA(kbd_buf_head, kbd_ring_next(&ring, ring.head));
+                continue;
+            }
+        } else if (ascii == 0xf0 && keycode & 0xff00) {
+            keycode &= 0xff00;
+        }
+        regs->ax = keycode;
+
         if (!incr) {
-            regs->flags |= F_ZF;
+            regs->flags &= ~F_ZF;
             return;
         }
-        yield_toirq();
-    }
-
-    u16 keycode = GET_FARVAR(SEG_BDA, *(u16*)(ring.head+0));
-    u8 ascii = keycode & 0xff;
-    if (!extended) {
-        // Translate extended keys
-        if (ascii == 0xe0 && keycode & 0xff00)
-            keycode &= 0xff00;
-        else if (keycode == 0xe00d || keycode == 0xe00a)
-            // Extended enter key
-            keycode = 0x1c00 | ascii;
-        else if (keycode == 0xe02f)
-            // Extended '/' key
-            keycode = 0x352f;
-        // Technically, if the ascii value is 0xf0 or if the
-        // 'scancode' is greater than 0x84 then the key should be
-        // discarded.  However, there seems no harm in passing on the
-        // extended values in these cases.
-    }
-    if (ascii == 0xf0 && keycode & 0xff00)
-        keycode &= 0xff00;
-    regs->ax = keycode;
-
-    if (!incr) {
-        regs->flags &= ~F_ZF;
+        SET_BDA(kbd_buf_head, kbd_ring_next(&ring, ring.head));
         return;
     }
-    SET_BDA(kbd_buf_head, kbd_ring_next(&ring, ring.head));
 }
 
 static int
@@ -174,6 +178,26 @@ handle_1602(struct bregs *regs)
     regs->al = GET_BDA(kbd_flag0);
 }
 
+// IBM AT/PS/2 typematic rate and delay service.
+static int
+kbd_typematic_supported(void)
+{
+    // USB HID uses a separate software repeat mechanism.
+    return CONFIG_PS2PORT && !usb_kbd_active();
+}
+
+static void
+handle_1603(struct bregs *regs)
+{
+    // AL=05h, BH=delay (250-1000 ms), BL=rate (0-31).
+    if (regs->al != 0x05 || regs->bh > 3 || regs->bl > 31
+        || !kbd_typematic_supported())
+        return;
+
+    u8 param = (regs->bh << 5) | regs->bl;
+    ps2_kbd_command(ATKBD_CMD_SETREP, &param);
+}
+
 // store key-stroke into buffer
 static void
 handle_1605(struct bregs *regs)
@@ -191,11 +215,11 @@ handle_1609(struct bregs *regs)
     //  5    1   INT 16/AH=10h-12h supported (enhanced keyboard support)
     //  4    1   INT 16/AH=0Ah supported
     //  3    0   INT 16/AX=0306h supported
-    //  2    0   INT 16/AX=0305h supported
+    //  2    1   INT 16/AX=0305h supported on PS/2
     //  1    0   INT 16/AX=0304h supported
     //  0    0   INT 16/AX=0300h supported
     //
-    regs->al = 0x30;
+    regs->al = 0x30 | (kbd_typematic_supported() ? 0x04 : 0);
 }
 
 // GET KEYBOARD ID
@@ -317,6 +341,7 @@ handle_16(struct bregs *regs)
     case 0x00: handle_1600(regs); break;
     case 0x01: handle_1601(regs); break;
     case 0x02: handle_1602(regs); break;
+    case 0x03: handle_1603(regs); break;
     case 0x05: handle_1605(regs); break;
     case 0x09: handle_1609(regs); break;
     case 0x0a: handle_160a(regs); break;
