@@ -271,6 +271,7 @@ $(OUT)bios-cpu.profile: FORCE
 		trap 'rm -f "$$tmp"' 0; trap 'exit 1' HUP INT TERM; \
 		printf '%s\n' \
 			$(call profile-quote,BIOS_CPU=$(BIOS_CPU)) \
+			$(call profile-quote,BIOS_TUNE=$(BIOS_TUNE)) \
 			$(call profile-quote,BIOS_CPU_CFLAGS=$(BIOS_CPU_CFLAGS)) \
 			$(call profile-quote,CC=$(CC)) \
 			$(call profile-quote,CPP=$(CPP)) \

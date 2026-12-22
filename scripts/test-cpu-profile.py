@@ -65,6 +65,50 @@ class CPUProfileTests(unittest.TestCase):
         if not checked:
             self.skipTest("no usable x86 ELF compiler")
 
+    def test_independent_tuning_preserves_isa(self):
+        make = shutil.which("gmake") or shutil.which("make")
+        cc = shutil.which("gcc")
+        objdump = shutil.which("objdump")
+        if not all((make, cc, objdump)):
+            self.skipTest("GNU firmware tools required")
+        with tempfile.TemporaryDirectory(prefix="seabios-tune-") as tmp:
+            work = Path(tmp)
+            shutil.copyfile(ROOT / "scripts/cpu-profile.mk", work / "cpu-profile.mk")
+            (work / "Makefile").write_text(
+                "config-only=y\ninclude cpu-profile.mk\n"
+                'flags: ; @printf "%s\\n" "$(BIOS_CPU_CFLAGS)"\n')
+            sample = work / "probe.c"
+            sample.write_text('#include "byteorder.h"\n'
+                              'u32 probe(u32 x) { return swab32(x); }\n')
+            def flags(cpu, tune):
+                return subprocess.check_output(
+                    [make, "--no-print-directory", "flags",
+                     "BIOS_CPU=" + cpu, "BIOS_TUNE=" + tune],
+                    cwd=work, text=True).split()
+            for tune in ("i486", "pentium", "k6-2"):
+                with self.subTest(tune=tune):
+                    args = flags("i386", tune)
+                    self.assertIn("-march=i386", args)
+                    self.assertEqual([f for f in args if f.startswith("-mtune=")],
+                                     ["-mtune=" + tune])
+                    self.assertNotIn("-DBIOS_CPU_HAS_BSWAP=1", args)
+                    for mode in ("-m16", "-m32"):
+                        obj = work / "probe.o"
+                        subprocess.run([cc, mode, *args, "-Os", "-ffreestanding",
+                                        "-fno-pie", "-I" + str(ROOT / "src"),
+                                        "-c", str(sample), "-o", str(obj)], check=True)
+                        asm = subprocess.check_output(
+                            [objdump, "-d", "-mi8086" if mode == "-m16" else "-mi386",
+                             str(obj)], text=True)
+                        self.assertNotIn("bswap", asm)
+                        self.assertIn("xchg", asm)
+            self.assertEqual(flags("pentium", "k6-2").count("-mtune=k6-2"), 1)
+            self.assertNotIn("-mtune=pentium", flags("pentium", "k6-2"))
+            for tune in ("unrecognized", "i486 pentium", "%"):
+                result = subprocess.run([make, "flags", "BIOS_TUNE=" + tune],
+                                        cwd=work, capture_output=True)
+                self.assertNotEqual(result.returncode, 0)
+
     def test_unwind_flags_on_x86_elf_objects(self):
         source = (ROOT / "Makefile").read_text(encoding="utf-8")
         flags = next(line.split(":=", 1)[1].split()
@@ -206,6 +250,7 @@ class CPUProfileTests(unittest.TestCase):
                 "CPPFLAGS=-P -MT $@\nLD32BIT_FLAG=-melf_i386\n"
                 "LD_NOEXECSTACK=-z noexecstack\nEXTRAVERSION=\nPYTHON=python3\n"
                 "BIOS_IRQ_ASM=gas\nNASM=nasm\nNASMFLAGS=\n"
+                "OBJCOPY=objcopy\nOBJDUMP=objdump\nSTRIP=strip\nVGA_SECTION_ASFLAGS=\n"
                 "include cpu-profile.mk\n"
                 "all: $(OUT)sample.o\n.PHONY: all FORCE\n"
                 + source[start:end] +
@@ -290,6 +335,13 @@ class CPUProfileTests(unittest.TestCase):
                                  result.stdout + result.stderr)
                 self.assertIn("-march=" + cpu, profile.read_text())
                 self.assertIn("-DBIOS_CPU_HAS_BSWAP=1", profile.read_text())
+            before = len((work / "log").read_text().splitlines())
+            for tune, increment in (("i486", 1), ("i486", 1), ("k6-2", 2)):
+                result = build("i386", cc, "BIOS_TUNE=" + tune)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(len((work / "log").read_text().splitlines()),
+                                 before + increment)
+                self.assertIn("BIOS_TUNE=" + tune, profile.read_text())
             self.assertNotEqual(build("i786").returncode, 0)
             self.assertNotEqual(build("pentium-mmx", "false").returncode, 0)
 
