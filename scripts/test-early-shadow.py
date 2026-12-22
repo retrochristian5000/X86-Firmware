@@ -77,7 +77,9 @@ with tempfile.TemporaryDirectory(prefix="seabios-early-shadow-") as tmp:
     obj = p / "probe.o"
     rom = p / "probe.bin"
     source.write_text(prefix + (root / "src/early-shadow.S").read_text() + suffix)
-    subprocess.run(["as", "--32", "-o", str(obj), str(source)], check=True)
+    # Preprocess like the firmware build: early-shadow.S uses // comments.
+    subprocess.run(["cc", "-m32", "-c", "-x", "assembler-with-cpp",
+                    "-o", str(obj), str(source)], check=True)
     subprocess.run(["ld", "-m", "elf_i386", "-Ttext", "0xc0000",
                     "--oformat", "binary", "-o", str(rom), str(obj)], check=True)
     assert rom.stat().st_size == 262144
