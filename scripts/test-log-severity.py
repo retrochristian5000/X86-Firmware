@@ -8,7 +8,7 @@ import tempfile
 root = Path(__file__).resolve().parents[1]
 source = (root / 'src/output.h').read_text()
 start = source.index('#define dprintf(')
-end = source.index('#define warn_invalid(', start)
+end = source.index('#endif // output.h', start)
 config = (root / 'src/config.h').read_text()
 levels = '\n'.join(line for line in config.splitlines()
                    if line.startswith('#define DEBUG_')) + '\n'
@@ -22,6 +22,19 @@ static char output[128];
 static unsigned used;
 struct bregs { int unused; };
 static unsigned entries, isrs, stubs;
+typedef unsigned char u8;
+typedef unsigned int u32;
+static u32 linecode;
+static void __set_code_invalid(struct bregs *regs, u32 code, const char *name)
+{
+    (void)regs; (void)name;
+    linecode = code;
+}
+static void __set_code_unimplemented(struct bregs *regs, u32 code,
+                                     const char *name)
+{
+    __set_code_invalid(regs, code, name);
+}
 static void __debug_enter(struct bregs *regs, const char *name)
 {
     (void)regs; (void)name;
@@ -74,6 +87,26 @@ int main(void)
     assert(isrs == (CONFIG_DEBUG_LEVEL >= 2 ? 1u : 0u)
                    + (CONFIG_DEBUG_LEVEL >= 20 ? 1u : 0u));
     assert(stubs == (CONFIG_DEBUG_LEVEL >= 2 ? 1u : 0u));
+
+    int level = 0;
+    unsigned prev_entries = entries, prev_isrs = isrs;
+    debug_enter(&regs, ++level);
+    debug_isr(++level);
+    if (CONFIG_DEBUG_LEVEL >= 2) {
+        assert(level == 2);
+        assert(entries == prev_entries + 1 && isrs == prev_isrs + 1);
+    } else {
+        assert(level == 0);
+        assert(entries == prev_entries && isrs == prev_isrs);
+    }
+
+    // Negative or wider-than-byte error codes must not corrupt line bits.
+    u32 expected = ((u32)(__LINE__ + 1) << 8) | 0xff;
+    set_code_invalid(&regs, -1);
+    assert(linecode == expected);
+    expected = ((u32)(__LINE__ + 1) << 8) | 0x23;
+    set_code_unimplemented(&regs, 0x123);
+    assert(linecode == expected);
     return 0;
 }
 """

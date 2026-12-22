@@ -10,6 +10,7 @@ void panic(const char *fmt, ...)
     __attribute__ ((format (printf, 1, 2))) __noreturn;
 void printf(const char *fmt, ...)
     __attribute__ ((format (printf, 1, 2)));
+// Returns the number of characters stored, excluding the terminator.
 int snprintf(char *str, size_t size, const char *fmt, ...)
     __attribute__ ((format (printf, 3, 4)));
 char * znprintf(size_t size, const char *fmt, ...)
@@ -30,6 +31,7 @@ void __set_unimplemented(struct bregs *regs, int lineno, const char *fname);
 void __set_code_invalid(struct bregs *regs, u32 linecode, const char *fname);
 void __set_code_unimplemented(struct bregs *regs, u32 linecode
                               , const char *fname);
+// Dumps at most len bytes, including a partial final little-endian word.
 void hexdump(const void *d, int len);
 
 #define dprintf(lvl, fmt, args...) do {                         \
@@ -40,14 +42,20 @@ void hexdump(const void *d, int len);
 #define warn_printf(fmt, args...) dprintf(1, "WARNING: " fmt, ##args)
 #define error_printf(fmt, args...) dprintf(1, "ERROR: " fmt, ##args)
 
+static inline int
+debug_trace_level_enabled(int lvl)
+{
+    return lvl && lvl <= CONFIG_DEBUG_LEVEL;
+}
+
 #define debug_enter(regs, lvl) do {                             \
-        if (CONFIG_DEBUG_LEVEL >= DEBUG_trace && (lvl)           \
-            && (lvl) <= CONFIG_DEBUG_LEVEL)                     \
+        if (CONFIG_DEBUG_LEVEL >= DEBUG_trace                   \
+            && debug_trace_level_enabled(lvl))                 \
             __debug_enter((regs), __func__);                     \
     } while (0)
 #define debug_isr(lvl) do {                                     \
-        if (CONFIG_DEBUG_LEVEL >= DEBUG_trace && (lvl)           \
-            && (lvl) <= CONFIG_DEBUG_LEVEL)                     \
+        if (CONFIG_DEBUG_LEVEL >= DEBUG_trace                   \
+            && debug_trace_level_enabled(lvl))                 \
             __debug_isr(__func__);                               \
     } while (0)
 #define debug_stub(regs) do {                                   \
@@ -67,10 +75,10 @@ void hexdump(const void *d, int len);
 #define set_invalid(regs)                       \
     __set_invalid((regs), __LINE__, __func__)
 #define set_code_invalid(regs, code)                                    \
-    __set_code_invalid((regs), (code) | (__LINE__ << 8), __func__)
+    __set_code_invalid((regs), ((u32)__LINE__ << 8) | (u8)(code), __func__)
 #define set_unimplemented(regs)                         \
     __set_unimplemented((regs), __LINE__, __func__)
 #define set_code_unimplemented(regs, code)                              \
-    __set_code_unimplemented((regs), (code) | (__LINE__ << 8), __func__)
+    __set_code_unimplemented((regs), ((u32)__LINE__ << 8) | (u8)(code), __func__)
 
 #endif // output.h

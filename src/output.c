@@ -488,19 +488,28 @@ znprintf(size_t size, const char *fmt, ...)
 void
 hexdump(const void *d, int len)
 {
-    int count=0;
+    if (!CONFIG_DEBUG_LEVEL)
+        return;
+    const u8 *p = d;
+    int count = 0;
     while (len > 0) {
         if (count % 8 == 0) {
             putc(&debuginfo, '\n');
-            puthex(&debuginfo, count*4, 8, 0);
+            puthex(&debuginfo, count * 4, 8, 0);
             putc(&debuginfo, ':');
         } else {
             putc(&debuginfo, ' ');
         }
-        puthex(&debuginfo, *(u32*)d, 8, 0);
+        // Preserve the little-endian word representation, without reading
+        // beyond the caller's buffer or assuming word alignment.
+        int n = len < 4 ? len : 4;
+        u32 val = 0;
+        for (int i = 0; i < n; i++)
+            val |= (u32)p[i] << (i * 8);
+        puthex(&debuginfo, val, n * 2, 0);
         count++;
-        len-=4;
-        d+=4;
+        len -= n;
+        p += n;
     }
     putc(&debuginfo, '\n');
     debug_flush();

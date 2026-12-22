@@ -196,6 +196,11 @@ jobs:
       - name: Test virtio-blk completion I/O without fixed polling delays
         run: python3 scripts/test-virtio-blk-io.py
 
+      - name: Verify firmware diagnostic macros and bounded hexdump
+        run: |
+          python3 scripts/test-log-severity.py
+          python3 scripts/test-output-hexdump.py
+
       - name: Test laptop APM record validator
         run: |
           test_bin="$(mktemp)"
@@ -246,9 +251,6 @@ jobs:
         run: |
           cc -std=c11 -Wall -Wextra -Werror tests/vga-font-address-test.c -o /tmp/vga-font-address-test
           /tmp/vga-font-address-test
-
-      - name: Verify severity labels and debug level gating
-        run: python3 scripts/test-log-severity.py
 
       - name: Verify PIIX ATA DMA descriptor and address boundaries
         run: python3 scripts/test-ata-dma-prd.py
