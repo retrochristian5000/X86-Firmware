@@ -555,9 +555,12 @@ optionrom_setup(void)
         u32 budget = len / sizeof(*pnp);
         while (pnp && budget--) {
             u16 desc = rom_productname(rom, pnp);
+            // PnP device type 01h/01h: mass storage, IDE (CD-ROM boot).
             if (pnp->bev && pnp->bev < len)
                 boot_add_bev(FLATPTR_TO_SEG(rom), pnp->bev, desc
-                             , getRomPriority(sources, rom, instance++));
+                             , getRomPriority(sources, rom, instance++)
+                             , pnp->type_lo == 0x01
+                               && (pnp->type_hi & 0xff) == 0x01);
             else if (pnp->bcv && pnp->bcv < len)
                 boot_add_bcv(FLATPTR_TO_SEG(rom), pnp->bcv, desc
                              , getRomPriority(sources, rom, instance++));

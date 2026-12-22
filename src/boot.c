@@ -599,14 +599,18 @@ static inline int defPrio(int priority, int defaultprio) {
     return (priority < 0) ? defaultprio : priority;
 }
 
-// Add a BEV vector for a given pnp compatible option rom.
+// Add a BEV vector for a given pnp compatible option rom.  The BEV of an
+// IDE mass-storage rom boots its CD-ROM drives, so it takes the CD place
+// in the boot order rather than the network one.
 void
-boot_add_bev(u16 seg, u16 bev, u16 desc, int prio)
+boot_add_bev(u16 seg, u16 bev, u16 desc, int prio, int cdrom)
 {
-    bootentry_add(IPL_TYPE_BEV, defPrio(prio, DefaultBEVPrio)
+    bootentry_add(IPL_TYPE_BEV
+                  , defPrio(prio, cdrom ? DefaultCDPrio : DefaultBEVPrio)
                   , SEGOFF(seg, bev).segoff
                   , desc ? MAKE_FLATPTR(seg, desc) : "Unknown");
-    DefaultBEVPrio = DEFAULT_PRIO;
+    if (!cdrom)
+        DefaultBEVPrio = DEFAULT_PRIO;
 }
 
 // Add a bcv entry for an expansion card harddrive or legacy option rom
