@@ -216,6 +216,9 @@ jobs:
       - name: Verify PIT and PM timer sampling across interrupts
         run: python3 scripts/test-timer-read.py
 
+      - name: Verify RTC alarm ownership across interrupt yields
+        run: python3 scripts/test-rtc-alarm-race.py
+
       - name: Test laptop APM record validator
         run: |
           test_bin="$(mktemp)"

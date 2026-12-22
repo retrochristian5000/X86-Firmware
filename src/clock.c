@@ -273,6 +273,14 @@ handle_1a06(struct bregs *regs)
         set_invalid(regs);
         return;
     }
+    // rtc_updating() may yield to IRQ8 or a DOS interrupt callback.
+    // Recheck ownership and preserve the current periodic interrupt state
+    // rather than overwriting it with Status B from before the wait.
+    val8 = rtc_read(CMOS_STATUS_B);
+    if (val8 & RTC_B_AIE) {
+        set_invalid(regs);
+        return;
+    }
     rtc_write(CMOS_RTC_SECONDS_ALARM, regs->dh);
     rtc_write(CMOS_RTC_MINUTES_ALARM, regs->cl);
     rtc_write(CMOS_RTC_HOURS_ALARM, regs->ch);
