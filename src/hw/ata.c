@@ -497,6 +497,13 @@ ata_dma_transfer(struct disk_op_s *op)
         ? pause_await_not_bsy(iobase1, iobase2)
         : inb(iobase1 + ATA_CB_STAT);
 
+    // Reading device status acknowledges INTRQ, not the controller's
+    // latched BMISTA bits. Clear them after saving the transfer result,
+    // preserving the software-controlled drive DMA capability bits.
+    // Do not leave our completion or error pending for the next driver.
+    outb(ata_bmdma_ack_value(inb(iomaster + BM_STATUS)),
+         iomaster + BM_STATUS);
+
     if ((status & (BM_STATUS_IRQ | BM_STATUS_ACTIVE | BM_STATUS_ERROR))
         == BM_STATUS_IRQ
         && idestatus >= 0x00

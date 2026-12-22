@@ -165,6 +165,9 @@ jobs:
           python3 scripts/test-sector-completion.py
           python3 scripts/test-ata-pio-completion.py
 
+      - name: Verify ATA bus-master completion handoff
+        run: python3 scripts/test-ata-dma-handoff.py
+
       - name: Verify legacy disk bootloader handoff
         run: python3 scripts/test-boot-handoff.py
 
