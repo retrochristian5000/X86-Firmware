@@ -150,6 +150,13 @@ static int ahci_command(struct ahci_port_s *port_gf, int iswrite, int isatapi,
     do {
         for (;;) {
             intbits = ahci_port_readl(ctrl, pnr, PORT_IRQ_STAT);
+            // PxIS bits 8-21 are reserved and read as zero.  All ones means
+            // the HBA no longer decodes its ABAR (reset by an S3 wake,
+            // disabled or removed): its task file would read BSY forever.
+            if (intbits == 0xffffffff) {
+                dprintf(1, "AHCI/%d: controller not responding\n", pnr);
+                return -1;
+            }
             if (intbits) {
                 ahci_port_writel(ctrl, pnr, PORT_IRQ_STAT, intbits);
                 if (intbits & 0x40000000) {
@@ -177,6 +184,11 @@ static int ahci_command(struct ahci_port_s *port_gf, int iswrite, int isatapi,
         }
         dprintf(8, "AHCI/%d: ... intbits 0x%x, status 0x%x ...\n",
                 pnr, intbits, status);
+        // A completion that still reports BSY must not outlive the request.
+        if ((status & ATA_CB_STAT_BSY) && timer_check(end)) {
+            warn_timeout();
+            return -1;
+        }
     } while (status & ATA_CB_STAT_BSY);
 
     success = (0x00 == (status & (ATA_CB_STAT_BSY | ATA_CB_STAT_DF |
@@ -194,11 +206,16 @@ static int ahci_command(struct ahci_port_s *port_gf, int iswrite, int isatapi,
         val = ahci_port_readl(ctrl, pnr, PORT_CMD);
         ahci_port_writel(ctrl, pnr, PORT_CMD, val & ~PORT_CMD_START);
 
-        // waits for PxCMD.CR to clear to 0
-        while (1) {
+        // waits for PxCMD.CR to clear to 0; the AHCI spec allows 500 ms
+        u32 cr_end = timer_calc(AHCI_RESET_TIMEOUT);
+        for (;;) {
             val = ahci_port_readl(ctrl, pnr, PORT_CMD);
             if ((val & PORT_CMD_LIST_ON) == 0)
                 break;
+            if (timer_check(cr_end)) {
+                warn_timeout();
+                return -1;
+            }
             yield();
         }
 

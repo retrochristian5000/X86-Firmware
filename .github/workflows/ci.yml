@@ -168,6 +168,9 @@ jobs:
       - name: Verify ATAPI data and non-data transfer setup
         run: python3 scripts/test-atapi-transfer.py
 
+      - name: Verify AHCI command waits end on dead or stuck controllers
+        run: python3 scripts/test-ahci-timeouts.py
+
       - name: Verify CD media-change reporting through INT 13h
         run: python3 scripts/test-cdrom-media-change.py
 
@@ -332,6 +335,9 @@ jobs:
 
       - name: Verify AMI-compatible PATA discovery with three disks
         run: python3 scripts/test-ami-pata.py --bios out/bios.bin
+
+      - name: Fail INT 13h promptly when the AHCI controller stops answering
+        run: python3 scripts/test-ahci-dead-controller.py --bios out/bios.bin
 
       - name: Verify matching LILO-style CHS and EDD sector contents
         run: python3 scripts/test-lilo-sector-read.py --bios out/bios.bin
