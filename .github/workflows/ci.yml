@@ -259,6 +259,9 @@ jobs:
       - name: Verify Cirrus VBE/PM hardware power state dispatch
         run: python3 scripts/test-vbe-dpms.py
 
+      - name: Verify Cirrus VGA mode switch palette isolation
+        run: python3 scripts/test-cirrus-vga-handoff.py
+
       - name: Verify Cirrus mode and bank capacity checks
         run: python3 scripts/test-cirrus-mode-capacity.py
 

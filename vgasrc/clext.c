@@ -526,9 +526,9 @@ cirrus_switch_mode(struct cirrus_mode_s *table, int flags)
     int gd5446 = (stdvga_crtc_read(stdvga_get_crtc(), 0x27) & 0xfc)
         == 0xb8;
 
-    if (gd5446 && (flags & MF_NOPALETTE)) {
-        // Interrupt any pending HDR access before reading the pixel mask.
-        inb(VGAREG_DAC_STATE);
+    if (flags & MF_NOPALETTE) {
+        // Cancel pending HDR access without changing the DAC index.
+        inb(gd5446 ? VGAREG_DAC_STATE : VGAREG_DAC_WRITE_ADDRESS);
         mask = stdvga_pelmask_read();
     }
     stdvga_attrindex_write(0x00);
@@ -536,24 +536,21 @@ cirrus_switch_mode(struct cirrus_mode_s *table, int flags)
     cirrus_switch_mode_setregs(GET_GLOBAL(table->graph), VGAREG_GRDC_ADDRESS);
     cirrus_switch_mode_setregs(GET_GLOBAL(table->crtc), stdvga_get_crtc());
 
-    if (gd5446) {
-        // TRM 8.9: select the normal LUT and disable cursor/overscan override.
-        stdvga_sequ_mask(0x12, 0x83, 0);
+    // SR12[1:0]: select the normal LUT and disable the graphics cursor
+    // on every Cirrus generation before loading a standard VGA palette.
+    // Preserve other older-chip attributes; keep the GD5446 size reset.
+    stdvga_sequ_mask(0x12, gd5446 ? 0x83 : 0x03, 0);
+    if (gd5446)
         hdr = cirrus_mode_hdr(hdr, !!(flags & MF_LEGACY));
-    }
     // Cancel pending HDR access without changing the palette write index.
     // GD5446 TRM 8.37: four successive mask reads select HDR.
-    if (gd5446)
-        inb(VGAREG_DAC_STATE);
-    else
-        stdvga_pelmask_write(0x00); // Preserve older Cirrus initialization.
+    inb(gd5446 ? VGAREG_DAC_STATE : VGAREG_DAC_WRITE_ADDRESS);
     stdvga_pelmask_read();
     stdvga_pelmask_read();
     stdvga_pelmask_read();
     stdvga_pelmask_read();
     stdvga_pelmask_write(hdr);
-    if (gd5446)
-        inb(VGAREG_DAC_STATE);
+    inb(gd5446 ? VGAREG_DAC_STATE : VGAREG_DAC_WRITE_ADDRESS);
     stdvga_pelmask_write(mask);
 
     u8 memmodel = GET_GLOBAL(table->info.memmodel);
