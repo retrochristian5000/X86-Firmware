@@ -827,7 +827,10 @@ floppy_verify(struct disk_op_s *op)
     if (!buf)
         return DISK_RET_ECONTROLLER;
 
-    struct disk_op_s read = *op;
+    // Segmented code cannot use an implicit ES-based struct copy.
+    struct disk_op_s read;
+    read.drive_fl = op->drive_fl;
+    read.lba = op->lba;
     read.buf_fl = buf;
     read.command = CMD_READ;
     while (remaining) {
