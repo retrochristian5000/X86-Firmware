@@ -63,7 +63,8 @@ alloc_new(struct zone_s *zone, u32 size, u32 align, struct allocinfo_s *fill)
         if (size > range_end - alloc_end)
             continue;
         u32 new_range_end = ALIGN_DOWN(range_end - size, align);
-        if (new_range_end >= alloc_end && new_range_end <= range_end) {
+        if (new_range_end && new_range_end >= alloc_end
+            && new_range_end <= range_end) {
             // Found space - now reserve it.
             fill->range_start = new_range_end;
             fill->range_end = range_end;
@@ -101,9 +102,11 @@ alloc_new_detail(struct allocdetail_s *temp)
 }
 
 // Add new memory to a zone
-static void
+static int
 alloc_add(struct zone_s *zone, u32 start, u32 end)
 {
+    if (start >= end)
+        return 0;
     // Find position to add space
     struct allocinfo_s *info;
     struct hlist_node **pprev;
@@ -124,6 +127,7 @@ alloc_add(struct zone_s *zone, u32 start, u32 end)
     struct allocdetail_s *detail = alloc_new_detail(&tempdetail);
     if (!detail)
         hlist_del(&tempdetail.datainfo.node);
+    return detail != NULL;
 }
 
 // Release space allocated with alloc_new()
@@ -321,7 +325,12 @@ malloc_getspace(struct zone_s *zone)
     u32 maxspace = 0;
     struct allocinfo_s *info;
     hlist_for_each_entry(info, &zone->head, node) {
-        u32 space = info->range_end - info->range_start - info->alloc_size;
+        if (info->range_end < info->range_start)
+            continue;
+        u32 space = info->range_end - info->range_start;
+        if (info->alloc_size > space)
+            continue;
+        space -= info->alloc_size;
         if (space > maxspace)
             maxspace = space;
     }
@@ -459,15 +468,18 @@ malloc_preinit(void)
     for (i=e820_count-1; i>=0; i--) {
         struct e820entry *en = &e820_list[i];
         u64 end = en->start + en->size;
-        if (end < 1024*1024)
+        if (end <= 1024*1024)
             break;
-        if (en->type != E820_RAM || end > 0xffffffff)
+        if (en->type != E820_RAM || en->start >= 0xffffffff)
             continue;
-        u32 s = en->start, e = end;
+        // The allocator stores exclusive bounds in u32. Keep the low
+        // part of a RAM interval that reaches or crosses 4 GiB.
+        u32 s = en->start, e = end > 0xffffffff ? 0xffffffff : end;
         if (!highram_start) {
             u32 new_max = ALIGN_DOWN(e - BUILD_MAX_HIGHTABLE, MALLOC_MIN_ALIGN);
             u32 new_min = ALIGN_DOWN(e - BUILD_MIN_HIGHTABLE, MALLOC_MIN_ALIGN);
-            if (new_max <= e && new_max >= s + BUILD_MAX_HIGHTABLE) {
+            if (new_max <= e && new_max >= s
+                && new_max - s >= BUILD_MAX_HIGHTABLE) {
                 highram_start = e = new_max;
                 highram_size = BUILD_MAX_HIGHTABLE;
             } else if (new_min <= e && new_min >= s) {
@@ -480,10 +492,11 @@ malloc_preinit(void)
 
     // Populate regions
     alloc_add(&ZoneTmpLow, BUILD_STACK_ADDR, BUILD_EBDA_MINIMUM);
-    if (highram_start) {
-        alloc_add(&ZoneHigh, highram_start, highram_start + highram_size);
+    // A failed bookkeeping allocation did not reserve a permanent heap.
+    // Do not hide that RAM from the operating system in the E820 map.
+    if (highram_start
+        && alloc_add(&ZoneHigh, highram_start, highram_start + highram_size))
         e820_add(highram_start, highram_size, E820_RESERVED);
-    }
 }
 
 void
@@ -491,6 +504,12 @@ malloc_csm_preinit(u32 low_pmm, u32 low_pmm_size, u32 hi_pmm, u32 hi_pmm_size)
 {
     ASSERT32FLAT();
 
+    // CSM supplies physical ranges; a wrapped endpoint must never
+    // become an allocator zone outside the caller's PMM memory.
+    if (hi_pmm_size > 0xffffffff - hi_pmm)
+        hi_pmm_size = 0;
+    if (low_pmm_size > 0xffffffff - low_pmm)
+        low_pmm_size = 0;
     if (hi_pmm_size > BUILD_MIN_HIGHTABLE) {
         u32 hi_pmm_end = hi_pmm + hi_pmm_size;
         alloc_add(&ZoneTmpHigh, hi_pmm, hi_pmm_end - BUILD_MIN_HIGHTABLE);
