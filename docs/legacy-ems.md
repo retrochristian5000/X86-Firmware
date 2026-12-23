@@ -8,7 +8,11 @@ INT 15h/AH=88h reports contiguous usable E820 RAM above 1 MiB, capped at
 63 MiB. E801 reports independent contiguous ranges starting at 1 MiB
 and 16 MiB, with 1 KiB and 64 KiB units respectively. Reserved, ACPI,
 NVS and missing ranges terminate the corresponding legacy count.
-E820 itself remains authoritative and unchanged.
+E820 itself remains authoritative. Permanent option-ROM PMM allocations
+that spill into temporary high memory reserve their backing in E820. When
+an option ROM frees one of those allocations, its original usable RAM is
+returned to E820. Otherwise a stale reservation can shrink the extended
+memory available to HIMEM/EMM386 even after the ROM has finished.
 
 For Intel PAM, the final shadowing policy classifies each 16 KiB block
 from C0000h through EFFFFh independently. Deployed option ROMs and

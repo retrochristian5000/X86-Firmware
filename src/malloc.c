@@ -29,6 +29,7 @@ struct allocdetail_s {
     struct allocinfo_s detailinfo;
     struct allocinfo_s datainfo;
     u32 handle;
+    u8 e820_reserved;
 };
 
 // The various memory zones.
@@ -118,6 +119,7 @@ alloc_add(struct zone_s *zone, u32 start, u32 end)
     // Add space using temporary allocation info.
     struct allocdetail_s tempdetail;
     tempdetail.handle = MALLOC_DEFAULT_HANDLE;
+    tempdetail.e820_reserved = 0;
     tempdetail.datainfo.range_start = start;
     tempdetail.datainfo.range_end = end;
     tempdetail.datainfo.alloc_size = 0;
@@ -264,6 +266,7 @@ malloc_palloc(struct zone_s *zone, u32 size, u32 align)
     // Find and reserve space for main allocation
     struct allocdetail_s tempdetail;
     tempdetail.handle = MALLOC_DEFAULT_HANDLE;
+    tempdetail.e820_reserved = 0;
     u32 data = alloc_new(zone, size, align, &tempdetail.datainfo);
     if (!CONFIG_MALLOC_UPPERMEMORY && !data && zone == &ZoneLow)
         data = zonelow_expand(size, align, &tempdetail.datainfo);
@@ -280,6 +283,24 @@ malloc_palloc(struct zone_s *zone, u32 size, u32 align)
     dprintf(8, "phys_alloc zone=%p size=%d align=%x ret=%x (detail=%p)\n"
             , zone, size, align, data, detail);
 
+    return data;
+}
+
+// Fall back to temporary high memory for a permanent PMM request.
+// Remember whether this reservation replaced actual E820 RAM so freeing
+// it can restore backing memory without publishing a pre-existing hole.
+u32
+malloc_palloc_reserved(u32 size, u32 align)
+{
+    u32 data = malloc_palloc(&ZoneTmpHigh, size, align);
+    if (data) {
+        struct allocinfo_s *info = alloc_find(data);
+        struct allocdetail_s *detail = container_of(
+            info, struct allocdetail_s, datainfo);
+        detail->e820_reserved = legacy_contiguous_ram(
+            e820_list, e820_count, data) >= size;
+        e820_add(data, size, E820_RESERVED);
+    }
     return data;
 }
 
@@ -301,6 +322,8 @@ malloc_pfree(u32 data)
     struct allocdetail_s *detail = container_of(
         info, struct allocdetail_s, datainfo);
     dprintf(8, "phys_free %x (detail=%p)\n", data, detail);
+    if (detail->e820_reserved)
+        e820_add(data, info->alloc_size, E820_RAM);
     alloc_free(info);
     alloc_free(&detail->detailinfo);
     return 0;

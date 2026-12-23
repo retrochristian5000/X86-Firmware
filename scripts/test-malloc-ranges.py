@@ -24,6 +24,7 @@ program = r"""
 #include <stdbool.h>
 #include <stdio.h>
 typedef uint32_t u32;
+typedef uint8_t u8;
 typedef uint64_t u64;
 #define ASSERT32FLAT() ((void)0)
 #define dprintf(...) ((void)0)
@@ -165,6 +166,7 @@ zone_test = r"""
 #include <stddef.h>
 #include <stdio.h>
 typedef uint32_t u32;
+typedef uint8_t u8;
 #define container_of(ptr,type,member) ((type *)((char *)(ptr)-offsetof(type,member)))
 #define ALIGN_DOWN(x,a) ((x)&~((a)-1))
 #define ALIGN(x,a) ALIGN_DOWN((x)+(a)-1,a)
