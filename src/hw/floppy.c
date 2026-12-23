@@ -145,7 +145,7 @@ init_floppy(int floppyid, int ftype)
 // A sector verification must not overwrite the caller's memory.  Reserve a
 // small DMA-safe buffer only when a physical floppy drive is registered.
 #define FLOPPY_VERIFY_BYTES (4 * DISK_SECTOR_SIZE)
-static void *FloppyVerifyBuf VARFSEG;
+void *FloppyVerifyBuf VARFSEG;
 
 static void
 addFloppy(int floppyid, int ftype)
