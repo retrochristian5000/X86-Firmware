@@ -352,6 +352,7 @@ typedef uint8_t u8;
 typedef uint16_t u16;
 typedef uint32_t u32;
 #define CONFIG_ATA 1
+#define CMD_RESET 0
 #define CMD_READ 2
 #define CMD_WRITE 3
 #define CMD_FORMAT 5
@@ -382,6 +383,12 @@ struct disk_op_s {
 };
 struct ata_pio_command { u8 lba_mid, lba_high, command; };
 static unsigned expected, sent, writes, phases;
+static int atapi_device_reset(struct atadrive_s *d)
+{
+    (void)d;
+    assert(0); /* reset path is exercised by test-atapi-device-reset.py */
+    return DISK_RET_EPARAM;
+}
 static int scsi_fill_cmd(struct disk_op_s *op, void *buf, int len)
 {
     (void)op;

@@ -797,6 +797,47 @@ atapi_read_phases(struct disk_op_s *op, int blocksize, u16 limit,
 }
 
 // Low-level atapi command transmit function.
+// ATA/ATAPI-4 sections 8.7 and 9.4: DEVICE RESET affects only the
+// selected packet device. Never pulse channel-wide SRST for this request.
+static int
+atapi_device_reset(struct atadrive_s *adrive_gf)
+{
+    struct ata_channel_s *chan_gf = GET_GLOBALFLAT(adrive_gf->chan_gf);
+    u16 iobase1 = GET_GLOBALFLAT(chan_gf->iobase1);
+    u16 iobase2 = GET_GLOBALFLAT(chan_gf->iobase2);
+    u8 slave = GET_GLOBALFLAT(adrive_gf->slave);
+    u8 status = inb(iobase2 + ATA_CB_ASTAT);
+
+    // A guest may have selected another device. While BSY is set the
+    // selection cannot be read reliably; do not reset an unknown device.
+    if (status & ATA_CB_STAT_BSY)
+        return DISK_RET_ENOTREADY;
+    if (status & ATA_CB_STAT_DRQ) {
+        if (!!(inb(iobase1 + ATA_CB_DH) & 0x10) != slave)
+            return DISK_RET_ENOTREADY;
+    } else {
+        outb(slave ? ATA_CB_DH_DEV1 : ATA_CB_DH_DEV0, iobase1 + ATA_CB_DH);
+        ndelay(400);
+    }
+
+    // The command is accepted with DRQ set and does not require DRDY.
+    outb(ATA_CB_DC_HD15 | ATA_CB_DC_NIEN, iobase2 + ATA_CB_DC);
+    outb(ATA_CMD_DEVICE_RESET, iobase1 + ATA_CB_CMD);
+    int ret = ndelay_await_not_bsy(iobase1);
+    int result = DISK_RET_SUCCESS;
+    if (ret < 0)
+        result = DISK_RET_ETIMEOUT;
+    else if (ret & (ATA_CB_STAT_DRQ | ATA_CB_STAT_DF | ATA_CB_STAT_CHK)
+             || inb(iobase1 + ATA_CB_ERR) != 1
+             || inb(iobase1 + ATA_CB_SC) != 1
+             || inb(iobase1 + ATA_CB_SN) != 1
+             || inb(iobase1 + ATA_CB_CL) != 0x14
+             || inb(iobase1 + ATA_CB_CH) != 0xeb)
+        result = DISK_RET_ECONTROLLER;
+    outb(ATA_CB_DC_HD15, iobase2 + ATA_CB_DC);
+    return result;
+}
+
 int
 ata_atapi_process_op(struct disk_op_s *op)
 {
@@ -807,6 +848,8 @@ ata_atapi_process_op(struct disk_op_s *op)
         return DISK_RET_EWRITEPROTECT;
     struct atadrive_s *adrive_gf = container_of(
         op->drive_fl, struct atadrive_s, drive);
+    if (op->command == CMD_RESET)
+        return atapi_device_reset(adrive_gf);
     u8 packet_size = GET_GLOBALFLAT(adrive_gf->packet_size);
     u8 cdbcmd[16];
     if (packet_size != 12 && packet_size != sizeof(cdbcmd))
