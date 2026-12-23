@@ -64,6 +64,10 @@ class CompilerProbeTests(unittest.TestCase):
                 'for arg do test "$arg" != -Oz || exit 1; done\n'
                 'exec "' + cc + '" "$@"\n')
             fallback.chmod(0o755)
+            clang_macro = root / 'clang-macro'
+            clang_macro.write_text(
+                '#!/bin/sh\nexec "' + cc + '" -D__clang__=1 "$@"\n')
+            clang_macro.chmod(0o755)
 
             def flags(size, qemu, compiler=cc, profile='default'):
                 out = root / 'out'
@@ -84,6 +88,7 @@ class CompilerProbeTests(unittest.TestCase):
             self.assertEqual(flags(256, 'y'), ['default', ''])
             self.assertEqual(flags(128, 'n'), ['default', ''])
             self.assertEqual(flags(128, 'y', fallback), ['default', ''])
+            self.assertEqual(flags(128, 'y', clang_macro), ['default', ''])
             self.assertEqual(flags(128, 'y', profile='switch'),
                              ['switch', '-fno-jump-tables'])
 

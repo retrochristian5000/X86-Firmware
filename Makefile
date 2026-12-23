@@ -181,9 +181,15 @@ ROM_FLAT_SIZE_CFLAGS :=
 ifneq ($(config-only),y)
 ifeq ($(ROM_FLAT_SIZE_PROFILE),default)
 ifeq ($(CONFIG_ROM_SIZE)$(CONFIG_QEMU),128y)
-# Compact ROMs prioritize linked size. Probe actual ELF32 generation;
-# older firmware compilers without -Oz keep the original -Os.
+# GCC -Oz keeps the compact ROM within budget. Clang's -Oz can
+# introduce freestanding runtime libcalls (for example __ashldi3).
+# Preserve the caller's existing Clang optimization profile. Identify
+# the actual compiler by its predefined macros, then probe ELF32 code.
+rom-compact-gcc := $(shell $(CC) -m32 $(BIOS_CPU_CFLAGS) -dM -E -x c /dev/null 2>/dev/null | \
+    awk '$$2 == "__GNUC__" { gcc = 1 } $$2 == "__clang__" { clang = 1 } END { if (gcc && !clang) print "yes" }')
+ifeq ($(rom-compact-gcc),yes)
 ROM_FLAT_SIZE_CFLAGS := $(call cc16-option,-Oz)
+endif
 endif
 else
 ifneq ($(CONFIG_ROM_SIZE),128)
