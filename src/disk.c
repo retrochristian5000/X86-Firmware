@@ -305,9 +305,9 @@ static void
 disk_1300(struct bregs *regs, struct drive_s *drive_fl)
 {
     struct disk_op_s dop;
+    memset(&dop, 0, sizeof(dop));
     dop.drive_fl = drive_fl;
     dop.command = CMD_RESET;
-    dop.count = 0;
     int status = send_disk_op(&dop);
     disk_ret(regs, status);
 }
@@ -1301,6 +1301,31 @@ invalid:
     disk_ret(regs, DISK_RET_EPARAM);
 }
 
+// IBM PC/PS2 BIOS Interface, pp. 2-49 and 2-63: AH=00h on
+// a fixed disk resets the diskette controller first.  Return the fixed
+// disk's own result in AH/CF; keep floppy status separately at 40:41.
+static void
+reset_floppy_for_fixed_disk(struct bregs *regs)
+{
+    if (!CONFIG_DRIVES || !CONFIG_FLOPPY || regs->ah != 0
+        || regs->dl < EXTSTART_HD || regs->dl >= EXTSTART_CD)
+        return;
+    u8 i;
+    for (i = 0; i < GET_GLOBAL(FloppyCount); i++) {
+        struct drive_s *drive = getDrive(EXTTYPE_FLOPPY, i);
+        if (!drive || GET_FLATPTR(drive->type) != DTYPE_FLOPPY)
+            continue;
+        struct disk_op_s dop;
+        memset(&dop, 0, sizeof(dop));
+        dop.drive_fl = drive;
+        dop.command = CMD_RESET;
+        int status = send_disk_op(&dop);
+        SET_BDA(floppy_last_status, status);
+        // One physical controller serves both diskette drives.
+        break;
+    }
+}
+
 // INT 13h Fixed Disk Services Entry Point
 void VISIBLE16
 handle_13(struct bregs *regs)
@@ -1308,6 +1333,7 @@ handle_13(struct bregs *regs)
     debug_enter(regs, DEBUG_HDL_13);
     u8 extdrive = regs->dl;
 
+    reset_floppy_for_fixed_disk(regs);
     if (CONFIG_CDROM_EMU) {
         if (regs->ah == 0x4a) {
             cdemu_134a(regs);
