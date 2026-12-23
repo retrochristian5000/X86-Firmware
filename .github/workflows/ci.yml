@@ -114,6 +114,9 @@ jobs:
       - name: Verify floppy IRQ6 command and reset race
         run: python3 scripts/test-floppy-irq-race.py
 
+      - name: Verify mixed floppy drive transfer rates
+        run: python3 scripts/test-floppy-rate.py
+
       - name: Verify Intel PIC initialization command sequence
         run: python3 scripts/test-pic-initialization.py
 

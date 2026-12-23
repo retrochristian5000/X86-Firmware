@@ -27,6 +27,7 @@
 #define PORT_FD_STATUS         0x03f4
 #define PORT_FD_DATA           0x03f5
 #define PORT_FD_DIR            0x03f7
+#define PORT_FD_CCR            0x03f7
 
 // Digital Input Register (read)
 #define FLOPPY_DIR_DSKCHG      0x80
@@ -421,12 +422,16 @@ floppy_drive_select(u8 floppyid)
 }
 
 static int
-floppy_drive_pio(u8 floppyid, int command, u8 *param)
+floppy_drive_pio(u8 floppyid, int command, u8 *param, int rate)
 {
     int ret = floppy_drive_select(floppyid);
     if (ret)
         return ret;
 
+    // The controller has one CCR for all drives.  Program it after
+    // selection (which may reset the controller), before any data command.
+    if (rate >= 0)
+        outb(rate, PORT_FD_CCR);
     ret = floppy_pio(command, param);
     SET_BDA(floppy_motor_counter, FLOPPY_MOTOR_TICKS); // reset motor timeout
     if (ret)
@@ -450,7 +455,7 @@ floppy_drive_recal(u8 floppyid)
     // send Recalibrate command to controller
     u8 param[2];
     param[0] = floppyid;
-    int ret = floppy_drive_pio(floppyid, FC_RECALIBRATE, param);
+    int ret = floppy_drive_pio(floppyid, FC_RECALIBRATE, param, -1);
     if (ret)
         return ret;
 
@@ -467,7 +472,7 @@ floppy_drive_seek(u8 floppyid, u8 cylinder)
     u8 param[2];
     param[0] = floppyid;
     param[1] = cylinder;
-    int ret = floppy_drive_pio(floppyid, FC_SEEK, param);
+    int ret = floppy_drive_pio(floppyid, FC_SEEK, param, -1);
     if (ret)
         return ret;
 
@@ -487,13 +492,10 @@ floppy_drive_specify(void)
 static int
 floppy_drive_readid(u8 floppyid, u8 data_rate, u8 head)
 {
-    // Set data rate.
-    outb(data_rate, PORT_FD_DIR);
-
     // send Read Sector Id command
     u8 param[7];
     param[0] = (head << 2) | floppyid; // HD DR1 DR2
-    int ret = floppy_drive_pio(floppyid, FC_READID, param);
+    int ret = floppy_drive_pio(floppyid, FC_READID, param, data_rate);
     if (ret)
         return ret;
     if (param[0] & 0xc0)
@@ -692,7 +694,8 @@ floppy_dma_cmd(struct disk_op_s *op, int count, int command, u8 *param)
 
     // Invoke floppy controller
     u8 floppyid = GET_GLOBALFLAT(op->drive_fl->cntl_id);
-    ret = floppy_drive_pio(floppyid, command, param);
+    ret = floppy_drive_pio(floppyid, command, param,
+                           GET_BDA(floppy_media_state[floppyid]) >> 6);
     // Stop BIOS-owned DMA on both completion and controller failure.
     // Keep the cascade and all unrelated channel masks untouched.
     dma_floppy_finish();
@@ -763,9 +766,7 @@ floppy_read(struct disk_op_s *op)
     if (ret)
         return ret;
 
-    // CCR is shared by all drives; restore this drive's sensed rate.
     u8 floppyid = GET_GLOBALFLAT(op->drive_fl->cntl_id);
-    outb(GET_BDA(floppy_media_state[floppyid]) >> 6, PORT_FD_DIR);
 
     // send read-normal-data command to controller
     u8 param[8];
