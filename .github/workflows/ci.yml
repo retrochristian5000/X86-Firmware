@@ -105,6 +105,9 @@ jobs:
           cc -std=c99 -Wall -Wextra -Werror tests/pnp-fixed-nodes-test.c -o "$test_bin"
           "$test_bin"
 
+      - name: Verify Intel PIC initialization command sequence
+        run: python3 scripts/test-pic-initialization.py
+
       - name: Verify PIIX POST IRQ trigger ordering
         run: python3 scripts/test-piix-post-irq.py
 

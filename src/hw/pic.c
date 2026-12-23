@@ -35,7 +35,11 @@ pic_reset(u8 irq0, u8 irq8)
 {
     if (!CONFIG_HARDWARE_IRQ)
         return;
-    // Send ICW1 (select OCW1 + will send ICW4)
+    // ICW1 clears both interrupt masks. Keep the CPU from accepting
+    // partially programmed vectors until ICW4 and the final masks.
+    u32 flags = save_flags();
+    irq_disable();
+    // ICW1: cascaded, edge-triggered, ICW4 required.
     outb(0x11, PORT_PIC1_CMD);
     outb(0x11, PORT_PIC2_CMD);
     // Send ICW2 (base irqs: 0x08-0x0f for irq0-7, 0x70-0x77 for irq8-15)
@@ -49,6 +53,7 @@ pic_reset(u8 irq0, u8 irq8)
     outb(0x01, PORT_PIC2_DATA);
     // Mask all irqs (except cascaded PIC2 irq)
     pic_irqmask_write(PIC_IRQMASK_DEFAULT);
+    restore_flags(flags);
 }
 
 void
