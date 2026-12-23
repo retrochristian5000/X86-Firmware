@@ -37,7 +37,7 @@ pir_add_slot(struct pir_table *table, int dev, int slot_nr, u16 irq_bitmap)
     slot->dev = dev << 3;
     // QEMU pc_pci_slot_get_pirq(): rotate INTA-D by device number minus one.
     for (int pin = 0; pin < 4; pin++) {
-        slot->links[pin].link = piix_pir_link(dev, pin);
+        slot->links[pin].link = piix_pir_link_router(dev, pin, !slot_nr);
         slot->links[pin].bitmap = irq_bitmap;
     }
     slot->slot_nr = slot_nr;

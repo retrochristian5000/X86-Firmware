@@ -8,6 +8,9 @@ int main(void)
         for (unsigned pin = 0; pin < 4; pin++) {
             unsigned link = 0x60 + ((dev + pin - 1) % 4);
             assert(piix_pir_link(dev, pin) == link);
+            assert(piix_pir_link_router(dev, pin, 0) == link);
+            assert(piix_pir_link_router(dev, pin, 1) ==
+                   (pin == 3 ? 0x63 : link));
             for (unsigned child = 0; child < 32; child++)
                 assert(piix_pir_link(dev, pin + child) ==
                        piix_pir_link(dev, (pin + child) % 4));

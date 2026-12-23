@@ -12,6 +12,13 @@ piix_pir_link(unsigned int root_dev, unsigned int pin)
     return 0x60 + ((root_dev + pin - 1U) & 3U);
 }
 
+/* The integrated PIIX3 UHCI INTD signal is wired directly to PIRQD. */
+static inline unsigned int
+piix_pir_link_router(unsigned int dev, unsigned int pin, int router)
+{
+    return router && pin == 3 ? 0x63 : piix_pir_link(dev, pin);
+}
+
 /* Slot 1 is the soldered PIIX chipset. The remaining root device
  * numbers use the existing virtual board's expansion-slot numbering.
  */

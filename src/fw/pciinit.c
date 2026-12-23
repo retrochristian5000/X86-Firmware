@@ -132,8 +132,11 @@ static int piix_pci_slot_get_irq(struct pci_device *pci, int pin)
         slot_addend += pci_bdf_to_dev(pci->bdf);
         pci = pci->parent;
     }
-    unsigned link = piix_pir_link(pci_bdf_to_dev(pci->bdf),
-                                  pin - 1 + slot_addend);
+    unsigned link = piix_pir_link_router(pci_bdf_to_dev(pci->bdf),
+                                  pin - 1 + slot_addend,
+                                  pci->bdf == 0x3a &&
+                                  pci->vendor == PCI_VENDOR_ID_INTEL &&
+                                  pci->device == PCI_DEVICE_ID_INTEL_82371SB_2);
     u8 irq = piix_pci_irqs[link - 0x60];
     return irq == 0x80 ? 0xff : irq;
 }
