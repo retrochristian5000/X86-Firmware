@@ -11,6 +11,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--qemu", required=True, type=Path)
     parser.add_argument("--bios", required=True, type=Path)
+    parser.add_argument("--machine", default="pc,chipset-controllers=on")
     parser.add_argument("--assembler", default="as")
     parser.add_argument("--linker", default="ld")
     args = parser.parse_args()
@@ -31,24 +32,42 @@ def main():
             image.seek(512)
             image.write(b"\x5a\xa5")
             # 1.44 MiB: 18 sectors per track, two heads.
+            image.seek(18 * 512)
+            image.write(b"\xef\xbe")
             image.seek(36 * 512)
             image.write(b"\xa5\x5a")
             image.truncate(1440 * 1024)
 
         for memory_mib in (16, 32):
-            result = subprocess.run(
-                [str(args.qemu.resolve()), "-M", "pc,chipset-controllers=on",
-                 "-m", str(memory_mib),
-                 "-accel", "tcg", "-nodefaults", "-vga", "none",
-                 "-bios", str(args.bios.resolve()), "-display", "none",
-                 "-serial", "none", "-monitor", "none", "-no-reboot",
-                 "-drive", f"if=floppy,format=raw,readonly=on,file={disk}",
-                 "-boot", "a", "-device", "isa-debug-exit,iobase=0xf4,iosize=1"],
-                check=False, timeout=60,
-            )
+            # Cover both the explicit drive and the legacy -fda shortcut.
+            media = (["-drive", f"if=floppy,format=raw,readonly=on,file={disk}"]
+                     if memory_mib == 16 else
+                     ["-fda", f"file={disk},format=raw,readonly=on"])
+            debug = Path(tmp) / f"bios-{memory_mib}.log"
+            def bios_log():
+                return (debug.read_text(errors="replace")[-4000:]
+                        if debug.exists() else "no BIOS log")
+
+            try:
+                result = subprocess.run(
+                    [str(args.qemu.resolve()), "-M", args.machine,
+                     "-m", str(memory_mib), "-accel", "tcg",
+                     "-nodefaults", "-vga", "none",
+                     "-bios", str(args.bios.resolve()), "-display", "none",
+                     "-serial", "none", "-monitor", "none", "-no-reboot",
+                     "-debugcon", f"file:{debug}", "-global",
+                     "isa-debugcon.iobase=0x402", *media,
+                     "-boot", "a", "-device", "isa-debug-exit,iobase=0xf4,iosize=1"],
+                    check=False, timeout=60,
+                )
+            except subprocess.TimeoutExpired as exc:
+                raise SystemExit(
+                    f"Floppy BIOS timeout ({args.machine}, {memory_mib} MiB):\n"
+                    f"{bios_log()}") from exc
             if result.returncode != 0x21:
-                raise SystemExit(f"Floppy DMA BIOS test failed ({memory_mib} MiB): "
-                                 f"{result.returncode}")
+                raise SystemExit(
+                    f"Floppy DMA BIOS test failed ({args.machine}, "
+                    f"{memory_mib} MiB): {result.returncode}\n{bios_log()}")
             print(f"Floppy DMA BIOS tests passed ({memory_mib} MiB)")
     return 0
 

@@ -231,8 +231,7 @@ floppy_disable_controller(void)
 static int
 floppy_wait_irq(int command)
 {
-    u8 frs = GET_BDA(floppy_recalibration_status);
-    SET_BDA(floppy_recalibration_status, frs & ~FRS_IRQ);
+    u8 frs;
     u32 end = timer_calc(FLOPPY_IRQ_TIMEOUT);
     for (;;) {
         if (timer_check(end)) {
@@ -288,6 +287,10 @@ floppy_pio(int command, u8 *param)
     u32 end = timer_calc(FLOPPY_PIO_TIMEOUT);
     int send = (command >> 8) & 0xf;
     int i = 0;
+    // Arm before the command can complete, not when waiting for IRQ6.
+    if (command & FCF_WAITIRQ)
+        SET_BDA(floppy_recalibration_status,
+                GET_BDA(floppy_recalibration_status) & ~FRS_IRQ);
     for (;;) {
         u8 sts = inb(PORT_FD_STATUS);
         if (!(sts & 0x80)) {
@@ -356,6 +359,9 @@ floppy_enable_controller(void)
     floppy_dor_mask(FLOPPY_DOR_RESET, FLOPPY_DOR_IRQ);
     // Real hardware needs a 4 microsecond delay
     usleep(4);
+    // Arm before releasing reset: emulated controllers may interrupt now.
+    SET_BDA(floppy_recalibration_status,
+            GET_BDA(floppy_recalibration_status) & ~FRS_IRQ);
     // Set the reset bit (normal operation) and keep 'enable IRQ and DMA' on
     floppy_dor_mask(0, FLOPPY_DOR_IRQ | FLOPPY_DOR_RESET);
     int ret = floppy_wait_irq(-1);

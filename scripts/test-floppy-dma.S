@@ -35,6 +35,17 @@ read_again:
     call check_masks
     decb attempts
     jnz read_again
+    /* The opposite head is also part of the 1.44 MiB boot disk. */
+    movw $0x8000, %bx
+    movw $0x0201, %ax
+    movw $1, %cx
+    movw $0x0100, %dx
+    movb drive, %dl
+    int $0x13
+    jc fail
+    cmpw $0xbeef, 0x8000
+    jne fail
+    call check_masks
     /* Controller reset invalidates cached position. With implied seek
      * disabled, the BIOS must explicitly seek to the requested cylinder.
      */

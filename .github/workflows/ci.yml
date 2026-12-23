@@ -111,6 +111,9 @@ jobs:
           cc -std=c99 -Wall -Wextra -Werror tests/pnp-fixed-nodes-test.c -o "$test_bin"
           "$test_bin"
 
+      - name: Verify floppy IRQ6 command and reset race
+        run: python3 scripts/test-floppy-irq-race.py
+
       - name: Verify Intel PIC initialization command sequence
         run: python3 scripts/test-pic-initialization.py
 
