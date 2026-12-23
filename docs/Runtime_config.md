@@ -487,7 +487,10 @@ with AX=9100h or AX=9101h, respectively, before their existing PIC EOI.
 The callback is a notification, not a substitute for ATA/FDC status
 or a hardware interrupt acknowledgement. The default AH=91h service
 returns AH=0 and CF clear without touching device state. The callback
-starts with IF clear; BIOS ignores callback return registers.
+starts with IF clear; BIOS ignores callback return registers. The disk completion routine checks IRQ14's in-service bit
+before issuing its specific EOI; software chains to INT 76h cannot
+acknowledge an unrelated IRQ15 or its master cascade. The diskette
+completion routine acknowledges IRQ6 specifically.
 
 Keyboard, pointing-device and network posts and the corresponding
 AH=90h waits are unchanged. IBM's C0h-FFh device codes (including FEh

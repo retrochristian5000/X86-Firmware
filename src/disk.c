@@ -11,7 +11,7 @@
 #include "config.h" // CONFIG_*
 #include "hw/ata.h" // ATA_CB_DC
 #include "hw/blockcmd.h" // struct cdbres_request_sense
-#include "hw/pic.h" // pic_eoi2
+#include "hw/pic.h" // pic_eoi_irq
 #include "device-post.h" // bios_device_post
 #include "legacy-memory.h" // legacy_buffer_fits
 #include "output.h" // debug_enter
@@ -1329,5 +1329,13 @@ handle_76(void)
     debug_isr(DEBUG_ISR_76);
     SET_BDA(disk_interrupt_flag, 0xff);
     bios_device_post(BIOS_POST_DISK);
-    pic_eoi2();
+    // A DOS hook may chain to INT 76h without an IRQ14 in service.
+    // Do not acknowledge a different slave interrupt (e.g. ATAPI IRQ15).
+    if (CONFIG_HARDWARE_IRQ) {
+        outb(0x0b, PORT_PIC2_CMD);
+        u8 isr = inb(PORT_PIC2_CMD);
+        outb(0x0a, PORT_PIC2_CMD);
+        if (isr & 0x40)
+            pic_eoi_irq(14);
+    }
 }

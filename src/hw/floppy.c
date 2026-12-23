@@ -14,7 +14,7 @@
 #include "output.h" // dprintf
 #include "pcidevice.h" // pci_find_class
 #include "pci_ids.h" // PCI_CLASS_BRIDGE_ISA
-#include "pic.h" // pic_eoi1
+#include "pic.h" // pic_eoi_irq
 #include "romfile.h" // romfile_loadint
 #include "rtc.h" // rtc_read
 #include "stacks.h" // yield
@@ -866,7 +866,7 @@ handle_0e(void)
     SET_BDA(floppy_recalibration_status, frs | FRS_IRQ);
     bios_device_post(BIOS_POST_DISKETTE);
 
-    pic_eoi1();
+    pic_eoi_irq(6);
 }
 
 // Called from int08 handler.
