@@ -49,6 +49,40 @@ int main(void)
     assert(!acpi_real_wake_valid(0));
     assert(!acpi_real_wake_valid(0x100000));
     assert(!acpi_real_wake_valid(0xffffffffU));
+
+    // FACS wake vector choice (ACPI 6.5 5.2.10, ACPICA version rule).
+    {
+        unsigned char facs[64] = {0};
+        unsigned int vector = 0;
+        facs[12] = 0x30; facs[13] = 0x7e;                   // legacy 7E30h
+        assert(acpi_facs_wake_select(facs, &vector) == ACPI_WAKE_REAL);
+        assert(vector == 0x7e30);
+        facs[24] = 0x80; facs[25] = 0x7f;                   // X 7F80h
+        assert(acpi_facs_wake_select(facs, &vector) == ACPI_WAKE_REAL);
+        assert(vector == 0x7e30);                           // v0: reserved
+        facs[32] = 1;
+        assert(acpi_facs_wake_select(facs, &vector) == ACPI_WAKE_FLAT32);
+        assert(vector == 0x7f80);
+        facs[32] = 3;
+        assert(acpi_facs_wake_select(facs, &vector) == ACPI_WAKE_FLAT32);
+        facs[36] = ACPI_FACS_OSPM_64BIT_WAKE;               // Not offered
+        assert(acpi_facs_wake_select(facs, &vector) == ACPI_WAKE_REAL);
+        assert(vector == 0x7e30);
+        facs[36] = 0;
+        facs[28] = 1;                                       // Above 4 GiB
+        assert(acpi_facs_wake_select(facs, &vector) == ACPI_WAKE_REAL);
+        facs[24] = facs[25] = 0;                            // X high only
+        assert(acpi_facs_wake_select(facs, &vector) == ACPI_WAKE_REAL);
+        facs[28] = 0;
+        facs[24] = 0x80; facs[25] = 0x7f; facs[27] = 0xfe;  // X FE007F80h
+        assert(acpi_facs_wake_select(facs, &vector) == ACPI_WAKE_FLAT32);
+        assert(vector == 0xfe007f80);
+        facs[24] = facs[25] = facs[27] = 0;
+        facs[14] = 0x10;                                    // legacy 107E30h
+        assert(acpi_facs_wake_select(facs, &vector) == ACPI_WAKE_NONE);
+        facs[12] = facs[13] = facs[14] = 0;
+        assert(acpi_facs_wake_select(facs, &vector) == ACPI_WAKE_NONE);
+    }
     unsigned char regs[220] = {0};
     for (unsigned int offset = 172; offset <= 208; offset += 36) {
         unsigned int bytes = offset == 172 ? 2 : 4;

@@ -124,7 +124,7 @@ jobs:
           cc -std=c99 -Wall -Wextra -Werror tests/smm-ack-test.c -o "$test_bin"
           "$test_bin"
 
-      - name: Verify ACPI FADT address selection and reset bounds
+      - name: Verify ACPI FADT address selection, reset bounds and wake vectors
         run: |
           cc -std=c99 -Wall -Wextra -Werror tests/acpi-fadt-address-test.c -o /tmp/acpi-fadt-address-test
           /tmp/acpi-fadt-address-test
@@ -429,3 +429,6 @@ jobs:
 
       - name: Verify Cirrus VGA INT 10h text services
         run: python3 scripts/test-dos-stack.py --bios out/bios.bin --vga cirrus --int10
+
+      - name: Verify ACPI S3 wake vectors and APM soft-off in a guest
+        run: python3 scripts/test-acpi-wake.py --bios out/bios.bin

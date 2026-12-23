@@ -241,6 +241,60 @@ entry_resume:
         // Call handler.
         jmp handle_resume
 
+#if CONFIG_QEMU && CONFIG_S3_RESUME && CONFIG_ACPI
+// S3 wake from ROM. A wake asserts PCI reset, which returns the 82441FX
+// and 82443BX PAM registers to PCI forwarding (290549-001 3.2.18), so the
+// shadow copy holding HaveRunPost and the resume state is hidden, not
+// lost. With CMOS shutdown status FEh, map it back read/write and resume
+// if it completed POST; s3_resume() reapplies the read-only layout.
+// Runs before any stack exists and from ROM; flipping PAM0 swaps in the
+// identical shadow copy of this code.
+        DECLFUNC entry_post_s3
+entry_post_s3:
+        movb $0x8f, %al                 // CMOS 0Fh, NMI disabled
+        outb %al, $0x70
+        inb $0x71, %al
+        cmpb $0xfe, %al
+        jne entry_post_cold
+        movw $0xcf8, %dx
+        movl $0x80000000, %eax
+        outl %eax, %dx
+        movw $0xcfc, %dx
+        inl %dx, %eax
+        cmpl $0x12378086, %eax          // 82441FX
+        je 1f
+        cmpl $0x71928086, %eax          // 82443BX
+        jne entry_post_cold
+1:      movw $0xcf8, %dx
+        movl $0x80000058, %eax
+        outl %eax, %dx
+        movw $0xcfc, %dx
+        inl %dx, %eax
+        movl %eax, %esi                 // DRAMC, PAM0-2
+        andl $0x00000fff, %eax          // Keep DRAMC and PAM0 low nibble
+        orl $0x33333000, %eax           // F0000h-DFFFFh: DRAM read/write
+        outl %eax, %dx
+        movw $0xcf8, %dx
+        movl $0x8000005c, %eax
+        outl %eax, %dx
+        movw $0xcfc, %dx
+        inl %dx, %eax
+        movl %eax, %edi                 // PAM3-6
+        movl $0x33333333, %eax
+        outl %eax, %dx
+        cmpl $0, %cs:HaveRunPost        // Now read from the shadow copy
+        jnz entry_resume
+        movl %edi, %eax                 // No POSTed image: undo, cold POST
+        outl %eax, %dx
+        movw $0xcf8, %dx
+        movl $0x80000058, %eax
+        outl %eax, %dx
+        movw $0xcfc, %dx
+        movl %esi, %eax
+        outl %eax, %dx
+        jmp entry_post_cold
+#endif
+
 // PMM entry point
         DECLFUNC entry_pmm
 entry_pmm:
@@ -614,6 +668,10 @@ entry_18:
 entry_post:
         cmpl $0, %cs:HaveRunPost                // Check for resume/reboot
         jnz entry_resume
+#if CONFIG_QEMU && CONFIG_S3_RESUME && CONFIG_ACPI
+        jmp entry_post_s3
+entry_post_cold:
+#endif
 #if CONFIG_QEMU && (CONFIG_ROM_SIZE == 0 || CONFIG_ROM_SIZE > 64)
         // The 440FX PAM copy needs the PIIX3 lower/extended ROM
         // windows before reading the high alias. Intel 290550-001,

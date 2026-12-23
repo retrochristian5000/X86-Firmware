@@ -101,7 +101,7 @@ void *find_acpi_rsdp(void);
 void *find_acpi_table(u32 signature);
 void acpi_set_table_blob(u32 base, u32 size);
 void *find_acpi_dsdt(void);
-u32 find_resume_vector(void);
+u32 find_resume_vector(int *mode);
 void acpi_reboot(void);
 void find_acpi_features(void);
 void *smbios_get_tables(u32 *length);

@@ -224,8 +224,9 @@ find_acpi_dsdt(void)
 }
 
 u32
-find_resume_vector(void)
+find_resume_vector(int *mode)
 {
+    *mode = ACPI_WAKE_NONE;
     struct fadt_descriptor_rev1 *fadt = find_acpi_fadt();
     if (!fadt)
         return 0;
@@ -241,9 +242,14 @@ find_resume_vector(void)
         || !acpi_facs_length_valid(facs->length, remaining))
         return 0;
     u32 vector = facs->firmware_waking_vector;
-    if (!acpi_real_wake_valid(vector))
+    if (CONFIG_ACPI)
+        *mode = acpi_facs_wake_select((void*)facs, &vector);
+    else if (acpi_real_wake_valid(vector))
+        *mode = ACPI_WAKE_REAL;
+    if (*mode == ACPI_WAKE_NONE)
         return 0;
-    dprintf(4, "resume addr=%x\n", vector);
+    dprintf(4, "resume addr=%x (%s)\n", vector,
+            *mode == ACPI_WAKE_FLAT32 ? "32-bit" : "real mode");
     return vector;
 }
 

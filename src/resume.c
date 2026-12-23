@@ -19,6 +19,7 @@
 #include "x86.h" // descloc_s
 #include "tcgbios.h" // tpm_s3_resume
 #include "fw/romfile_loader.h" // romfile_fw_cfg_resume
+#include "fw/acpi-fadt-address.h" // ACPI_WAKE_FLAT32
 
 // Handler for post calls that look like a resume.
 void VISIBLE16
@@ -92,7 +93,8 @@ s3_resume(void)
     if (!CONFIG_S3_RESUME)
         return;
 
-    u32 s3_resume_vector = find_resume_vector();
+    int mode;
+    u32 s3_resume_vector = find_resume_vector(&mode);
     if (!s3_resume_vector) {
         dprintf(1, "No resume vector set!\n");
         return;
@@ -112,6 +114,16 @@ s3_resume(void)
     romfile_fw_cfg_resume();
 
     make_bios_readonly();
+
+    if (CONFIG_ACPI && mode == ACPI_WAKE_FLAT32) {
+        // ACPI 6.5 5.2.10: interrupts and paging off, flat 4 GiB segments.
+        // This is the state SeaBIOS's 32-bit code already runs in.
+        dprintf(1, "Jump to 32-bit resume vector (%x)\n", s3_resume_vector);
+        asm volatile("cli\n"
+                     "jmp *%0\n"
+                     : : "r"(s3_resume_vector) : "memory");
+        __builtin_unreachable();
+    }
 
     // Invoke the resume vector.
     struct bregs br;

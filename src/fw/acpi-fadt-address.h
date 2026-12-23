@@ -67,6 +67,42 @@ acpi_real_wake_valid(unsigned int vector)
     return vector && vector < 0x100000U;
 }
 
+#define ACPI_WAKE_NONE   0
+#define ACPI_WAKE_REAL   1      // Firmware_Waking_Vector, real mode
+#define ACPI_WAKE_FLAT32 2      // X_Firmware_Waking_Vector, flat 32-bit
+
+#define ACPI_FACS_X_WAKE_OFFSET 24
+#define ACPI_FACS_VERSION_OFFSET 32
+#define ACPI_FACS_OSPM_FLAGS_OFFSET 36
+#define ACPI_FACS_OSPM_64BIT_WAKE 0x01
+
+// ACPI 6.5 5.2.10: a non-zero X_Firmware_Waking_Vector supersedes the
+// legacy vector. As ACPICA writes it, the field is meaningful only in a
+// version >= 1 FACS; version 0 keeps those bytes reserved. SeaBIOS never
+// sets 64BIT_WAKE_SUPPORTED_F, so OSPM may not request a 64-bit wake;
+// if it does anyway, or the vector is above 4 GiB, use the legacy vector.
+// "facs" is a validated FACS of at least 64 bytes. *vector gets the target.
+static inline int
+acpi_facs_wake_select(const unsigned char *facs, unsigned int *vector)
+{
+    const unsigned char *x = facs + ACPI_FACS_X_WAKE_OFFSET;
+    unsigned int xlo = (unsigned int)x[0] | ((unsigned int)x[1] << 8)
+        | ((unsigned int)x[2] << 16) | ((unsigned int)x[3] << 24);
+    unsigned int xhi = (unsigned int)x[4] | ((unsigned int)x[5] << 8)
+        | ((unsigned int)x[6] << 16) | ((unsigned int)x[7] << 24);
+    if (facs[ACPI_FACS_VERSION_OFFSET] >= 1 && (xlo || xhi) && !xhi
+        && !(facs[ACPI_FACS_OSPM_FLAGS_OFFSET] & ACPI_FACS_OSPM_64BIT_WAKE)) {
+        *vector = xlo;
+        return ACPI_WAKE_FLAT32;
+    }
+    unsigned int legacy = (unsigned int)facs[12] | ((unsigned int)facs[13] << 8)
+        | ((unsigned int)facs[14] << 16) | ((unsigned int)facs[15] << 24);
+    if (!acpi_real_wake_valid(legacy))
+        return ACPI_WAKE_NONE;
+    *vector = legacy;
+    return ACPI_WAKE_REAL;
+}
+
 // The reset implementation writes one byte, using a 32-bit physical
 // address, a 16-bit I/O port or a bus-zero PCI configuration address.
 static inline int
