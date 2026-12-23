@@ -1055,6 +1055,38 @@ call_boot_entry(struct segoff_s bootsegip, u8 bootdrv)
     farcall16(&br);
 }
 
+// Recover an MBR read when legacy geometry is unavailable.  Keep INT 13h
+// hooks in the path, and never use EDD for a floppy.
+static int
+boot_disk_edd(u8 bootdrv, u16 bootseg)
+{
+    struct bregs br;
+    memset(&br, 0, sizeof(br));
+    br.flags = F_IF | F_CF;
+    br.dl = bootdrv;
+    br.ah = 0x41;
+    br.bx = 0x55aa;
+    call16_int(0x13, &br);
+    if ((br.flags & F_CF) || br.bx != 0xaa55 || !(br.cx & 1))
+        return -1;
+
+    // An unsuccessful CHS transfer can leave stale boot code in memory.
+    memset_fl(MAKE_FLATPTR(bootseg, 0), 0, DISK_SECTOR_SIZE);
+    struct int13ext_s packet __attribute__((aligned(4))) = {
+        .size = sizeof(packet), .count = 1,
+        .data = SEGOFF(bootseg, 0), .lba = 0,
+    };
+    struct segoff_s addr = FLATPTR_TO_SEGOFF(&packet);
+    memset(&br, 0, sizeof(br));
+    br.flags = F_IF | F_CF;
+    br.dl = bootdrv;
+    br.ah = 0x42;
+    br.ds = addr.seg;
+    br.si = addr.offset;
+    call16_int(0x13, &br);
+    return (br.flags & F_CF) || !packet.count ? -1 : 0;
+}
+
 // Boot from a disk (either floppy or harddrive)
 static void
 boot_disk(u8 bootdrv)
@@ -1076,7 +1108,8 @@ boot_disk(u8 bootdrv)
     br.cl = 1;
     call16_int(0x13, &br);
 
-    if (br.flags & F_CF) {
+    if ((br.flags & F_CF)
+        && (!(bootdrv & 0x80) || boot_disk_edd(bootdrv, bootseg))) {
         printf("Boot failed: could not read the boot disk\n\n");
         return;
     }
