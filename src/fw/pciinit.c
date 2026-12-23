@@ -177,7 +177,14 @@ static void piix_isa_bridge_setup(struct pci_device *pci, void *arg)
     outb(elcr[1], PIIX_PORT_ELCR2);
     for (i = 0; i < 4; i++)
         pci_config_writeb(pci->bdf, 0x60 + i, piix_pci_irqs[i]);
-    dprintf(1, "PIIX3/PIIX4 init: elcr=%02x %02x\n", elcr[0], elcr[1]);
+    if (pci->device == PCI_DEVICE_ID_INTEL_82371SB_0) {
+        u8 mbirq = romfile_loadint("etc/piix3-mbirq0", 0);
+        // Firmware programs the fixed board wire; silicon resets disabled.
+        if (mbirq == 0x0f || mbirq == 0xa0)
+            pci_config_writeb(pci->bdf, 0x70, mbirq);
+    }
+    dprintf(1, "PIIX ELCR=%02x/%02x A=%u (128=off)\n",
+            elcr[0], elcr[1], piix_pci_irqs[0]);
 }
 
 static void mch_isa_lpc_setup(u16 bdf)
@@ -615,9 +622,6 @@ static void i440fx_mem_addr_setup(struct pci_device *dev, void *arg)
     for (int i = 0; i < 4; i++)
         piix_pci_irqs[i] = piix_pirq_select(pci_irqs[i], reserved,
                                            reported <= 0xffffU);
-    if (piix_pci_irqs[0] == 0x80 || piix_pci_irqs[0] == 5)
-        dprintf(1, "PIIX fallback IRQ=%u (128=no safe IRQ)\n", piix_pci_irqs[0]);
-
     pci_slot_get_irq = piix_pci_slot_get_irq;
 }
 
