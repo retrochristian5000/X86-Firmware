@@ -59,7 +59,9 @@ static int reads, measured;
 static unsigned requested;
 enum mode { GOOD, BAD_SUM, BAD_MEDIA, EMPTY, SHORT_RECORD,
             SHORT_CATALOG, SHORT_IMAGE, IO_ERROR, SHORT_TAIL, ZERO_CATALOG,
-            OUTSIDE_CATALOG, OUTSIDE_IMAGE, WRAP_IMAGE };
+            OUTSIDE_CATALOG, OUTSIDE_IMAGE, WRAP_IMAGE, EFI_FIRST, FALLBACK_X86,
+            FOREIGN_ONLY, BAD_SECTION_COUNT, CRITERIA, EXTENSION, NO_ENTRY,
+            DEFAULT_FIRST, LAST_ENTRY };
 static enum mode mode;
 
 static int getDriveId(int type, struct drive_s *d)
@@ -130,6 +132,30 @@ static int process_op(struct disk_op_s *op)
         buf[0x28] = mode == OUTSIDE_IMAGE ? 127 : 0x30;
         if (mode == WRAP_IMAGE)
             memset(buf + 0x28, 0xff, 4);
+        if (mode >= EFI_FIRST) {
+            // Multi-platform catalog: the default may be non-x86.
+            if (mode != FALLBACK_X86 && mode != DEFAULT_FIRST) {
+                buf[1] = 0xef;
+                buf[0x1d] -= 0xef; // platform byte is the high checksum byte
+            }
+            if (mode == FALLBACK_X86)
+                buf[0x20] = 0;
+            buf[64] = 0x90; buf[65] = 0xef; buf[66] = 1;
+            memcpy(buf + 96, buf + 32, 32);
+            buf[96] = 0x88;
+            buf[128] = 0x91; buf[129] = mode == FOREIGN_ONLY ? 2 : 0;
+            buf[130] = mode == BAD_SECTION_COUNT ? 255 :
+                       mode == LAST_ENTRY ? 59 : 1;
+            unsigned entry = mode == LAST_ENTRY ? 2016 : 160;
+            memcpy(buf + entry, buf + 32, 32);
+            buf[entry] = mode == NO_ENTRY ? 0 : 0x88;
+            buf[entry + 1] = mode == EXTENSION ? 0x20 : 0;
+            buf[entry + 12] = mode == CRITERIA ? 1 : 0;
+            if (mode == EFI_FIRST || mode == LAST_ENTRY || mode == FALLBACK_X86)
+                buf[40] = 0x78; // The default image is deliberately wrong.
+            if (mode == DEFAULT_FIRST)
+                buf[entry + 8] = 0x78; // Default must take priority.
+        }
         return 0;
     case 2:
         assert(op->lba == 0x30);
@@ -258,6 +284,15 @@ int main(void)
     run_emulation(3, 2, 0x261);
     run_emulation(4, 2, 0x261);
     run_case(GOOD, 0, 3, 1);
+    run_case(EFI_FIRST, 0, 3, 1);
+    run_case(FALLBACK_X86, 0, 3, 1);
+    run_case(FOREIGN_ONLY, 9, 2, 0);
+    run_case(BAD_SECTION_COUNT, 9, 2, 0);
+    run_case(CRITERIA, 9, 2, 0);
+    run_case(EXTENSION, 9, 2, 0);
+    run_case(NO_ENTRY, 9, 2, 0);
+    run_case(DEFAULT_FIRST, 0, 3, 1);
+    run_case(LAST_ENTRY, 0, 3, 1);
     run_case(BAD_SUM, 10, 2, 0);
     run_case(BAD_MEDIA, 11, 2, 0);
     run_case(EMPTY, 11, 2, 0);

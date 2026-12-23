@@ -227,8 +227,6 @@ cdrom_boot(struct drive_s *drive)
     // Validation entry
     if (buffer[0x00] != 0x01)
         return 8;   // Header
-    if (buffer[0x01] != 0x00)
-        return 9;   // Platform
     if (buffer[0x1E] != 0x55)
         return 10;  // key 1
     if (buffer[0x1F] != 0xAA)
@@ -242,18 +240,42 @@ cdrom_boot(struct drive_s *drive)
     if (sum)
         return 10;
 
-    // Initial/Default Entry
-    if (buffer[0x20] != 0x88)
-        return 11; // Bootable
+    // Prefer the default entry when it is a bootable x86 image. Hybrid
+    // media may put a non-x86 default first and the PC image in a section.
+    u8 *entry = buffer + 32;
+    u8 media = entry[1];
+    if (buffer[1] || entry[0] != 0x88) {
+        // Search the measured first catalog block only. A generic PC BIOS
+        // cannot interpret vendor selection criteria or their extensions.
+        unsigned pos = 64;
+        while (pos + 32 < sizeof(buffer)) {
+            u8 *header = buffer + pos;
+            if (header[0] != 0x90 && header[0] != 0x91)
+                break;
+            unsigned end = pos + 32 + 32U * *(u16*)&header[2];
+            if (end > sizeof(buffer) || end == pos + 32)
+                break;
+            for (pos += 32; pos < end; pos += 32) {
+                entry = buffer + pos;
+                media = entry[1] & 0xf;
+                if (!header[1] && entry[0] == 0x88 && media <= 4
+                    && !(entry[1] & 0x30) && !entry[12])
+                    goto selected;
+            }
+            if (header[0] == 0x91)
+                break;
+        }
+        return buffer[1] ? 9 : 11;
+    }
+selected:;
 
     // Reject unsupported media types and empty BIOS boot images before
     // changing emulation state or measuring/loading the image.
-    u8 media = buffer[0x21];
-    u16 nbsectors = *(u16*)&buffer[0x26];
+    u16 nbsectors = *(u16*)&entry[6];
     if (media > 4 || !nbsectors)
         return 11;
 
-    u16 boot_segment = *(u16*)&buffer[0x22];
+    u16 boot_segment = *(u16*)&entry[2];
     if (!boot_segment)
         boot_segment = 0x07C0;
     if (!cdrom_boot_range_valid(boot_segment, nbsectors,
@@ -266,8 +288,7 @@ cdrom_boot(struct drive_s *drive)
     tpm_add_cdrom_catalog(MAKE_FLATPTR(GET_SEG(SS), buffer), sizeof(buffer));
 
     u16 load_count = nbsectors;
-    lba = *(u32*)&buffer[0x28];
-    u32 image_lba = lba;
+    u32 image_lba = *(u32*)&entry[8];
 
     if (cdrom_load_image(drive, image_lba, load_count,
                          MAKE_FLATPTR(boot_segment, 0), buffer))
