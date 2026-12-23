@@ -121,6 +121,16 @@ handle_hwpic2(void)
     pic_eoi2();
 }
 
+// Default INT 0Ah handler after IRQ9's slave EOI. Do not acknowledge
+// an unrelated master IRQ, or release a cascade still servicing another
+// slave request in special fully nested mode.
+void VISIBLE16
+handle_irq2_compat(void)
+{
+    if (CONFIG_HARDWARE_IRQ)
+        pic_eoi_cascade_if_idle();
+}
+
 // IRQ7 and IRQ15 may be default (spurious) vectors. Keep separate
 // entry points so an unrelated in-service IRQ cannot be acknowledged.
 void VISIBLE16

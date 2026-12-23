@@ -52,6 +52,11 @@ ivt_init(void)
     // The last vector of each PIC also handles spurious acknowledgments.
     SET_IVT(BIOS_HWIRQ0_VECTOR + 7, FUNC16(entry_hwpic7));
     SET_IVT(BIOS_HWIRQ8_VECTOR + 7, FUNC16(entry_hwpic15));
+    if (CONFIG_HARDWARE_IRQ) {
+        // Legacy IRQ2 cards are physically routed to slave IRQ9.
+        SET_IVT(BIOS_HWIRQ0_VECTOR + 2, FUNC16(entry_irq2_compat));
+        SET_IVT(BIOS_HWIRQ8_VECTOR + 1, FUNC16(entry_irq9_compat));
+    }
 
     // Initialize software handlers.
     SET_IVT(0x02, FUNC16(entry_02));

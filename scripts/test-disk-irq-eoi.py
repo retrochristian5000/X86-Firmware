@@ -64,7 +64,8 @@ static __attribute__((unused)) u8 inb(u16 port)
 }
 #include "hw/pic.h"
 """ + handler("src/disk.c", "handle_76") + "\n" + handler(
-    "src/hw/floppy.c", "handle_0e") + r"""
+    "src/hw/floppy.c", "handle_0e") + "\n" + handler(
+    "src/hw/pic.c", "handle_irq2_compat") + r"""
 int main(void)
 {
     for (unsigned m = 0; m < 256; m++) {
@@ -83,6 +84,11 @@ int main(void)
             handle_0e();
             assert(posts == 1 && floppy_recalibration_status == 0xa3);
             assert(master == (m & ~0x40u) && slave == s && eois == 1);
+
+            master = m; slave = s; eois = 0;
+            handle_irq2_compat();
+            assert(slave == s && master == (s ? m : (m & ~4u)));
+            assert(eois == !s && slave_select == 0x0a);
         }
     }
     // Known slave IRQ acknowledgment and legacy nonspecific EOI both
@@ -103,7 +109,7 @@ int main(void)
     }
     hardware = 0;
     master = slave = 0xff; posts = eois = slave_select = 0;
-    handle_76(); handle_0e();
+    handle_76(); handle_0e(); handle_irq2_compat();
     assert(posts == 2 && eois == 0 && slave_select == 0);
     assert(master == 0xff && slave == 0xff);
     return 0;
@@ -117,4 +123,4 @@ with tempfile.TemporaryDirectory(prefix="seabios-disk-eoi-") as tmp:
                     "-Werror", "-I" + str(root / "src"), "-I" + tmp,
                     str(p / "test.c"), "-o", str(p / "test")], check=True)
     subprocess.run([str(p / "test")], check=True)
-print("131072 BIOS disk bitmap and 2304 nested cascade EOI cases passed")
+print("131072 BIOS disk bitmap, 65536 IRQ2 and 2304 nested cascade EOI cases passed")

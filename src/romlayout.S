@@ -644,6 +644,19 @@ irqentry_arg:
         DECL_IRQ_ENTRY hwpic2
         DECL_IRQ_ENTRY hwpic7
         DECL_IRQ_ENTRY hwpic15
+        DECL_IRQ_ENTRY irq2_compat
+
+        // IBM PC 330/350 Technical Information Manual (Aug 1996), p. 23:
+        // IRQ9 services legacy IRQ2 devices. Acknowledge the slave only,
+        // then give the installed INT 0Ah handler the master cascade EOI.
+        DECLFUNC entry_irq9_compat
+entry_irq9_compat:
+        pushw %ax
+        movb $0x61, %al
+        outb %al, $0xa0
+        popw %ax
+        int $0x0a
+        iretw
 
         // int 18/19 are special - they reset stack and call into 32bit mode.
         DECLFUNC entry_19
