@@ -142,12 +142,22 @@ init_floppy(int floppyid, int ftype)
     return drive;
 }
 
+// A sector verification must not overwrite the caller's memory.  Reserve a
+// small DMA-safe buffer only when a physical floppy drive is registered.
+#define FLOPPY_VERIFY_BYTES (4 * DISK_SECTOR_SIZE)
+static void *FloppyVerifyBuf VARFSEG;
+
 static void
 addFloppy(int floppyid, int ftype)
 {
     struct drive_s *drive = init_floppy(floppyid, ftype);
     if (!drive)
         return;
+    if (!FloppyVerifyBuf) {
+        FloppyVerifyBuf = memalign_low(FLOPPY_VERIFY_BYTES, FLOPPY_VERIFY_BYTES);
+        if (!FloppyVerifyBuf)
+            warn_noalloc();
+    }
     char *desc = znprintf(MAXDESCSIZE, "Floppy [drive %c]", 'A' + floppyid);
     struct pci_device *pci = pci_find_class(PCI_CLASS_BRIDGE_ISA); /* isa-to-pci bridge */
     int prio = bootprio_find_fdc_device(pci, PORT_FD_BASE, floppyid);
@@ -808,12 +818,33 @@ floppy_write(struct disk_op_s *op)
 static int
 floppy_verify(struct disk_op_s *op)
 {
-    struct chs_s chs = lba2chs(op);
-    int ret = floppy_prep(op->drive_fl, chs.cylinder);
-    if (ret)
-        return ret;
+    // AMIBIOS/IBM INT 13h AH=04h must actually read the sectors and
+    // detect media errors, without transferring data into ES:BX.  Use the
+    // ordinary READ DATA command so older FDCs need no VERIFY extension.
+    void *buf = GET_GLOBAL(FloppyVerifyBuf);
+    u16 remaining = op->count;
+    op->count = 0;
+    if (!buf)
+        return DISK_RET_ECONTROLLER;
 
-    // This command isn't implemented - just return success.
+    struct disk_op_s read = *op;
+    read.buf_fl = buf;
+    read.command = CMD_READ;
+    while (remaining) {
+        struct chs_s chs = lba2chs(&read);
+        u16 n = GET_GLOBALFLAT(read.drive_fl->lchs.sector) - chs.sector + 1;
+        if (n > FLOPPY_VERIFY_BYTES / DISK_SECTOR_SIZE)
+            n = FLOPPY_VERIFY_BYTES / DISK_SECTOR_SIZE;
+        if (n > remaining)
+            n = remaining;
+        read.count = n;
+        int ret = floppy_read(&read);
+        if (ret)
+            return ret;
+        op->count += n;
+        remaining -= n;
+        read.lba += n;
+    }
     return DISK_RET_SUCCESS;
 }
 

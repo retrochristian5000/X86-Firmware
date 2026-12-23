@@ -117,6 +117,9 @@ jobs:
       - name: Verify mixed floppy drive transfer rates
         run: python3 scripts/test-floppy-rate.py
 
+      - name: Verify FAT12 diskette sector status and count
+        run: python3 scripts/test-floppy-verify.py
+
       - name: Verify Intel PIC initialization command sequence
         run: python3 scripts/test-pic-initialization.py
 
