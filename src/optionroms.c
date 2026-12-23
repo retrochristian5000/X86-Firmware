@@ -32,7 +32,7 @@ static int EnforceChecksum, S3ResumeVga, RunPCIroms;
 
 // Execute a given option rom.
 static void
-__callrom(struct rom_header *rom, u16 offset, u16 bdf)
+__callrom(struct rom_header *rom, u16 offset, u16 ax)
 {
     u16 seg = FLATPTR_TO_SEG(rom);
     dprintf(1, "Running option rom at %04x:%04x\n", seg, offset);
@@ -40,7 +40,7 @@ __callrom(struct rom_header *rom, u16 offset, u16 bdf)
     struct bregs br;
     memset(&br, 0, sizeof(br));
     br.flags = F_IF;
-    br.ax = bdf;
+    br.ax = ax;
     br.bx = 0xffff;
     br.dx = 0xffff;
     br.es = SEG_BIOS;
@@ -62,9 +62,9 @@ callrom(struct rom_header *rom, u16 bdf)
 
 // Execute a BCV option rom registered via add_bcv().
 void
-call_bcv(u16 seg, u16 ip, u16 bdf)
+call_bcv(u16 seg, u16 ip, u16 ax)
 {
-    __callrom(MAKE_FLATPTR(seg, 0), ip, bdf);
+    __callrom(MAKE_FLATPTR(seg, 0), ip, ax);
 }
 
 // Check the header before accessing the image body.
@@ -118,7 +118,10 @@ get_pnp_at(struct rom_header *rom, u16 offset)
     if (!offset || !rom_has_range(len, offset, sizeof(struct pnp_data)))
         return NULL;
     struct pnp_data *pnp = (void*)((u8*)rom + offset);
-    if (pnp->signature != PNP_SIGNATURE)
+    u32 plen = pnp->len * 16u;
+    if (pnp->signature != PNP_SIGNATURE || pnp->revision != 1
+        || plen < sizeof(*pnp) || !rom_has_range(len, offset, plen)
+        || checksum(pnp, plen))
         return NULL;
     return pnp;
 }
@@ -127,6 +130,19 @@ static struct pnp_data *
 get_pnp_rom(struct rom_header *rom)
 {
     return get_pnp_at(rom, rom->pnpoffset);
+}
+
+// Reject cyclic chains before registering any boot vectors. A valid
+// prefix can end at a missing or invalid next header, but not repeat.
+static u32
+pnp_chain_count(struct rom_header *rom, struct pnp_data *pnp)
+{
+    u32 count = 0, budget = rom->size * 512u / sizeof(*pnp);
+    while (pnp && count < budget) {
+        count++;
+        pnp = get_pnp_at(rom, pnp->nextoffset);
+    }
+    return pnp ? 0 : count;
 }
 
 // A bounded string is needed for the boot menu and diagnostic output.
@@ -223,6 +239,7 @@ init_optionrom(struct rom_header *rom, u16 bdf, int isvga)
 }
 
 #define RS_PCIROM (1LL<<33)
+#define RS_PNP_INIT (1LL<<34)
 
 static void
 setRomSource(u64 *sources, struct rom_header *rom, u64 source)
@@ -288,7 +305,8 @@ run_file_roms(const char *prefix, int isvga, u64 *sources)
             break;
         struct rom_header *rom = deploy_romfile(file);
         if (rom) {
-            setRomSource(sources, rom, (u32)file);
+            setRomSource(sources, rom, (u32)file |
+                         (get_pnp_rom(rom) ? RS_PNP_INIT : 0));
             init_optionrom(rom, 0, isvga);
         }
     }
@@ -483,7 +501,8 @@ init_pcirom(struct pci_device *pci, int isvga, u64 *sources)
                 pci, pci->vendor, pci->device, (u32)rom, rom->size * 512u);
     int irq_was_captured = boot_irq_captured();
     int had_pnp = !!get_pnp_rom(rom);
-    setRomSource(sources, rom, RS_PCIROM | (u32)pci);
+    setRomSource(sources, rom, RS_PCIROM | (u32)pci |
+                 (had_pnp ? RS_PNP_INIT : 0));
     int ret = init_optionrom(rom, pci->bdf, isvga);
     if (CONFIG_ROM_SIZE > 128 && ret)
         error_printf("PCI option ROM initialization failed at %pP\n", pci);
@@ -536,37 +555,43 @@ optionrom_setup(void)
     u32 pos = post_vga;
     while (pos < rom_get_last()) {
         struct rom_header *rom = (void*)pos;
-        if (!is_valid_rom(rom, rom_get_last() - pos)) {
+        // The source image was checksummed before INIT. DDIM ROMs may
+        // modify their resident image or shrink it while initializing.
+        u32 len = rom_image_size(rom, rom_get_last() - pos);
+        if (!len) {
             pos += OPTION_ROM_ALIGN;
             continue;
         }
-        pos += ALIGN(rom->size * 512, OPTION_ROM_ALIGN);
+        pos += ALIGN(len, OPTION_ROM_ALIGN);
+        u64 source = sources[((u32)rom - BUILD_ROM_START) / OPTION_ROM_ALIGN];
         struct pnp_data *pnp = get_pnp_rom(rom);
-        if (! pnp) {
-            // Legacy rom.
-            boot_add_bcv_bdf(FLATPTR_TO_SEG(rom), OPTION_ROM_INITVECTOR, 0
+        if (!pnp) {
+            // Never run a PnP INIT twice if it removed its expansion
+            // header during initialization.
+            if (!(source & RS_PNP_INIT))
+                boot_add_bcv(FLATPTR_TO_SEG(rom), OPTION_ROM_INITVECTOR, 0
                              , getRomPriority(sources, rom, 0)
                              , getRomBDF(sources, rom));
             continue;
         }
-        // PnP rom - check for BEV and BCV boot capabilities.
+        // PnP BIOS 1.0A: AX bit 2 requests an IPL (INT 13h) connection
+        // on ISA. PCI ROMs retain the PFA from INIT, not from BCV.
+        u16 bcv_ax = source & RS_PCIROM ? 0 : 4;
         int instance = 0;
-        u32 len = rom->size * 512;
-        u32 budget = len / sizeof(*pnp);
+        u32 budget = pnp_chain_count(rom, pnp);
         while (pnp && budget--) {
             u16 desc = rom_productname(rom, pnp);
             // PnP device type 01h/01h: mass storage, IDE (CD-ROM boot).
-            if (pnp->bev && pnp->bev < len)
+            if (pnp->bev && !pnp->bcv && pnp->bev < len)
                 boot_add_bev(FLATPTR_TO_SEG(rom), pnp->bev, desc
                              , getRomPriority(sources, rom, instance++)
                              , pnp->type_lo == 0x01
                                && (pnp->type_hi & 0xff) == 0x01);
-            else if (pnp->bcv && pnp->bcv < len)
+            else if (pnp->bcv && !pnp->bev && pnp->bcv < len)
                 boot_add_bcv(FLATPTR_TO_SEG(rom), pnp->bcv, desc
-                             , getRomPriority(sources, rom, instance++));
+                             , getRomPriority(sources, rom, instance++)
+                             , bcv_ax);
             // A non-bootable function may precede a bootable function.
-            if (pnp->nextoffset == (u8*)pnp - (u8*)rom)
-                break;
             pnp = get_pnp_at(rom, pnp->nextoffset);
         }
     }

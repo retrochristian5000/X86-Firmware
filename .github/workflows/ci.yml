@@ -271,6 +271,9 @@ jobs:
       - name: Verify VGA PCI data structure alignment and ROM finalization
         run: python3 scripts/test-vga-pcir.py
 
+      - name: Verify PnP option ROM expansion and boot connection contracts
+        run: python3 scripts/test-optionrom-boot.py
+
       - name: Verify VGA ROM candidate selection and resume BDF
         run: python3 scripts/test-vga-rom-selection.py
 
