@@ -615,10 +615,8 @@ static void i440fx_mem_addr_setup(struct pci_device *dev, void *arg)
     for (int i = 0; i < 4; i++)
         piix_pci_irqs[i] = piix_pirq_select(pci_irqs[i], reserved,
                                            reported <= 0xffffU);
-    if (piix_pci_irqs[0] == 0x80)
-        dprintf(1, "No safe boot PCI IRQ available; PIIX routing disabled\n");
-    else if (piix_pci_irqs[0] == 5)
-        dprintf(1, "PCI IRQ10/11 reserved; using available IRQ5\n");
+    if (piix_pci_irqs[0] == 0x80 || piix_pci_irqs[0] == 5)
+        dprintf(1, "PIIX fallback IRQ=%u (128=no safe IRQ)\n", piix_pci_irqs[0]);
 
     pci_slot_get_irq = piix_pci_slot_get_irq;
 }
