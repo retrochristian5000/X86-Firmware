@@ -143,7 +143,7 @@ handle_75(void)
     // clear irq13
     outb(0, PORT_MATH_CLEAR);
     // clear interrupt
-    pic_eoi2();
+    pic_eoi_irq(13);
     // legacy nmi call
     struct bregs br;
     memset(&br, 0, sizeof(br));

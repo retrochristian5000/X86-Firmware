@@ -181,7 +181,11 @@ jobs:
           python3 scripts/test-ata-pio-completion.py
 
       - name: Verify disk ISR chains preserve unrelated PIC interrupts
-        run: python3 scripts/test-disk-irq-eoi.py
+        run: |
+          python3 scripts/test-disk-irq-eoi.py
+          cc -Wall -Wextra -Werror tests/pic-spurious-test.c -o /tmp/pic-spurious-test
+          /tmp/pic-spurious-test
+          python3 scripts/test-ps2-recovery.py
 
       - name: Verify ATA bus-master completion handoff
         run: python3 scripts/test-ata-dma-handoff.py

@@ -17,8 +17,10 @@ pic_finish_irq15(unsigned int slave_isr)
 {
     if (slave_isr & 0x80)
         outb(0x67, PORT_PIC2_CMD);
-    // Even a spurious slave vector was acknowledged through master IR2.
-    outb(0x62, PORT_PIC1_CMD);
+    // A spurious slave vector was acknowledged through master IR2,
+    // but an older nested slave interrupt may still own the cascade.
+    if (!(slave_isr & 0x7f))
+        outb(0x62, PORT_PIC1_CMD);
 }
 
 #endif

@@ -40,7 +40,7 @@ typedef uint32_t u32;
 static int hardware_irq = 1;
 static u8 Ps2ctr = I8042_CTR_AUXINT;
 static unsigned eois, eoi_pos, keyboard_events;
-static void pic_eoi2(void);
+static void pic_eoi_irq(unsigned int irq);
 static void process_key(u8 data) { (void)data; keyboard_events++; }
 #define RET_ENEEDRESEND 4
 #define dprintf(...) ((void)0)
@@ -81,7 +81,7 @@ static int mouse_command(int cmd, u8 *param)
 static void set_code_invalid(struct bregs *r, int code) { r->status = code; }
 static void set_code_success(struct bregs *r) { r->status = 0; }
 static void invoke_mouse_handler(void) { callbacks++; }
-static void pic_eoi2(void) { eois++; eoi_pos = pos; }
+static void pic_eoi_irq(unsigned int irq) { assert(irq == 12); eois++; eoi_pos = pos; }
 """
 checks = r"""
 static void reply(u8 status, u8 data)

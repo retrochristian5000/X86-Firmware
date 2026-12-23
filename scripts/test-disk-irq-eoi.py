@@ -73,9 +73,9 @@ int main(void)
             disk_interrupt_flag = 0;
             handle_76();
             assert(posts == 1 && disk_interrupt_flag == 0xff);
-            assert(master == ((s & 0x40) ? (m & ~4u) : m));
+            assert(master == (s == 0x40 ? (m & ~4u) : m));
             assert(slave == (s & ~0x40u));
-            assert(eois == ((s & 0x40) ? 2u : 0u));
+            assert(eois == (unsigned)(!!(s & 0x40) + (s == 0x40)));
             assert(slave_select == 0x0a);
 
             master = m; slave = s; posts = eois = 0;
@@ -84,6 +84,22 @@ int main(void)
             assert(posts == 1 && floppy_recalibration_status == 0xa3);
             assert(master == (m & ~0x40u) && slave == s && eois == 1);
         }
+    }
+    // Known slave IRQ acknowledgment and legacy nonspecific EOI both
+    // retain the cascade while any other slave ISR bit remains set.
+    for (unsigned s = 0; s < 256; s++) {
+        for (unsigned irq = 8; irq < 16; irq++) {
+            slave = s; master = 0xff; eois = 0;
+            pic_eoi_irq(irq);
+            assert(slave == (s & ~(1u << (irq - 8))));
+            assert(master == (slave ? 0xff : 0xfb));
+            assert(eois == 1u + !slave);
+        }
+        master = 0xff; slave = s; eois = 0;
+        pic_eoi2();
+        assert(slave == (s & (s - 1)));
+        assert(master == (slave ? 0xff : 0xfb));
+        assert(eois == 1u + !slave);
     }
     hardware = 0;
     master = slave = 0xff; posts = eois = slave_select = 0;
@@ -101,4 +117,4 @@ with tempfile.TemporaryDirectory(prefix="seabios-disk-eoi-") as tmp:
                     "-Werror", "-I" + str(root / "src"), "-I" + tmp,
                     str(p / "test.c"), "-o", str(p / "test")], check=True)
     subprocess.run([str(p / "test")], check=True)
-print("131072 BIOS disk IRQ in-service bitmap cases passed")
+print("131072 BIOS disk bitmap and 2304 nested cascade EOI cases passed")

@@ -41,6 +41,18 @@ pic_eoi1(void)
     outb(0x20, PORT_PIC1_CMD);
 }
 
+// In special fully nested mode the master cascade remains in service
+// until the final nested slave IRQ has completed (Intel 8259A, p. 18).
+static inline void
+pic_eoi_cascade_if_idle(void)
+{
+    outb(0x0b, PORT_PIC2_CMD);
+    u8 isr = inb(PORT_PIC2_CMD);
+    outb(0x0a, PORT_PIC2_CMD);
+    if (!isr)
+        outb(0x62, PORT_PIC1_CMD);
+}
+
 static inline void
 pic_eoi2(void)
 {
@@ -48,7 +60,7 @@ pic_eoi2(void)
         return;
     // Send eoi (select OCW2 + eoi)
     outb(0x20, PORT_PIC2_CMD);
-    pic_eoi1();
+    pic_eoi_cascade_if_idle();
 }
 
 // A known IRQ should acknowledge only its own in-service bit.
@@ -59,7 +71,7 @@ pic_eoi_irq(unsigned int irq)
         return;
     if (irq >= 8) {
         outb(0x60 | (irq - 8), PORT_PIC2_CMD);
-        outb(0x62, PORT_PIC1_CMD);
+        pic_eoi_cascade_if_idle();
     } else {
         outb(0x60 | irq, PORT_PIC1_CMD);
     }

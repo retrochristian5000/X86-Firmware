@@ -34,13 +34,15 @@ int main(void)
 
         count = 0;
         pic_finish_irq15(isr);
-        assert(count == 1U + !!(isr & 0x80));
-        if (count == 2) {
+        assert(count == (unsigned)(!(isr & 0x7f) + !!(isr & 0x80)));
+        if (isr & 0x80) {
             assert(writes[0].port == PORT_PIC2_CMD);
             assert(writes[0].value == 0x67);
         }
-        assert(writes[count - 1].port == PORT_PIC1_CMD);
-        assert(writes[count - 1].value == 0x62);
+        if (!(isr & 0x7f)) {
+            assert(writes[count - 1].port == PORT_PIC1_CMD);
+            assert(writes[count - 1].value == 0x62);
+        }
     }
     return 0;
 }

@@ -595,5 +595,5 @@ handle_70(void)
     }
 
 done:
-    pic_eoi2();
+    pic_eoi_irq(8);
 }
