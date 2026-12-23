@@ -46,6 +46,47 @@ class CompilerProbeTests(unittest.TestCase):
             if not tested:
                 self.skipTest('No compiler supports the x86 firmware ABI')
 
+    def test_compact_flat_size_policy(self):
+        cc = shutil.which('gcc')
+        make = shutil.which('make')
+        if not cc or not make:
+            self.skipTest('GNU compiler and make required')
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            probe = subprocess.run(
+                [cc, '-m32', '-march=i386', '-ffreestanding', '-Oz',
+                 '-Werror', '-x', 'c', '-c', '-o', os.devnull, '-'],
+                input='int f(void) { return 1; }\n', text=True,
+                capture_output=True)
+            fallback = root / 'old-gcc'
+            fallback.write_text(
+                '#!/bin/sh\n'
+                'for arg do test "$arg" != -Oz || exit 1; done\n'
+                'exec "' + cc + '" "$@"\n')
+            fallback.chmod(0o755)
+
+            def flags(size, qemu, compiler=cc, profile='default'):
+                out = root / 'out'
+                target = out / 'rom-flat-cflags.profile'
+                subprocess.run([make, '--no-print-directory',
+                                'OUT=' + str(out) + '/',
+                                'KCONFIG_CONFIG=/dev/null',
+                                'CONFIG_ROM_SIZE=' + str(size),
+                                'CONFIG_QEMU=' + qemu,
+                                'CC=' + str(compiler),
+                                'ROM_FLAT_SIZE_PROFILE=' + profile,
+                                str(target)], cwd=ROOT, check=True,
+                               capture_output=True, text=True)
+                return target.read_text().splitlines()
+
+            self.assertEqual(flags(128, 'y'),
+                             ['default', '-Oz' if not probe.returncode else ''])
+            self.assertEqual(flags(256, 'y'), ['default', ''])
+            self.assertEqual(flags(128, 'n'), ['default', ''])
+            self.assertEqual(flags(128, 'y', fallback), ['default', ''])
+            self.assertEqual(flags(128, 'y', profile='switch'),
+                             ['switch', '-fno-jump-tables'])
+
     def test_native_gcc_probes_use_elf32(self):
         tools = {name: shutil.which(name) for name in ('gcc', 'ld', 'objcopy')}
         if not all(tools.values()):

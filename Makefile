@@ -174,12 +174,18 @@ VGA_SECTION_ASFLAGS := $(filter-out none,$(section-name-as))
 endif
 endif
 
-# Optional size experiments for the 128 KiB BIOS only.  Keep the 16-bit
-# and 32-bit segmented code, VGA BIOS, and compiler ABI unchanged.
+# Size policy and optional experiments for the 128 KiB BIOS only.
+# Keep 16-bit, 32-bit segmented, VGA BIOS and compiler ABI unchanged.
 ROM_FLAT_SIZE_PROFILE ?= default
 ROM_FLAT_SIZE_CFLAGS :=
 ifneq ($(config-only),y)
-ifneq ($(ROM_FLAT_SIZE_PROFILE),default)
+ifeq ($(ROM_FLAT_SIZE_PROFILE),default)
+ifeq ($(CONFIG_ROM_SIZE)$(CONFIG_QEMU),128y)
+# Compact ROMs prioritize linked size. Probe actual ELF32 generation;
+# older firmware compilers without -Oz keep the original -Os.
+ROM_FLAT_SIZE_CFLAGS := $(call cc16-option,-Oz)
+endif
+else
 ifneq ($(CONFIG_ROM_SIZE),128)
 $(error ROM_FLAT_SIZE_PROFILE requires CONFIG_ROM_SIZE=128)
 endif
