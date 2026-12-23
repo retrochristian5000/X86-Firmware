@@ -428,14 +428,22 @@ disk_1308(struct bregs *regs, struct drive_s *drive_fl)
         // Floppy
         count = floppy_drive_count();
 
-        if (CONFIG_CDROM_EMU && drive_fl == GET_GLOBAL(cdemu_drive_gf))
-            regs->bx = GET_LOW(CDEmu.media) * 2;
-        else
-            regs->bx = GET_FLATPTR(drive_fl->floppy_type);
+        u8 type;
+        if (CONFIG_CDROM_EMU && drive_fl == GET_GLOBAL(cdemu_drive_gf)) {
+            // El Torito media 1/2/3 correspond to CMOS types 2/4/5.
+            u8 media = GET_LOW(CDEmu.media);
+            type = media == 3 ? 5 : media * 2;
+        } else {
+            type = GET_FLATPTR(drive_fl->floppy_type);
+        }
+        regs->bx = type;
 
-        // set es & di to point to 11 byte diskette param table in ROM
+        // Return the parameter table for this type; unknown virtual
+        // drives keep the original 1.44 MB fallback.
+        if (!type || type >= FLOPPY_PARAM_TYPES)
+            type = 4;
         regs->es = SEG_BIOS;
-        regs->di = (u32)&diskette_param_table2;
+        regs->di = (u32)&diskette_param_tables[type];
     } else if (regs->dl < EXTSTART_CD) {
         // Hard drive
         count = GET_BDA(hdcount);

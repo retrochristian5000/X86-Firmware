@@ -52,7 +52,16 @@ static struct drive_s *getDrive(u8 type, u8 id)
     assert(type == EXTTYPE_HD && id < 2);
     return mapped[id];
 }
-static u8 diskette_param_table2[11];
+struct floppy_ext_dbt_s {
+    struct { u8 specify1, specify2, shutoff_ticks, bps_code, sectors,
+             interblock_len, data_len, gap_len, fill_byte, settle_time,
+             startup_time; } dbt;
+    u8 max_track, data_rate, drive_type;
+};
+#define VARFSEG
+#define ARRAY_SIZE(x) (sizeof(x) / sizeof((x)[0]))
+#define FLOPPY_PARAM_TYPES 9
+extern struct floppy_ext_dbt_s diskette_param_tables[FLOPPY_PARAM_TYPES];
 static u8 status_drive, status_code;
 static int floppy_has_changeline(u8 type) { return type >= 2 && type <= 5; }
 static struct chs_s getLCHS(struct drive_s *d) { return d->lchs; }
@@ -86,9 +95,10 @@ static void check(u8 drive, u16 c, u16 h, u16 s, int success,
     assert((unsigned)(r.ch | ((r.cl & 0xc0) << 2)) == maxc);
     assert((r.cl & 0x3f) == s && r.dh == h - 1);
     if (drive < EXTSTART_HD) {
-        assert(r.bx == (cdemu_drive_gf ? CDEmu.media * 2 : 4));
+        u8 type = cdemu_drive_gf ? (CDEmu.media == 3 ? 5 : CDEmu.media * 2) : 4;
+        assert(r.bx == type);
         assert(r.es == SEG_BIOS);
-        assert(r.di == (u16)(uintptr_t)diskette_param_table2);
+        assert(r.di == (u16)(uintptr_t)&diskette_param_tables[type]);
     } else {
         assert(r.bx == 0x1234 && r.es == 0x4567 && r.di == 0x89ab);
     }
@@ -169,6 +179,10 @@ int main(void)
     CDEmu.emulated_drive = 0;
     check(0x00, 80, 2, 18, 1, 79, 2);
     check(0x81, 1024, 16, 63, 1, 1022, 2);
+    CDEmu.media = 1;
+    check(0x00, 80, 2, 15, 1, 79, 2);
+    CDEmu.media = 3;
+    check(0x00, 80, 2, 36, 1, 79, 2);
     CDEmu.media = 4;
     CDEmu.emulated_drive = 0x80;
     hdcount = 3; // Includes the emulated disk, as set by cdrom_boot().
@@ -190,6 +204,25 @@ int main(void)
     check_type(1, DTYPE_FLOPPY, 5, 2);
     check_type(0, 0, 4, 1);
     check_type(0xe0, 0, 4, 1);
+    /* The BIOS parameter table is selected by drive type, not a single
+     * 1.44 MB table. Values from National PC87306 data sheet Table 4-2. */
+    const u8 spt[] = {0,9,15,9,18,36,8,9,8};
+    const u8 track[] = {0,39,79,79,79,79,39,39,39};
+    const u8 rate[] = {0,1,0,2,0,3,2,1,2};
+    const u8 gap[] = {0,0x2a,0x1b,0x1b,0x1b,0x1b,0x2a,0x2a,0x2a};
+    const u8 fmt[] = {0,0x50,0x54,0x50,0x6c,0x53,0x50,0x50,0x50};
+    for (u8 type = 1; type < FLOPPY_PARAM_TYPES; type++) {
+        struct drive_s d = {{track[type] + 1, 2, spt[type]}, type, DTYPE_FLOPPY};
+        struct bregs r = {.ah = 8, .dl = 0, .cf = 1};
+        disk_1308(&r, &d);
+        struct floppy_ext_dbt_s *t = &diskette_param_tables[type];
+        assert(!r.cf && r.bx == type && r.es == SEG_BIOS);
+        assert(r.di == (u16)(uintptr_t)t);
+        assert(t->dbt.sectors == spt[type] && t->dbt.bps_code == 2);
+        assert(t->max_track == track[type] && t->data_rate == rate[type]);
+        assert(t->dbt.interblock_len == gap[type] && t->dbt.gap_len == fmt[type]);
+        assert(t->drive_type == type);
+    }
     return 0;
 }
 """
@@ -199,7 +232,11 @@ if not cc:
 with tempfile.TemporaryDirectory(prefix="seabios-int13-geometry-") as tmp:
     source = Path(tmp) / "test.c"
     binary = Path(tmp) / "test"
-    source.write_text(stub + body + checks)
+    floppy = (Path(__file__).resolve().parents[1] / "src/hw/floppy.c").read_text()
+    # Definitions used by the table precede it in the actual driver.
+    params = floppy[floppy.index("#define FLOPPY_SIZE_CODE"):
+                    floppy.index("struct floppyinfo_s")]
+    source.write_text(stub + params + body + checks)
     subprocess.run([cc, "-std=gnu11", "-Wall", "-Wextra", "-Werror",
                     "-Wno-pointer-to-int-cast", str(source), "-o", str(binary)],
                    check=True)

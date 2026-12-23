@@ -52,28 +52,39 @@
 #define FLOPPY_DOR_RESET       0x04 // Clear = enter reset mode, Set = normal operation
 #define FLOPPY_DOR_DSEL_MASK   0x03 // "Select" drive number for next access
 
-// New diskette parameter table adding 3 parameters from IBM
-// Since no provisions are made for multiple drive types, most
-// values in this table are ignored.  I set parameters for 1.44M
-// floppy here
-struct floppy_ext_dbt_s diskette_param_table2 VARFSEG = {
-    .dbt = {
-        .specify1       = FLOPPY_SPECIFY1,
-        .specify2       = FLOPPY_SPECIFY2,
-        .shutoff_ticks  = FLOPPY_MOTOR_TICKS, // ~2 seconds
-        .bps_code       = FLOPPY_SIZE_CODE,
-        .sectors        = 18,
-        .interblock_len = FLOPPY_GAPLEN,
-        .data_len       = FLOPPY_DATALEN,
-        .gap_len        = FLOPPY_FORMAT_GAPLEN,
-        .fill_byte      = FLOPPY_FILLBYTE,
-        .settle_time    = 0x0F, // 15ms
-        .startup_time   = FLOPPY_STARTUP_TIME,
-    },
-    .max_track      = 79,   // maximum track
-    .data_rate      = 0,    // data transfer rate
-    .drive_type     = 4,    // drive type in cmos
+/*
+ * INT 13h/AH=08h returns the table for the drive's maximum supported
+ * media, not the current INT 1Eh default. Geometry and gaps follow
+ * National PC87306 Table 4-2; retain the existing timing policy.
+ */
+#define FLOPPY_DPT(type, spt, track, read_gap, format_gap, rate) { \
+    .dbt = { \
+        .specify1 = FLOPPY_SPECIFY1, .specify2 = FLOPPY_SPECIFY2, \
+        .shutoff_ticks = FLOPPY_MOTOR_TICKS, .bps_code = FLOPPY_SIZE_CODE, \
+        .sectors = (spt), .interblock_len = (read_gap), \
+        .data_len = FLOPPY_DATALEN, .gap_len = (format_gap), \
+        .fill_byte = FLOPPY_FILLBYTE, .settle_time = 0x0f, \
+        .startup_time = FLOPPY_STARTUP_TIME, \
+    }, \
+    .max_track = (track), .data_rate = (rate), .drive_type = (type), \
+}
+
+#define FLOPPY_RATE_500K 0x00
+#define FLOPPY_RATE_300K 0x01
+#define FLOPPY_RATE_250K 0x02
+#define FLOPPY_RATE_1M   0x03
+
+struct floppy_ext_dbt_s diskette_param_tables[FLOPPY_PARAM_TYPES] VARFSEG = {
+    [1] = FLOPPY_DPT(1,  9, 39, 0x2a, 0x50, FLOPPY_RATE_300K),
+    [2] = FLOPPY_DPT(2, 15, 79, 0x1b, 0x54, FLOPPY_RATE_500K),
+    [3] = FLOPPY_DPT(3,  9, 79, 0x1b, 0x50, FLOPPY_RATE_250K),
+    [4] = FLOPPY_DPT(4, 18, 79, 0x1b, 0x6c, FLOPPY_RATE_500K),
+    [5] = FLOPPY_DPT(5, 36, 79, 0x1b, 0x53, FLOPPY_RATE_1M),
+    [6] = FLOPPY_DPT(6,  8, 39, 0x2a, 0x50, FLOPPY_RATE_250K),
+    [7] = FLOPPY_DPT(7,  9, 39, 0x2a, 0x50, FLOPPY_RATE_300K),
+    [8] = FLOPPY_DPT(8,  8, 39, 0x2a, 0x50, FLOPPY_RATE_250K),
 };
+#undef FLOPPY_DPT
 
 struct floppyinfo_s {
     struct chs_s chs;
@@ -83,11 +94,6 @@ struct floppyinfo_s {
 
 #define FLOPPY_SIZE_525 0x01
 #define FLOPPY_SIZE_350 0x02
-
-#define FLOPPY_RATE_500K 0x00
-#define FLOPPY_RATE_300K 0x01
-#define FLOPPY_RATE_250K 0x02
-#define FLOPPY_RATE_1M   0x03
 
 struct floppyinfo_s FloppyInfo[] VARFSEG = {
     // Unknown
@@ -150,10 +156,10 @@ addFloppy(int floppyid, int ftype)
 void
 floppy_setup(void)
 {
-    memcpy(&diskette_param_table, &diskette_param_table2
+    memcpy(&diskette_param_table, &diskette_param_tables[4]
            , sizeof(diskette_param_table));
     SET_IVT(0x1E, SEGOFF(SEG_BIOS
-                         , (u32)&diskette_param_table2 - BUILD_BIOS_ADDR));
+                         , (u32)&diskette_param_tables[4] - BUILD_BIOS_ADDR));
 
     if (! CONFIG_FLOPPY)
         return;

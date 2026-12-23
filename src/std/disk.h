@@ -122,6 +122,9 @@ struct floppy_ext_dbt_s {
     u8 drive_type;
 } PACKED;
 
+#define FLOPPY_PARAM_TYPES 9
+extern struct floppy_ext_dbt_s diskette_param_tables[FLOPPY_PARAM_TYPES];
+
 
 /****************************************************************
  * Master boot record

@@ -186,7 +186,6 @@ void dma_floppy_finish(void);
 void dma_setup(void);
 
 // hw/floppy.c
-extern struct floppy_ext_dbt_s diskette_param_table2;
 void floppy_setup(void);
 struct drive_s *init_floppy(int floppyid, int ftype);
 int find_floppy_type(u32 size);

@@ -176,7 +176,9 @@ jobs:
         run: python3 scripts/test-disk-translation.py
 
       - name: Verify INT 13h legacy CHS geometry and capacity
-        run: python3 scripts/test-int13-geometry.py
+        run: |
+          python3 scripts/test-int13-geometry.py
+          python3 scripts/test-fat12-boot.py
 
       - name: Verify INT 13h drive dispatch and EDD handshake
         run: python3 scripts/test-int13-dispatch.py
