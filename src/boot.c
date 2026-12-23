@@ -848,9 +848,13 @@ interactive_bootmenu(void)
 
     int menutime = romfile_loadint("etc/boot-menu-wait", DEFAULT_BOOTMENU_WAIT);
     int menukey = romfile_loadint("etc/boot-menu-key", 1);
-    u32 dell_model = romfile_loadint(WHP_DELL_MODEL_FILE, 0);
-    int dell_ui = dell_model >= 1 && dell_model <= 3
+    u32 dell_model = 0;
+    int dell_ui = 0;
+    if (CONFIG_WHP_DELL_POST_UI) {
+        dell_model = romfile_loadint(WHP_DELL_MODEL_FILE, 0);
+        dell_ui = dell_model >= 1 && dell_model <= 3
                   && romfile_loadbool(WHP_DELL_POST_UI_FILE, 0);
+    }
     /* Preserve an explicitly configured menu key, even ESC or F2. */
     if (dell_ui && !romfile_find("etc/boot-menu-key"))
         menukey = WHP_DELL_F12_SCANCODE;

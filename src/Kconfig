@@ -59,6 +59,16 @@ endchoice
         default y
         help
             Support an interactive boot menu at end of post.
+    config WHP_DELL_POST_UI
+        depends on QEMU && BOOTMENU
+        bool "Optional Dell-inspired POST information"
+        default y if ROM_SIZE != 128
+        help
+            Include the modern Dell-inspired F2 information/F12 menu
+            convenience. The runtime opt-in is still required. Compact
+            128 KiB ROMs omit this interface by default. This does not
+            disable EISA identification or EISA BIOS memory services.
+
     config BOOTSPLASH
         depends on BOOTMENU
         bool "Graphical boot splash screen"

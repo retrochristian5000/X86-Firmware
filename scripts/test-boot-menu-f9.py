@@ -8,6 +8,7 @@ ROOT = Path(__file__).resolve().parents[1]
 kbd = (ROOT / "src/kbd.c").read_text(encoding="utf-8")
 boot = (ROOT / "src/boot.c").read_text(encoding="utf-8")
 docs = (ROOT / "docs/Runtime_config.md").read_text(encoding="utf-8")
+kconfig = (ROOT / "src/Kconfig").read_text(encoding="utf-8")
 
 # INT 16h delivers a make-code of 43h for an unmodified F9; modifiers
 # retain their distinct BIOS scan codes.
@@ -26,6 +27,12 @@ assert 'if (bootmsg)' in boot
 assert 'printf("%s", bootmsg);' in boot
 assert 'Press ESC for boot menu.' in boot
 assert 'Press configured key for boot menu.' in boot
+
+assert 'config WHP_DELL_POST_UI' in kconfig
+assert 'depends on QEMU && BOOTMENU' in kconfig
+assert 'default y if ROM_SIZE != 128' in kconfig
+assert 'if (CONFIG_WHP_DELL_POST_UI)' in boot
+assert 'EISA memory services and the standard boot menu remain available independently' in docs
 
 # Dell-style boot controls are optional: neither the newer F12 convention
 # nor the read-only F2 information view may alter legacy machine defaults.

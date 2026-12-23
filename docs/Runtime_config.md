@@ -278,11 +278,15 @@ Optional Dell-style POST controls for WHP Dell machines
 WHP's QEMU Dell System 425E, System 433E and PowerLine Workstation 433DE
 machine types now supply a read-only `opt/org.seabios/whp-dell-model` fw_cfg
 integer (respectively 1, 2 and 3), identifying the actual emulated model.
-The model ID alone **does not** change the BIOS UI. To opt in to the
+The model ID alone **does not** change the BIOS UI. The optional screen is
+compiled in by default on larger QEMU ROMs; compact 128 KiB ROMs omit it
+unless built with `CONFIG_WHP_DELL_POST_UI=y`. EISA board identification,
+EISA memory services and the standard boot menu remain available independently.
+To opt in to the
 *modern Dell-inspired* F2/F12 workflow, boot one of those machines with:
 
 ```sh
-qemu-system-i386 -machine dell-system-433de \
+qemu-system-i386 -machine dell-system-433de -bios bios-256k.bin \
   -fw_cfg name=opt/org.seabios/whp-dell-post-ui,string=1
 ```
 
