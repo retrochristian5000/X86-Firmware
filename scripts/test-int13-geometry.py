@@ -22,6 +22,7 @@ typedef uint32_t u32;
 #define EXTSTART_CD 0xe0
 #define CONFIG_CDROM_EMU 1
 #define DTYPE_FLOPPY 0x10
+#define TRANSLATION_HOST 4
 #define DTYPE_ATA 0x20
 #define EXTTYPE_HD 1
 #define CONFIG_AMI_BIOS_EXTENSIONS 1
@@ -35,7 +36,7 @@ struct segoff_s { u16 offset, seg; };
 #define GET_FLATPTR(x) (x)
 #define GET_BDA(x) (x)
 struct chs_s { u16 cylinder, head, sector; };
-struct drive_s { struct chs_s lchs; u8 floppy_type, type; };
+struct drive_s { struct chs_s lchs; u8 floppy_type, type, translation; };
 struct bregs {
     u8 al, ah;
     union { struct { u8 cl, ch; }; u16 cx; };
@@ -77,7 +78,7 @@ checks = r"""
 static void check(u8 drive, u16 c, u16 h, u16 s, int success,
                   unsigned maxc, unsigned count)
 {
-    struct drive_s d = {{c, h, s}, 4, DTYPE_FLOPPY};
+    struct drive_s d = {{c, h, s}, 4, DTYPE_FLOPPY, 0};
     struct bregs r = {.al = 0xa5, .ah = 8, .ch = 0xa5, .cl = 0x5a,
                       .dh = 0x7e, .dl = drive, .bx = 0x1234,
                       .es = 0x4567, .di = 0x89ab, .cf = 1};
@@ -103,9 +104,10 @@ static void check(u8 drive, u16 c, u16 h, u16 s, int success,
         assert(r.bx == 0x1234 && r.es == 0x4567 && r.di == 0x89ab);
     }
 }
-static void check_capacity(u8 drive, u16 c, u16 h, u16 s, int valid)
+static void check_capacity_translation(u8 drive, u16 c, u16 h, u16 s,
+                                       int valid, u8 translation)
 {
-    struct drive_s d = {{c, h, s}, 0, 0};
+    struct drive_s d = {{c, h, s}, 0, 0, translation};
     struct bregs geo = {.ah = 8, .dl = drive, .cf = 1};
     struct bregs size = {.ah = 0x15, .cx = 0x1234, .dl = drive,
                          .dh = 0xab, .cf = 1};
@@ -125,11 +127,16 @@ static void check_capacity(u8 drive, u16 c, u16 h, u16 s, int valid)
     u32 expected = visible_c * (geo.dh + 1) * (geo.cl & 0x3f);
     u32 actual = ((u32)size.cx << 16) | size.dx;
     assert(actual == expected && actual != 0);
-    assert(visible_c == (u32)(cdemu_drive_gf || c == 1 ? c : c - 1));
+    assert(visible_c == (u32)(cdemu_drive_gf || c == 1
+                            || translation == TRANSLATION_HOST ? c : c - 1));
+}
+static void check_capacity(u8 drive, u16 c, u16 h, u16 s, int valid)
+{
+    check_capacity_translation(drive, c, h, s, valid, 0);
 }
 static void check_type(u8 drive, u8 type, u8 floppy_type, u8 expected)
 {
-    struct drive_s d = {{0, 0, 0}, floppy_type, type};
+    struct drive_s d = {{0, 0, 0}, floppy_type, type, 0};
     struct bregs r = {.ah = 0x15, .cx = 0x1234, .dl = drive,
                       .dh = 0xab, .cf = 1};
     u16 old_dx = r.dx;
@@ -140,9 +147,9 @@ static void check_type(u8 drive, u8 type, u8 floppy_type, u8 expected)
 static void check_ami_fdpt(void)
 {
     struct drive_s d[3] = {
-        {{64, 16, 63}, 0, DTYPE_ATA},
-        {{64, 16, 63}, 0, DTYPE_ATA},
-        {{64, 16, 63}, 0, DTYPE_ATA}
+        {{64, 16, 63}, 0, DTYPE_ATA, 0},
+        {{64, 16, 63}, 0, DTYPE_ATA, 0},
+        {{64, 16, 63}, 0, DTYPE_ATA, 0}
     };
     mapped[0] = &d[0];
     mapped[1] = &d[1];
@@ -199,6 +206,11 @@ int main(void)
     check_capacity(0x80, 2, 16, 63, 1);
     check_capacity(0x81, 258, 16, 63, 1);
     check_capacity(0x80, 1024, 256, 63, 1);
+    /* Every explicitly supplied cylinder remains addressable to LILO. */
+    for (u16 c = 1; c <= 1024; c++) {
+        check_capacity_translation(0x80, c, 16, 63, 1, TRANSLATION_HOST);
+        check_capacity_translation(0x81, c, 255, 63, 1, TRANSLATION_HOST);
+    }
     check_type(0, DTYPE_FLOPPY, 1, 1);
     check_type(1, DTYPE_FLOPPY, 2, 2);
     check_type(1, DTYPE_FLOPPY, 5, 2);
@@ -212,7 +224,7 @@ int main(void)
     const u8 gap[] = {0,0x2a,0x1b,0x1b,0x1b,0x1b,0x2a,0x2a,0x2a};
     const u8 fmt[] = {0,0x50,0x54,0x50,0x6c,0x53,0x50,0x50,0x50};
     for (u8 type = 1; type < FLOPPY_PARAM_TYPES; type++) {
-        struct drive_s d = {{track[type] + 1, 2, spt[type]}, type, DTYPE_FLOPPY};
+        struct drive_s d = {{track[type] + 1, 2, spt[type]}, type, DTYPE_FLOPPY, 0};
         struct bregs r = {.ah = 8, .dl = 0, .cf = 1};
         disk_1308(&r, &d);
         struct floppy_ext_dbt_s *t = &diskette_param_tables[type];

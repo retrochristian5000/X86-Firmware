@@ -384,12 +384,17 @@ legacy_chs_valid(struct chs_s chs)
         && chs.head && chs.head <= 256 && chs.sector && chs.sector <= 63;
 }
 
-// Preserve the historical reserved-cylinder policy, except on tiny disks.
+// Preserve the historical reserved-cylinder policy for automatic geometry.
 static u16
 legacy_hd_cylinders(struct drive_s *drive, u16 cylinders)
 {
     // El Torito Figure 9 already supplies the exact maximum cylinder.
     if (CONFIG_CDROM_EMU && drive == GET_GLOBAL(cdemu_drive_gf))
+        return cylinders;
+    // QEMU's explicit logical CHS describes usable cylinders, not raw
+    // physical geometry with a diagnostic cylinder.  LILO's linear fallback
+    // rejects cylinders above the AH=08h maximum before issuing a read.
+    if (GET_FLATPTR(drive->translation) == TRANSLATION_HOST)
         return cylinders;
     return cylinders > 1 ? cylinders - 1 : cylinders;
 }

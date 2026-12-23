@@ -19,10 +19,14 @@ with tempfile.TemporaryDirectory(prefix="seabios-lilo-sector-") as tmp:
     identities = (0x11223344, 0x55667788)
     cylinders = (64, 80)
     sectors = tuple(c * 16 * 63 for c in cylinders)
-    for selected in (0, 1):
+    for selected, last in ((0, 0), (1, 0), (0, 1), (1, 1)):
         other = 1 - selected
         symbols = {"expected_boot_id": identities[selected],
+                   "CHECK_LAST": last,
                    "expected_boot_sectors": sectors[selected],
+                   "expected_last_cylinder": cylinders[selected] - 1,
+                   "expected_last_cx": ((cylinders[selected] - 1) << 8) | 62,
+                   "expected_last_lba": sectors[selected] - 2,
                    "other_id": identities[other],
                    "other_sectors": sectors[other]}
         defines = [f"--defsym={k}={v}" for k, v in symbols.items()]
@@ -32,7 +36,7 @@ with tempfile.TemporaryDirectory(prefix="seabios-lilo-sector-") as tmp:
                         "--oformat", "binary", "-o", str(boot), str(obj)],
                        check=True)
         data = boot.read_bytes()
-        assert len(data) == 512 and data[-2:] == b"\x55\xaa"
+        assert len(data) == 1536 and data[510:512] == b"\x55\xaa"
         cmd = [args.qemu, "-M", "pc,accel=tcg", "-m", "32", "-smp", "1",
                "-nodefaults", "-display", "none", "-monitor", "none",
                "-serial", "none", "-no-reboot", "-bios",
@@ -46,7 +50,9 @@ with tempfile.TemporaryDirectory(prefix="seabios-lilo-sector-") as tmp:
                 image.write(sector)
                 image.truncate(sectors[unit] * 512)
                 for lba, value in ((62, 0xa162), (63, 0xa163),
-                                   (1007, 0xb107), (1008, 0xb108)):
+                                   (1007, 0xb107), (1008, 0xb108),
+                                   (sectors[unit] - 2, 0xcafe),
+                                   (sectors[unit] - 1, 0xcaff)):
                     image.seek(lba * 512)
                     image.write(struct.pack("<H", value) * 256)
             cyl = cylinders[unit]
@@ -57,6 +63,6 @@ with tempfile.TemporaryDirectory(prefix="seabios-lilo-sector-") as tmp:
                                f"bootindex={1 if unit == selected else 2}"]
         result = subprocess.run(cmd, timeout=60, capture_output=True)
         if result.returncode != 33:
-            raise SystemExit(f"Sector probe (boot unit {selected}) failed: "
+            raise SystemExit(f"Sector probe (boot unit {selected}, last cylinder {last}) failed: "
                              f"{result.returncode}: {result.stderr!r}")
-print("CHS/EDD sector contents, MBR volume IDs and capacities match in both boot orders")
+print("CHS/EDD track, cylinder and final-sector contents, MBR IDs and capacities match in both boot orders")
