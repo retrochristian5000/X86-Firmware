@@ -108,6 +108,56 @@ _start:
     jne fail_disk
     check disk
 
+    /* DOS enumerates possible drives even when no device is installed.
+     * A missing second hard disk is type zero, not an I/O error.
+     * Both 512-byte block count words must be cleared. */
+    movw $0x1500, %ax
+    movw $0x1234, %cx
+    movw $0xab81, %dx
+    std
+    int $0x13
+    jc fail_disk
+    testb %ah, %ah
+    jne fail_disk
+    orw %dx, %cx
+    jne fail_disk
+    check disk
+
+    /* Query beyond the two physical floppy slots.  Geometry and pointers
+     * must not retain the caller's garbage, and DL is the installed count. */
+    movw $0x0800, %ax
+    movw $0xab02, %dx
+    movw $0x1234, %bx
+    movw $0x5678, %cx
+    movw $0x9abc, %di
+    std
+    int $0x13
+    jc fail_disk
+    orw %bx, %ax
+    orw %cx, %ax
+    orw %di, %ax
+    movw %es, %bx
+    orw %bx, %ax
+    testw %ax, %ax
+    jne fail_disk
+    testb %dh, %dh
+    jne fail_disk
+    cmpb $2, %dl
+    ja fail_disk
+    /* ES=0 is part of the documented response; restore the COM segment. */
+    pushw %cs
+    popw %es
+    check disk
+
+    movw $0x1500, %ax
+    movw $2, %dx
+    std
+    int $0x13
+    jc fail_disk
+    testb %ah, %ah
+    jne fail_disk
+    check disk
+
     /* E820 writes a response through another nonzero ES:DI pointer. */
     movl $0xe820, %eax
     xorl %ebx, %ebx

@@ -9,8 +9,10 @@ import tempfile
 src = (Path(__file__).resolve().parents[1] / "src/disk.c").read_text()
 edd = src[src.index("static void\ndisk_1341("):
           src.index("// IBM/MS extended read")]
-dispatch = src[src.index("static void\nhandle_legacy_disk("):
+dispatch = src[src.index("static void\ndisk_missing("):
                src.index("void VISIBLE16\nhandle_40(")]
+floppy_count = src[src.index("static u8\nfloppy_drive_count("):
+                   src.index("// read disk drive parameters")]
 entry = src[src.index("void VISIBLE16\nhandle_13("):
             src.index("// record completion in BIOS task complete flag")]
 stub = r"""
@@ -32,12 +34,20 @@ typedef uint16_t u16;
 #define EXTTYPE_CD 2
 #define DISK_RET_SUCCESS 0
 #define DISK_RET_EPARAM 1
-struct bregs { u8 ah, dl; u16 bx, cx; int cf; };
+struct bregs {
+    union { u16 ax; struct { u8 al, ah; }; };
+    union { u16 dx; struct { u8 dl, dh; }; };
+    u16 bx, cx, es, di;
+    int cf;
+};
 struct drive_s { int id; };
 static struct drive_s drives[3][2] = {
     {{0}, {1}}, {{2}, {3}}, {{4}, {5}}
 };
 static int last_id, calls;
+static u8 status_drive;
+static u8 FloppyCount = 2;
+static u8 present[3] = {2, 2, 2};
 static struct { u8 media, emulated_drive; } CDEmu;
 static struct drive_s emulated = {6};
 static struct drive_s *cdemu_drive_gf = &emulated;
@@ -50,13 +60,14 @@ static void cdemu_134d(struct bregs *r) { assert(0); }
 
 static void disk_ret(struct bregs *r, int status)
 {
+    status_drive = r->dl;
     r->ah = status;
     r->cf = !!status;
 }
 static struct drive_s *getDrive(u8 type, u8 index)
 {
     assert(type < 3);
-    return index < 2 ? &drives[type][index] : 0;
+    return index < present[type] ? &drives[type][index] : 0;
 }
 """
 helpers = r"""
@@ -81,7 +92,7 @@ static void floppy_13(struct bregs *r, struct drive_s *d)
 checks = r"""
 static void check(u8 dl, u8 ah, u16 bx, int id, int success)
 {
-    struct bregs r = {ah, dl, bx, 0xabcd, 1};
+    struct bregs r = {.ah = ah, .dl = dl, .bx = bx, .cx = 0xabcd, .cf = 1};
     last_id = -1;
     calls = 0;
     handle_13(&r);
@@ -91,6 +102,20 @@ static void check(u8 dl, u8 ah, u16 bx, int id, int success)
         assert(r.ah == 0x30 && r.bx == 0xaa55 && r.cx == 7);
     else if (!success)
         assert(r.ah == DISK_RET_EPARAM && r.bx == bx && r.cx == 0xabcd);
+}
+static void absent(u8 dl, u8 ah, int count)
+{
+    struct bregs r = {.ah = ah, .al = 0x55, .dl = dl, .dh = 0x99,
+                      .bx = 0x1234, .cx = 0xabcd, .es = 0xcafe,
+                      .di = 0xbeef, .cf = 1};
+    calls = 0;
+    handle_13(&r);
+    assert(!calls && !r.cf && !r.ah);
+    if (ah == 0x08)
+        assert(!r.ax && !r.bx && !r.cx && !r.dh && !r.es && !r.di
+               && r.dl == count);
+    else if (dl >= EXTSTART_HD)
+        assert(!r.cx && !r.dx && status_drive == dl);
 }
 int main(void)
 {
@@ -140,6 +165,27 @@ int main(void)
     CDEmu.media = 0;
     check(1, 0x02, 0, 1, 1);
     check(0x80, 0x02, 0, 2, 1);
+    for (u8 n = 0; n <= 2; n++) {
+        present[0] = FloppyCount = n;
+        present[1] = n;
+        for (u8 d = n; d < 4; d++) {
+            absent(d, 0x08, n);
+            absent(d, 0x15, 0);
+            absent(0x80 + d, 0x15, 0);
+            check(d, 0x02, 0, -1, 0);
+            check(0x80 + d, 0x02, 0, -1, 0);
+        }
+        CDEmu.media = 2;
+        CDEmu.emulated_drive = 0;
+        absent(2, 0x08, n ? 2 : 1);
+        absent(2, 0x15, 0);
+        if (!n) {
+            absent(1, 0x08, 1);
+            absent(1, 0x15, 0);
+        }
+        CDEmu.media = 0;
+    }
+    check(0xe2, 0x15, 0, -1, 0);
     return 0;
 }
 """
@@ -149,8 +195,8 @@ if not cc:
 with tempfile.TemporaryDirectory(prefix="seabios-int13-dispatch-") as tmp:
     c = Path(tmp) / "test.c"
     exe = Path(tmp) / "test"
-    c.write_text(stub + edd + helpers + dispatch + entry + checks)
+    c.write_text(stub + edd + helpers + floppy_count + dispatch + entry + checks)
     subprocess.run([cc, "-std=gnu11", "-Wall", "-Wextra", "-Werror",
                     "-Wno-unused-parameter", str(c), "-o", str(exe)], check=True)
     subprocess.run([str(exe)], check=True)
-print("INT 13h drive dispatch and EDD handshake: 50 cases passed")
+print("INT 13h drive dispatch and EDD handshake: drive enumeration and dispatch cases passed")

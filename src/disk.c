@@ -394,6 +394,20 @@ legacy_hd_cylinders(struct drive_s *drive, u16 cylinders)
     return cylinders > 1 ? cylinders - 1 : cylinders;
 }
 
+// Count the guest-visible floppy drives, including El Torito emulation.
+static u8
+floppy_drive_count(void)
+{
+    u8 count = GET_GLOBAL(FloppyCount);
+    if (CONFIG_CDROM_EMU && GET_LOW(CDEmu.media)) {
+        if (GET_LOW(CDEmu.emulated_drive) < EXTSTART_HD)
+            count++;
+        if (count > 2)
+            count = 2;
+    }
+    return count;
+}
+
 // read disk drive parameters
 static void noinline
 disk_1308(struct bregs *regs, struct drive_s *drive_fl)
@@ -412,7 +426,7 @@ disk_1308(struct bregs *regs, struct drive_s *drive_fl)
     u8 count;
     if (regs->dl < EXTSTART_HD) {
         // Floppy
-        count = GET_GLOBAL(FloppyCount);
+        count = floppy_drive_count();
 
         if (CONFIG_CDROM_EMU && drive_fl == GET_GLOBAL(cdemu_drive_gf))
             regs->bx = GET_LOW(CDEmu.media) * 2;
@@ -442,16 +456,6 @@ disk_1308(struct bregs *regs, struct drive_s *drive_fl)
         // Not supported on CDROM
         disk_ret(regs, DISK_RET_EPARAM);
         return;
-    }
-
-    if (CONFIG_CDROM_EMU && GET_LOW(CDEmu.media)) {
-        u8 emudrive = GET_LOW(CDEmu.emulated_drive);
-        if (regs->dl < EXTSTART_HD && emudrive < EXTSTART_HD)
-            // FloppyCount excludes the emulated drive; BDA hdcount includes it.
-            count++;
-        if (regs->dl < EXTSTART_HD && count > 2)
-            // Max of two floppy drives.
-            count = 2;
     }
 
     regs->al = 0;
@@ -1164,6 +1168,26 @@ invalid:
  * Entry points
  ****************************************************************/
 
+// IBM PS/2 and PC BIOS Interface (1987), pp. 2-54 and 2-67:
+// absent disk queries report type zero, not a failed I/O request.
+static void
+disk_missing(struct bregs *regs)
+{
+    if (regs->ah == 0x15 && regs->dl < EXTSTART_CD) {
+        disk_ret(regs, DISK_RET_SUCCESS);
+        if (regs->dl >= EXTSTART_HD)
+            regs->cx = regs->dx = 0;
+        return;
+    }
+    if (regs->ah == 0x08 && regs->dl < EXTSTART_HD) {
+        regs->ax = regs->bx = regs->cx = regs->es = regs->di = 0;
+        regs->dx = floppy_drive_count();
+        disk_ret(regs, DISK_RET_SUCCESS);
+        return;
+    }
+    disk_ret(regs, DISK_RET_EPARAM);
+}
+
 static void
 handle_legacy_disk(struct bregs *regs, u8 extdrive)
 {
@@ -1192,8 +1216,7 @@ handle_legacy_disk(struct bregs *regs, u8 extdrive)
     return;
 
 fail:
-    // XXX - support 1301/1308/1315 anyway?
-    disk_ret(regs, DISK_RET_EPARAM);
+    disk_missing(regs);
 }
 
 void VISIBLE16
@@ -1311,7 +1334,7 @@ handle_13(struct bregs *regs)
             // The original A: becomes B:; the original B: is hidden.
             if (emudrive < EXTSTART_HD && extdrive < EXTSTART_HD
                 && extdrive > 1) {
-                disk_ret(regs, DISK_RET_EPARAM);
+                disk_missing(regs);
                 return;
             }
             if (extdrive < EXTSTART_CD && ((emudrive ^ extdrive) & 0x80) == 0)
