@@ -14,13 +14,35 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  darwin-legacy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Install compiler and emulator
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends build-essential nasm lld libncurses-dev pkg-config python3 qemu-system-x86
+      - name: Verify status and handoff source contracts
+        run: |
+          python3 scripts/test-eltorito-terminate.py
+          python3 scripts/test-eltorito-4c.py
+          python3 scripts/test-cdrom-entry.py
+      - name: Build and test legacy firmware
+        run: |
+          make olddefconfig
+          sed -i 's/^CONFIG_ROM_SIZE=.*/CONFIG_ROM_SIZE=256/' .config
+          make olddefconfig
+          make -j2
+          python3 scripts/test-darwin-eltorito.py --bios out/bios.bin
+
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
 
     steps:
       - name: Check out firmware
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Install build dependencies
         run: |

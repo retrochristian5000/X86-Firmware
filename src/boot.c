@@ -1256,6 +1256,8 @@ do_boot(int seq_nr)
 
         // A returning hook must not return through the discarded stack.
         dprintf(1, "INT 18h returned; continuing boot order\n");
+        if (CONFIG_CDROM_BOOT)
+            cdemu_terminate();
     }
     boot_fail();
     panic("Boot failure recovery returned unexpectedly\n");
@@ -1266,7 +1268,7 @@ void VISIBLE32FLAT
 handle_18(void)
 {
     debug_enter(NULL, DEBUG_HDL_18);
-    if (CONFIG_CDROM_EMU)
+    if (CONFIG_CDROM_BOOT)
         cdemu_terminate();
     int seq = BootSequence + 1;
     BootSequence = seq;
@@ -1295,8 +1297,9 @@ handle_19(void)
             boot_cdrom_entry(SEGOFF(seg, 0), drive);
         else
             printf("Boot failed: Could not read selected CD image\n");
-        cdemu_terminate();
     }
+    if (CONFIG_CDROM_BOOT)
+        cdemu_terminate();
     BootSequence = 0;
     do_boot(0);
 }

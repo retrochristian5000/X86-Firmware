@@ -23,7 +23,11 @@
  * CD emulation
  ****************************************************************/
 
-struct eltorito_s CDEmu VARLOW = { .size=sizeof(CDEmu) };
+// FFh is outside the allocated BIOS CD drive range. An inactive packet
+// must not resemble a no-emulation boot from floppy A: (DL=00h).
+struct eltorito_s CDEmu VARLOW = {
+    .size = sizeof(CDEmu), .emulated_drive = 0xff,
+};
 u16 CDEmuSavedEquipment VARLOW;
 u8 CDEmuBootPending VARLOW;
 struct drive_s *emulated_drive_gf VARLOW;

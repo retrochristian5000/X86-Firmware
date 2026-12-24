@@ -952,16 +952,17 @@ void
 cdemu_terminate(void)
 {
     u8 media = GET_LOW(CDEmu.media);
-    if (!media)
-        return;
     if (media == 4) {
         u8 count = GET_BDA(hdcount);
         if (count)
             SET_BDA(hdcount, count - 1);
-    } else {
+    } else if (media) {
         set_equipment_flags(0xc1, GET_LOW(CDEmuSavedEquipment));
     }
     SET_LOW(CDEmu.media, 0);
+    SET_LOW(CDEmu.emulated_drive, 0xff);
+    SET_LOW(emulated_drive_gf, NULL);
+    SET_LOW(CDEmuBootPending, 0);
 }
 
 // ElTorito - Terminate disk emu
@@ -972,10 +973,15 @@ cdemu_134b(struct bregs *regs)
         disk_ret(regs, DISK_RET_EPARAM);
         return;
     }
-    // El Torito 1.0 section 6.2: DL selects the emulated drive or 7Fh
-    // for all drives. Preserve the status interface for no-emulation boots.
-    if (GET_LOW(CDEmu.media) && regs->dl != 0x7f
-        && regs->dl != GET_LOW(CDEmu.emulated_drive)) {
+    // El Torito 1.0 section 6.2: DL selects the recorded boot drive or
+    // 7Fh for all drives. Media zero is valid only for an active optical
+    // boot record, not an uninitialized/terminated packet.
+    u8 drive = GET_LOW(CDEmu.emulated_drive);
+    if (drive == 0xff || (regs->dl != 0x7f && regs->dl != drive)) {
+        // Darwin boot-122 also inspects this byte when CF is set.
+        // Do not let a zero-filled caller buffer identify floppy A: as CD.
+        struct eltorito_s *param_far = (void*)(regs->si+0);
+        SET_FARVAR(regs->ds, param_far->emulated_drive, 0xff);
         disk_ret(regs, DISK_RET_EPARAM);
         return;
     }
@@ -1339,13 +1345,13 @@ handle_13(struct bregs *regs)
     u8 extdrive = regs->dl;
 
     reset_floppy_for_fixed_disk(regs);
+    if (CONFIG_CDROM_BOOT && regs->ah == 0x4b) {
+        cdemu_134b(regs);
+        return;
+    }
     if (CONFIG_CDROM_EMU) {
         if (regs->ah == 0x4a) {
             cdemu_134a(regs);
-            return;
-        }
-        if (regs->ah == 0x4b) {
-            cdemu_134b(regs);
             return;
         }
         if (regs->ah == 0x4c) {

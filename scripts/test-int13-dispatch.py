@@ -28,6 +28,7 @@ typedef uint16_t u16;
 #define GET_FLATPTR(x) (x)
 #define SET_BDA(x,v) (x=(v))
 #define CONFIG_CDROM_EMU 1
+#define CONFIG_CDROM_BOOT 1
 #define GET_LOW(x) (x)
 #define GET_GLOBAL(x) (x)
 #define VISIBLE16

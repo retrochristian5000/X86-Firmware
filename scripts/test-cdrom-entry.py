@@ -8,7 +8,7 @@ import tempfile
 
 source = (Path(__file__).resolve().parents[1] / "src/boot.c").read_text()
 entry = source[source.index("static void\ncall_boot_entry("):
-               source.index("// Boot from a disk")]
+               source.index("// Recover an MBR read")]
 helper = source[source.index("// Measure and enter a CD boot image"):
                 source.index("// Load the default CD image.")]
 normal = source[source.index("static void\nboot_cdrom("):

@@ -14,7 +14,7 @@ packet = header[header.index("struct eltorito_command_s {"):
 helper = disk[disk.index("// Common El Torito transfer checks"):
               disk.index("// Select the physical ATAPI")]
 handler = helper + disk[disk.index("// El Torito 4Dh returns optical blocks"):
-               disk.index("// INT 13h Fixed Disk Services Entry Point")]
+               disk.index("// IBM PC/PS2 BIOS Interface, pp. 2-49")]
 handler = handler.replace("(void*)(regs->si+0)", "(void*)(uintptr_t)regs->si")
 handler = handler.replace("(u32)SEGOFF_TO_FLATPTR", "(uintptr_t)SEGOFF_TO_FLATPTR")
 handler = handler.replace("(u32)bounce", "(uintptr_t)bounce")
