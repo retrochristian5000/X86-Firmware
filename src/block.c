@@ -357,11 +357,11 @@ fill_generic_edd(struct segoff_s edd, struct drive_s *drive_fl
     if (!legacy_buffer_fits(edd.offset, sizeof(param_far->size)))
         return DISK_RET_EPARAM;
     u16 size = GET_FARVAR(seg, param_far->size);
-    u16 t13 = size == 74;
+    u16 t13 = size >= 74;
 
     // Validate the bytes actually returned before writing anything.
     u16 used = 26;
-    if (size >= 30 && dpte_so) {
+    if (size >= 30) {
         used = 30;
         if (size >= 66 && bus_iface)
             used = t13 ? 74 : 66;
@@ -403,13 +403,17 @@ fill_generic_edd(struct segoff_s edd, struct drive_s *drive_fl
     SET_FARVAR(seg, param_far->sector_count, lba);
     SET_FARVAR(seg, param_far->blksize, blksize);
 
-    if (size < 30 || !dpte_so)
+    if (size < 30)
         return DISK_RET_SUCCESS;
 
     // EDD 2.x
 
     SET_FARVAR(seg, param_far->size, 30);
-    SET_FARVAR(seg, param_far->dpte.segoff, dpte_so);
+    // LILO reserves a 30-byte EDD result for each disk.  EDD3 Table 13
+    // requires returning that full prefix when it fits, even when a
+    // non-ATA device cannot supply a direct-access DPTE.  Do not leave a
+    // previous disk's pointer in the caller's reused buffer.
+    SET_FARVAR(seg, param_far->dpte.segoff, dpte_so ? dpte_so : 0xffffffff);
 
     if (size < 66 || !bus_iface)
         return DISK_RET_SUCCESS;

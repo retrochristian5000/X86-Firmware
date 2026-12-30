@@ -211,8 +211,10 @@ jobs:
       - name: Verify INT 13h drive dispatch and EDD handshake
         run: python3 scripts/test-int13-dispatch.py
 
-      - name: Verify LILO-style CHS reads and media boundaries
-        run: python3 scripts/test-lilo-chs.py
+      - name: Verify LILO-style CHS reads and EDD parameter buffers
+        run: |
+          python3 scripts/test-lilo-chs.py
+          python3 scripts/test-lilo-edd-parameters.py
 
       - name: Verify host BIOS geometry handoff for legacy loaders
         run: python3 scripts/test-host-bios-geometry.py
@@ -446,7 +448,9 @@ jobs:
         run: python3 scripts/test-ahci-dead-controller.py --bios out/bios.bin
 
       - name: Verify matching LILO-style CHS and EDD sector contents
-        run: python3 scripts/test-lilo-sector-read.py --bios out/bios.bin
+        run: |
+          python3 scripts/test-lilo-sector-read.py --bios out/bios.bin
+          python3 scripts/test-lilo-edd-device.py --bios out/bios.bin
 
       - name: Verify LILO-style partition chainloading and drive swapping
         run: python3 scripts/test-lilo-chain.py --bios out/bios.bin
