@@ -104,6 +104,22 @@ cat > "$scratch/bin/mformat" <<'SCRIPT'
 #!/usr/bin/env bash
 set -euo pipefail
 printf 'mformat %s\n' "$*" >> "$WHP_ISO_TEST_MTOOLS_LOG"
+if [[ " $* " == *" -F "* ]]; then
+    python3 - "$2" <<'PYFAT'
+import pathlib
+import struct
+import sys
+p = pathlib.Path(sys.argv[1])
+boot = bytearray(512)
+struct.pack_into("<H", boot, 11, 512)
+struct.pack_into("<III", boot, 28, 2048, p.stat().st_size // 512, 1024)
+boot[510:] = b"\x55\xaa"
+if __import__("os").environ.get("WHP_TEST_BAD_USB") == "1":
+    boot[510:] = b"\0\0"
+with p.open("r+b") as f:
+    f.write(boot)
+PYFAT
+fi
 SCRIPT
 
 cat > "$scratch/bin/mmd" <<'SCRIPT'
@@ -246,6 +262,66 @@ fi
 grep -Fq 'hybrid ISO:' "$scratch/bad.log"
 cmp "$scratch/prior.iso" "$scratch/build/whp-seabios-hybrid.iso"
 
+# USB-only uses no xorriso and contains a real protective MBR and
+# redundant GPT wrapping the same complete ESP populated above.
+if [[ -n "${WHP_ISO_BUILDER:-}" ]]; then
+    usb_command=(bash "$WHP_ISO_BUILDER" --usb)
+    both_command=(bash "$WHP_ISO_BUILDER" --both)
+else
+    usb_command=("$root/build.sh" grub-usb)
+    both_command=("$root/build.sh" grub-media)
+fi
+usb="$scratch/build/whp-seabios-usb.img"
+iso="$scratch/build/whp-seabios-hybrid.iso"
+rm -f "$scratch/xorriso.log"
+run_iso "${usb_command[@]}" "$scratch/tools.env" "$scratch/seabios-grub.elf" "$usb"
+test ! -e "$scratch/xorriso.log"
+python3 - "$usb" <<'PYGPT'
+import pathlib, struct, sys, uuid, zlib
+p = pathlib.Path(sys.argv[1])
+blocks = p.stat().st_size // 512
+assert blocks == 135168
+with p.open("rb") as f:
+    def lba(n, count=1):
+        f.seek(n * 512)
+        return f.read(count * 512)
+    mbr = lba(0)
+    assert mbr[450] == 0xee and mbr[510:] == b"\x55\xaa"
+    assert struct.unpack_from("<II", mbr, 454) == (1, blocks - 1)
+    primary, backup = lba(1), lba(blocks - 1)
+    for h, cur, alt, entries in ((primary, 1, blocks-1, 2),
+                                  (backup, blocks-1, 1, blocks-33)):
+        assert h[:8] == b"EFI PART"
+        assert struct.unpack_from("<QQ", h, 24) == (cur, alt)
+        assert struct.unpack_from("<QII", h, 72) == (entries, 128, 128)
+        assert zlib.crc32(h[:16] + bytes(4) + h[20:92]) == struct.unpack_from("<I", h, 16)[0]
+        table = lba(entries, 32)
+        assert zlib.crc32(table) == struct.unpack_from("<I", h, 88)[0]
+        assert table[:16] == uuid.UUID("c12a7328-f81f-11d2-ba4b-00a0c93ec93b").bytes_le
+        assert struct.unpack_from("<QQ", table, 32) == (2048, 133119)
+    assert lba(2, 32) == lba(blocks - 33, 32)
+    assert lba(2048)[510:] == b"\x55\xaa"
+    assert struct.unpack_from("<I", lba(2048), 28)[0] == 2048
+PYGPT
+cmp "$scratch/seabios-grub.elf" "$fat/boot/seabios/seabios-grub.elf"
+cp "$usb" "$scratch/prior.img"
+if WHP_TEST_BAD_USB=1 run_iso "${usb_command[@]}" "$scratch/tools.env" \
+    "$scratch/seabios-grub.elf" "$usb" >"$scratch/bad-usb.log" 2>&1; then
+    echo "accepted a corrupt FAT32 ESP" >&2; exit 1
+fi
+cmp "$usb" "$scratch/prior.img"
+ln -s "$scratch/prior.img" "$scratch/link.img"
+if run_iso "${usb_command[@]}" "$scratch/tools.env" "$scratch/seabios-grub.elf" \
+    "$scratch/link.img" >"$scratch/unsafe.log" 2>&1; then
+    echo "accepted a symlink destination" >&2; exit 1
+fi
+before=$(wc -l < "$scratch/mkimage.log")
+run_iso "${both_command[@]}" "$scratch/tools.env" "$scratch/seabios-grub.elf" "$iso" "$usb"
+after=$(wc -l < "$scratch/mkimage.log")
+test "$((after-before))" -eq 2
+cp -R "$fat" "$scratch/usb-expected"
+echo "USB-only and shared dual-media packaging verified"
+
 # A standalone payload and its VGA ROM can live side by side.
 cp "$seabios_build_root/seabios-grub/vgabios.bin" "$scratch/vgabios.bin"
 sed '/^SEABIOS_BUILD_ROOT=/d' "$scratch/tools.env" > "$scratch/tools.standalone.env"
@@ -256,7 +332,7 @@ cmp "$scratch/vgabios.bin" "$fat/boot/seabios/seabios-grub-vgabios.bin"
 # Select the menu option in a separate Kconfig, and use only the normal
 # launcher. Build real firmware but mock EFI/media tools as above.
 if [[ ${WHP_ISO_TEST_AUTO_BUILD:-0} == 1 ]]; then
-    printf 'CONFIG_QEMU=y\nCONFIG_GRUB_HYBRID_ISO=y\n' > "$scratch/menu.config"
+    printf 'CONFIG_QEMU=y\nCONFIG_GRUB_HYBRID_ISO=y\nCONFIG_GRUB_USB_DISK=y\n' > "$scratch/menu.config"
     "$root/build.sh" olddefconfig "KCONFIG_CONFIG=$scratch/menu.config" "OUT=$scratch/menu-out/"
     grep -Fxq CONFIG_GRUB_HYBRID_ISO=y "$scratch/menu.config"
     cp "$scratch/menu.config" "$scratch/menu.saved"
@@ -266,6 +342,7 @@ if [[ ${WHP_ISO_TEST_AUTO_BUILD:-0} == 1 ]]; then
         build "KCONFIG_CONFIG=$scratch/menu.config" "OUT=$scratch/menu-out/" -j2
     cmp "$scratch/menu.saved" "$scratch/menu.config"
     test -s "$scratch/menu-out/whp-seabios-hybrid.iso"
+    test -s "$scratch/menu-out/whp-seabios-usb.img"
     test -s "$scratch/menu-out/grub-payload/bios.bin.elf"
     test ! -e "$scratch/menu-out/bios.bin"
     cmp "$scratch/menu-out/grub-payload/vgabios.bin" "$fat/boot/seabios/seabios-grub-vgabios.bin"
@@ -288,7 +365,15 @@ if [[ ${WHP_ISO_TEST_REAL_TOOLS:-0} == 1 ]]; then
         printf 'MMD=%q\n' "$real_mmd"
         printf 'MCOPY=%q\n' "$real_mcopy"
     } >> "$scratch/tools.env"
-    run_iso
+    run_iso "${both_command[@]}" "$scratch/tools.env" "$scratch/seabios-grub.elf" "$iso" "$usb"
+    # Read files directly from the independently partitioned USB image.
+    for relative in EFI/BOOT/BOOTIA32.EFI EFI/BOOT/BOOTX64.EFI \
+        boot/grub/grub.cfg boot/seabios/seabios-grub.elf \
+        boot/seabios/seabios-grub-vgabios.bin "boot/seabios/$marker"; do
+        "$real_mcopy" -i "$usb@@1048576" "::/$relative" "$scratch/usb-readback"
+        cmp "$scratch/usb-readback" "$scratch/usb-expected/$relative"
+        rm "$scratch/usb-readback"
+    done
     "$real_xorriso" -indev "$scratch/build/whp-seabios-hybrid.iso" \
         -report_el_torito plain -report_system_area plain
     if [[ ${WHP_ISO_TEST_AUTO_BUILD:-0} == 1 ]]; then

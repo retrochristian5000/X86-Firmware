@@ -43,7 +43,7 @@ jobs:
           python3 scripts/test-multiboot-video.py
           python3 scripts/test-multiboot-keyboard.py
           python3 scripts/test-usb-legacy-handoff.py
-      - name: Verify mock handoffs and real FAT/ISO media generation
+      - name: Verify mock handoffs and real FAT/ISO/USB media generation
         run: WHP_ISO_TEST_AUTO_BUILD=1 WHP_ISO_TEST_REAL_TOOLS=1 bash scripts/test-grub-iso.bash
 
   grub-source-efi:
@@ -71,13 +71,17 @@ jobs:
           WHP_TEST_ELF_CC=/usr/bin/clang bash toolchains/grub/tests/whp_efi_cross_target_test.sh
           WHP_TEST_ELF_CC=/usr/bin/clang bash toolchains/grub/tests/whp_relocatable_link_test.sh
           WHP_TEST_ELF_CC=/usr/bin/gcc bash toolchains/grub/tests/whp_relocatable_link_test.sh
-      - name: Build ISO through the normal menu-selected launcher
+      - name: Build ISO and USB through the normal menu-selected launcher
         run: |
-          printf 'CONFIG_QEMU=y\nCONFIG_GRUB_HYBRID_ISO=y\n' > .config-grub-ci
+          printf 'CONFIG_QEMU=y\nCONFIG_GRUB_HYBRID_ISO=y\nCONFIG_GRUB_USB_DISK=y\n' > .config-grub-ci
           ./build.sh olddefconfig KCONFIG_CONFIG=.config-grub-ci OUT=out-grub-ci/
           grep -Fxq CONFIG_GRUB_HYBRID_ISO=y .config-grub-ci
+          grep -Fxq CONFIG_GRUB_USB_DISK=y .config-grub-ci
           ./build.sh KCONFIG_CONFIG=.config-grub-ci OUT=out-grub-ci/ -j2
           test -s out-grub-ci/whp-seabios-hybrid.iso
+          test -s out-grub-ci/whp-seabios-usb.img
+          mcopy -i out-grub-ci/whp-seabios-usb.img@@1048576 ::/boot/seabios/seabios-grub.elf usb-payload.elf
+          cmp usb-payload.elf out-grub-ci/grub-payload/bios.bin.elf
           test -s out-grub-ci/grub-tools/tools.env
           grep -Fxq "GRUB_SOURCE_REVISION=$(git rev-parse HEAD:toolchains/grub)" out-grub-ci/grub-tools/tools.env
           xorriso -indev out-grub-ci/whp-seabios-hybrid.iso -report_el_torito plain -report_system_area plain

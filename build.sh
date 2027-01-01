@@ -10,7 +10,7 @@ die() {
 
 usage() {
     cat <<'USAGE'
-Usage: ./build.sh [build|menuconfig|menuconfig-diagnose|configure-build|olddefconfig|grub-payload|grub-tools|host-bash|host-llvm|cross-gcc|grub-iso|update|help] [make options or VAR=value ...]
+Usage: ./build.sh [build|menuconfig|menuconfig-diagnose|configure-build|olddefconfig|grub-payload|grub-tools|host-bash|host-llvm|cross-gcc|grub-iso|grub-usb|grub-media|update|help] [make options or VAR=value ...]
   build            Build the configured x86 firmware (default).
   menuconfig       Open the native host configuration menu only.
   menuconfig-diagnose  Report terminal/curses capabilities without reading or saving configuration.
@@ -22,6 +22,8 @@ Usage: ./build.sh [build|menuconfig|menuconfig-diagnose|configure-build|olddefco
   cross-gcc        Build pinned freestanding C cross-GCC: OUTPUT_DIRECTORY TARGET.
   grub-tools       Build pinned IA32 and x86-64 GRUB EFI tools into OUTPUT_DIRECTORY.
   grub-iso         Assemble a dual-UEFI ISO from TOOL_CONFIG PAYLOAD OUTPUT_ISO.
+  grub-usb         Assemble a raw GPT USB disk from TOOL_CONFIG PAYLOAD OUTPUT_IMG.
+  grub-media       Assemble both from TOOL_CONFIG PAYLOAD OUTPUT_ISO OUTPUT_IMG.
   update           Fast-forward the standalone checkout without building.
   help             Show this help without needing any build tools.
 
@@ -33,6 +35,7 @@ Examples:
   ./build.sh grub-payload
   ./build.sh grub-tools out/grub-tools
   ./build.sh grub-iso tools.env out/grub-payload/bios.bin.elf out/hybrid.iso
+  ./build.sh grub-usb tools.env out/grub-payload/bios.bin.elf out/usb.img
 
 MAKE may name a GNU Make executable. HOSTCC and HOST_CURSES_* select host
 tools. CROSS_PREFIX selects firmware tools; on non-x86-ELF hosts the
@@ -53,7 +56,7 @@ USAGE
 
 mode=build
 case "${1-}" in
-    build|menuconfig|menuconfig-diagnose|configure-build|olddefconfig|grub-payload|grub-tools|host-bash|host-llvm|cross-gcc|grub-iso|update) mode=$1; shift ;;
+    build|menuconfig|menuconfig-diagnose|configure-build|olddefconfig|grub-payload|grub-tools|host-bash|host-llvm|cross-gcc|grub-iso|grub-usb|grub-media|update) mode=$1; shift ;;
     help|-h|--help) usage; exit 0 ;;
     ''|-*|*=*) ;;
     *) die "unknown action '$1' (see ./build.sh help)" ;;
@@ -209,13 +212,18 @@ refresh_gitlinks
 auto_pull "$@"
 [ "$mode" != update ] || exit 0
 
-# ISO assembly is independent of Make, compiler, and QEMU sources.
-if [ "$mode" = grub-iso ]; then
-    [ "$#" -eq 3 ] || die "grub-iso needs TOOL_CONFIG PAYLOAD OUTPUT_ISO"
-    # ISO assembly does not bootstrap a toolchain. Use an already-selected
-    # Bash if present, otherwise capability-check the independent seed.
-    exec "$root/seeds/bash.sh" "$root/scripts/build-seabios-hybrid-iso.bash" "$@"
-fi
+# Media assembly is independent of Make, compiler, and QEMU sources.
+case "$mode" in
+    grub-iso)
+        [ "$#" -eq 3 ] || die "grub-iso needs TOOL_CONFIG PAYLOAD OUTPUT_ISO"
+        exec "$root/seeds/bash.sh" "$root/scripts/build-seabios-hybrid-iso.bash" "$@" ;;
+    grub-usb)
+        [ "$#" -eq 3 ] || die "grub-usb needs TOOL_CONFIG PAYLOAD OUTPUT_IMG"
+        exec "$root/seeds/bash.sh" "$root/scripts/build-seabios-hybrid-iso.bash" --usb "$@" ;;
+    grub-media)
+        [ "$#" -eq 4 ] || die "grub-media needs TOOL_CONFIG PAYLOAD OUTPUT_ISO OUTPUT_IMG"
+        exec "$root/seeds/bash.sh" "$root/scripts/build-seabios-hybrid-iso.bash" --both "$@" ;;
+esac
 
 is_gnu_make() {
     command -v "$1" >/dev/null 2>&1 || return 1
@@ -368,8 +376,13 @@ complete_prefix() {
 
 # The saved Kconfig option is an independent launcher output choice.
 # Do not compile an unrelated standard ROM first, or rewrite its .config.
-if [ "$mode" != grub-payload ] && [ -f "$selected_config" ] &&
-    grep -qx 'CONFIG_GRUB_HYBRID_ISO=y' "$selected_config"; then
+want_iso=0
+want_usb=0
+if [ "$mode" != grub-payload ] && [ -f "$selected_config" ]; then
+    if grep -qx 'CONFIG_GRUB_HYBRID_ISO=y' "$selected_config"; then want_iso=1; fi
+    if grep -qx 'CONFIG_GRUB_USB_DISK=y' "$selected_config"; then want_usb=1; fi
+fi
+if [ "$want_iso" = 1 ] || [ "$want_usb" = 1 ]; then
     grub_config=${GRUB_ISO_TOOL_CONFIG-}
     if [ "${GRUB_ISO_TOOL_CONFIG+x}" = x ]; then
         [ -f "$grub_config" ] ||
@@ -377,13 +390,17 @@ if [ "$mode" != grub-payload ] && [ -f "$selected_config" ] &&
     fi
     grub_out="${out}grub-payload/"
     iso=${GRUB_ISO_OUTPUT-${out}whp-seabios-hybrid.iso}
-    [ -n "$iso" ] || die "GRUB_ISO_OUTPUT must name an ISO file"
+    usb=${GRUB_USB_OUTPUT-${out}whp-seabios-usb.img}
+    [ "$want_iso" = 0 ] || [ -n "$iso" ] || die "GRUB_ISO_OUTPUT must name an ISO file"
+    [ "$want_usb" = 0 ] || [ -n "$usb" ] || die "GRUB_USB_OUTPUT must name a USB image file"
     for arg do
         shift
         case "$arg" in
             OUT=*|KCONFIG_CONFIG=*) ;; # dedicate the payload configuration
             -n|--just-print|--dry-run|--recon)
-                printf '%s\n' "SeaBIOS: would build GRUB payload $grub_out and ISO $iso"
+                printf '%s\n' "SeaBIOS: would build GRUB payload $grub_out"
+                if [ "$want_iso" = 1 ]; then printf '%s\n' "ISO $iso"; fi
+                if [ "$want_usb" = 1 ]; then printf '%s\n' "USB image $usb"; fi
                 exit 0 ;;
             *) set -- "$@" "$arg" ;;
         esac
@@ -431,8 +448,15 @@ if [ "$mode" != grub-payload ] && [ -f "$selected_config" ] &&
     )
     # Always package the matching VGA ROM from this build, even if a
     # reusable tools.env contains an older managed QEMU build path.
+    if [ "$want_iso" = 1 ] && [ "$want_usb" = 1 ]; then
+        set -- grub-media "$grub_config" "${grub_out}bios.bin.elf" "$iso" "$usb"
+    elif [ "$want_usb" = 1 ]; then
+        set -- grub-usb "$grub_config" "${grub_out}bios.bin.elf" "$usb"
+    else
+        set -- grub-iso "$grub_config" "${grub_out}bios.bin.elf" "$iso"
+    fi
     SEABIOS_VGABIOS="${grub_out}vgabios.bin" SEABIOS_AUTO_PULL=0 \
-        "$root/build.sh" grub-iso "$grub_config" "${grub_out}bios.bin.elf" "$iso"
+        "$root/build.sh" "$@"
     exit 0
 fi
 

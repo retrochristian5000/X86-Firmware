@@ -38,6 +38,16 @@ endchoice
             not the runtime firmware. GRUB EFI tools and ISO/FAT tools
             must already be installed; tools.env is optional.
 
+    config GRUB_USB_DISK
+        bool "Build GRUB boot handoff USB disk (IA32 + x86-64 UEFI)"
+        default n
+        help
+            When selected, ./build.sh produces a raw GPT disk image
+            with a FAT32 EFI System Partition, both EFI boot applications,
+            and the SeaBIOS Multiboot payload and VGA ROM. Select alongside
+            the ISO to build both using the same payload and GRUB tools.
+            The image is a regular file; this never writes a physical disk.
+
     config QEMU_HARDWARE
         bool "Support hardware found on emulators (QEMU/Xen/KVM/Bochs)" if !QEMU
         default n

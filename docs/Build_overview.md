@@ -448,3 +448,32 @@ native seed, and `HOST_LLVM_JOBS` bounds source compilation. The host
 build validates native C and C++ execution and, on macOS, the exact
 Mach-O subtype/architecture of both the compiler and its default
 outputs. No ARM64e-to-ARM64 fallback is performed.
+
+### Dedicated USB boot disk image
+
+In `./build.sh menuconfig`, enable **Build GRUB boot handoff USB disk
+(IA32 + x86-64 UEFI)**, then run `./build.sh`. The default artifact is
+`out/whp-seabios-usb.img` (override with `GRUB_USB_OUTPUT`). You can
+enable the hybrid ISO at the same time; both use one dedicated payload
+build and the same two GRUB EFI executables. The USB-only path needs
+mtools and Python but does not require xorriso.
+
+To package an existing payload and matching VGA ROM:
+
+    ./build.sh grub-usb tools.env out/grub-payload/bios.bin.elf out/usb.img
+    ./build.sh grub-media tools.env out/grub-payload/bios.bin.elf out/hybrid.iso out/usb.img
+
+The raw image has a protective MBR, primary and backup GPT headers and
+entry arrays, and a 64 MiB FAT32 EFI System Partition at 1 MiB. It
+contains both `EFI/BOOT/BOOTIA32.EFI` and `EFI/BOOT/BOOTX64.EFI`, the
+matching SeaBIOS ELF/VGA ROM, configuration and content marker. The
+partition and GPT checksums are verified before publishing. This is a
+512-byte-sector x86 UEFI disk image, not a legacy BIOS/MBR bootloader,
+an Apple Silicon boot disk, or a Secure Boot-signed application.
+The builder writes regular image files only, never an actual USB device.
+Test the image as a removable disk in an x86 UEFI VM before writing it to
+physical media. Physical boot and compatibility remain hardware-dependent.
+
+References: UEFI GPT disk layout and removable boot selection:
+https://uefi.org/specs/UEFI/2.11/05_GUID_Partition_Table_Format.html
+https://uefi.org/specs/UEFI/2.10_A/03_Boot_Manager.html

@@ -1,14 +1,49 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if (( $# != 3 )); then
-    printf 'usage: %s TOOL_CONFIG SEABIOS_GRUB_ELF OUTPUT_ISO\n' "$0" >&2
+mode=iso
+case "${1:-}" in
+    --usb) mode=usb; shift ;;
+    --both) mode=both; shift ;;
+esac
+if [[ "$mode" == both && $# != 4 || "$mode" != both && $# != 3 ]]; then
+    printf 'usage: %s [--usb|--both] TOOL_CONFIG SEABIOS_GRUB_ELF OUTPUT [USB_IMG]\n' "$0" >&2
     exit 2
 fi
 
 tool_config="$1"
 payload="$2"
-output="$3"
+output=
+usb_output=
+case "$mode" in
+    iso) output="$3" ;;
+    usb) usb_output="$3" ;;
+    both) output="$3"; usb_output="$4" ;;
+esac
+if [[ ( "$mode" != usb && -z "$output" ) ||
+      ( "$mode" != iso && -z "$usb_output" ) ]]; then
+    printf 'error: empty boot image destination\n' >&2
+    exit 2
+fi
+
+# Never write an actual device, follow an output symlink or replace an input.
+for destination in "$output" "$usb_output"; do
+    [[ -z "$destination" ]] && continue
+    if [[ -L "$destination" || ( -e "$destination" && ! -f "$destination" ) ||
+          "$destination" -ef "$payload" || "$destination" -ef "$tool_config" ]]; then
+        printf 'error: unsafe boot image destination: %s\n' "$destination" >&2
+        exit 1
+    fi
+done
+if [[ -n "$output" && -n "$usb_output" ]]; then
+    "${PYTHON:-python3}" - "$output" "$usb_output" <<'PYPATH'
+import pathlib
+import sys
+a, b = map(pathlib.Path, sys.argv[1:])
+if a.resolve() == b.resolve() or (a.exists() and b.exists() and a.samefile(b)):
+    raise SystemExit("ISO and USB destinations must be different files")
+PYPATH
+fi
 
 [[ -f "$tool_config" ]] || {
     printf 'error: hybrid ISO tool configuration is missing: %s\n' "$tool_config" >&2
@@ -81,7 +116,7 @@ require_tool()
 
 require_tool GRUB_I386_MKIMAGE "$GRUB_I386_MKIMAGE"
 require_tool GRUB_X86_64_MKIMAGE "$GRUB_X86_64_MKIMAGE"
-require_tool XORRISO "$XORRISO"
+if [[ "$mode" != usb ]]; then require_tool XORRISO "$XORRISO"; fi
 require_tool MFORMAT "$MFORMAT"
 require_tool MMD "$MMD"
 require_tool MCOPY "$MCOPY"
@@ -300,7 +335,8 @@ fi
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/whp-seabios-iso.XXXXXX")"
 output_work=
-trap 'rm -rf "$work"; if [[ -n "$output_work" ]]; then rm -rf "$output_work"; fi' EXIT
+usb_work=
+trap 'rm -rf "$work"; if [[ -n "$output_work" ]]; then rm -rf "$output_work"; fi; if [[ -n "$usb_work" ]]; then rm -rf "$usb_work"; fi' EXIT
 
 iso_root="$work/iso"
 esp="$iso_root/EFI/efiboot.img"
@@ -309,7 +345,13 @@ grub_dir="$iso_root/boot/grub"
 seabios_dir="$iso_root/boot/seabios"
 early_cfg="$work/early.cfg"
 
-mkdir -p "$efi_dir" "$grub_dir" "$seabios_dir" "$(dirname "$output")"
+mkdir -p "$efi_dir" "$grub_dir" "$seabios_dir"
+[[ -z "$output" ]] || mkdir -p "$(dirname "$output")"
+[[ -z "$usb_output" ]] || mkdir -p "$(dirname "$usb_output")"
+for destination in "$output" "$usb_output"; do
+    [[ -z "$destination" || ! "$destination" -ef "$vgabios" ]] || {
+        printf 'error: output aliases the VGA input\n' >&2; exit 1; }
+done
 cp "$payload" "$seabios_dir/seabios-grub.elf"
 cp "$vgabios" "$seabios_dir/seabios-grub-vgabios.bin"
 
@@ -392,6 +434,7 @@ build_efi "$GRUB_X86_64_MKIMAGE" x86_64-efi "$efi_dir/BOOTX64.EFI" \
 verify_efi_image "$efi_dir/BOOTIA32.EFI" 0x014c 0x010b BOOTIA32.EFI
 verify_efi_image "$efi_dir/BOOTX64.EFI" 0x8664 0x020b BOOTX64.EFI
 
+if [[ "$mode" != usb ]]; then
 "${PYTHON:-python3}" - "$esp" "$efi_dir/BOOTIA32.EFI" \
     "$efi_dir/BOOTX64.EFI" "$grub_dir/grub.cfg" \
     "$seabios_dir/seabios-grub.elf" "$seabios_dir/seabios-grub-vgabios.bin" \
@@ -410,32 +453,32 @@ with path.open('wb') as stream:
 PY
 
 "$MFORMAT" -i "$esp" -v WHPSEABIOS ::
-"$MMD" -i "$esp" ::/EFI
-"$MMD" -i "$esp" ::/EFI/BOOT
-# USB firmware may expose the FAT partition but not the optical filesystem.
-# Both boot paths need the complete handoff, not only the EFI applications.
-"$MMD" -i "$esp" ::/boot
-"$MMD" -i "$esp" ::/boot/grub
-"$MMD" -i "$esp" ::/boot/seabios
+fi
 
-copy_to_esp()
+populate_esp()
 {
-    local relative="$1"
-    "$MCOPY" -i "$esp" "$iso_root/$relative" "::/$relative"
-    "$MCOPY" -i "$esp" "::/$relative" "$work/readback"
-    cmp "$iso_root/$relative" "$work/readback" || {
-        printf 'error: incomplete EFI partition file: %s\n' "$relative" >&2
-        return 1
-    }
-    rm -f "$work/readback"
+    local esp="$1"
+    "$MMD" -i "$esp" ::/EFI
+    "$MMD" -i "$esp" ::/EFI/BOOT
+    "$MMD" -i "$esp" ::/boot
+    "$MMD" -i "$esp" ::/boot/grub
+    "$MMD" -i "$esp" ::/boot/seabios
+    local relative
+    for relative in EFI/BOOT/BOOTIA32.EFI EFI/BOOT/BOOTX64.EFI \
+        boot/grub/grub.cfg boot/seabios/seabios-grub.elf \
+        boot/seabios/seabios-grub-vgabios.bin "boot/seabios/$marker"; do
+        "$MCOPY" -i "$esp" "$iso_root/$relative" "::/$relative"
+        "$MCOPY" -i "$esp" "::/$relative" "$work/readback"
+        cmp "$iso_root/$relative" "$work/readback" || {
+            printf 'error: incomplete EFI partition file: %s\n' "$relative" >&2
+            return 1
+        }
+        rm -f "$work/readback"
+    done
 }
 
-for relative in EFI/BOOT/BOOTIA32.EFI EFI/BOOT/BOOTX64.EFI \
-    boot/grub/grub.cfg boot/seabios/seabios-grub.elf \
-    boot/seabios/seabios-grub-vgabios.bin "boot/seabios/$marker"; do
-    copy_to_esp "$relative"
-done
-
+if [[ "$mode" != usb ]]; then
+populate_esp "$esp"
 # Stage on the output filesystem so faults preserve the last valid image.
 output_work="$(mktemp -d "$(dirname "$output")/.whp-seabios-iso.XXXXXX")"
 staged="$output_work/hybrid.iso"
@@ -551,5 +594,48 @@ with iso_path.open("rb") as f:
 print("Verified El Torito and GPT EFI entries point at the complete FAT image")
 PYVERIFY
 
-mv -f "$staged" "$output"
-printf 'Hybrid x86 UEFI SeaBIOS ISO: %s\n' "$output"
+fi
+
+if [[ "$mode" != iso ]]; then
+    usb_esp="$work/usb-esp.img"
+    "${PYTHON:-python3}" - "$usb_esp" <<'PYUSB'
+import pathlib
+import sys
+with pathlib.Path(sys.argv[1]).open("xb") as out:
+    out.truncate(64 * 1024 * 1024)
+PYUSB
+    "$MFORMAT" -i "$usb_esp" -F -T 131072 -H 2048 -c 1 -v WHPSEABIOS ::
+    populate_esp "$usb_esp"
+    usb_work="$(mktemp -d "$(dirname "$usb_output")/.whp-seabios-usb.XXXXXX")"
+    usb_staged="$usb_work/usb.img"
+    "${PYTHON:-python3}" "$(dirname -- "${BASH_SOURCE[0]}")/build-grub-usb-gpt.py" \
+        "$usb_esp" "$usb_staged"
+fi
+
+# Both images have been validated before publishing either.
+publish_image()
+{
+    "${PYTHON:-python3}" - "$1" "$2" <<'PYPUBLISH'
+import os
+import pathlib
+import stat
+import sys
+source, destination = map(pathlib.Path, sys.argv[1:])
+try:
+    mode = destination.lstat().st_mode
+except FileNotFoundError:
+    pass
+else:
+    if not stat.S_ISREG(mode):
+        raise SystemExit("unsafe output destination: " + str(destination))
+os.replace(source, destination)
+PYPUBLISH
+}
+if [[ "$mode" != usb ]]; then
+    publish_image "$staged" "$output"
+    printf 'Hybrid x86 UEFI SeaBIOS ISO: %s\n' "$output"
+fi
+if [[ "$mode" != iso ]]; then
+    publish_image "$usb_staged" "$usb_output"
+    printf 'Raw x86 UEFI SeaBIOS USB disk image: %s\n' "$usb_output"
+fi
