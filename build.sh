@@ -166,9 +166,15 @@ auto_pull() {
         printf '%s\n' "SeaBIOS: no configured upstream; preserving current branch." >&2
         return 0
     fi
-    changes=$("$SEABIOS_GIT_SEED" status --porcelain --untracked-files=no --ignore-submodules=none) ||
+    # A nested checkout may already contain the commit the upstream parent
+    # is about to record. Treating that as a tracked parent edit creates a
+    # deadlock: the parent can never acquire the matching gitlink. Inspect
+    # parent files separately, but still protect every staged gitlink.
+    changes=$("$SEABIOS_GIT_SEED" status --porcelain --untracked-files=no --ignore-submodules=all) ||
         die "cannot inspect tracked Git changes"
-    if [ -n "$changes" ]; then
+    staged=$("$SEABIOS_GIT_SEED" diff --cached --name-only --ignore-submodules=none --) ||
+        die "cannot inspect staged Git changes"
+    if [ -n "$changes" ] || [ -n "$staged" ]; then
         printf '%s\n' "SeaBIOS: tracked local changes; skipping automatic update." >&2
         return 0
     fi

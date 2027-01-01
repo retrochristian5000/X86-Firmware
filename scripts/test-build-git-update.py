@@ -188,6 +188,40 @@ cat marker >> "$MAKE_LOG"
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.git(grub, "rev-parse", "HEAD"), second, result.stderr)
         self.assertFalse((self.checkout / "toolchains/sdcc/.git").exists())
+        # User has already fetched the newer GRUB revision before SeaBIOS
+        # pulls the commit recording that revision. The child must not
+        # make the otherwise clean parent look dirty forever.
+        (child / "source").write_text("third\n")
+        third = self.commit(child, "third")
+        self.git(grub, "fetch", "origin", "main")
+        self.git(grub, "checkout", "-q", "--detach", third)
+        self.git(self.source / "toolchains/grub", "fetch", "origin", "main")
+        self.git(self.source / "toolchains/grub", "checkout", "-q", "--detach", third)
+        parent_third = self.commit(self.source, "record already-fetched GRUB")
+        self.git(self.source, "push", "-q", "origin", "main")
+        result = self.run_launcher(None, "update")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.git(self.checkout, "rev-parse", "HEAD"), parent_third,
+                         result.stderr)
+        self.assertEqual(self.git(grub, "rev-parse", "HEAD"), third)
+        second = third
+        # A staged gitlink is a genuine parent edit and must still block
+        # the pull. A dirty child alone, however, is independently protected.
+        self.git(self.checkout, "update-index", "--cacheinfo",
+                 f"160000,{first},toolchains/grub")
+        parent_next = self.advance()
+        result = self.run_launcher(None, "update")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.git(self.checkout, "rev-parse", "HEAD"), parent_third)
+        self.assertEqual(self.git(self.checkout, "rev-parse", ":toolchains/grub"), first)
+        self.git(self.checkout, "update-index", "--cacheinfo",
+                 f"160000,{third},toolchains/grub")
+        (grub / "source").write_text("local while parent updates\n")
+        result = self.run_launcher(None, "update")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.git(self.checkout, "rev-parse", "HEAD"), parent_next)
+        self.assertEqual((grub / "source").read_text(), "local while parent updates\n")
+        self.git(grub, "restore", "source")
         # An unchanged parent still reconciles stale initialized checkouts.
         self.git(grub, "checkout", "-q", "--detach", first)
         result = self.run_launcher(None, "update")
