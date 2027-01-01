@@ -45,9 +45,16 @@ static bool color_enabled;
 
 static bool color_forbids(int capability)
 {
+#ifdef PDCURSES
+	/* PDCursesMod implements these terminfo calls as error stubs. Its VT
+	 * port owns color and video attributes; do not interpret stub data. */
+	(void)capability;
+	return false;
+#else
 	int ncv = tigetnum("ncv");
 
 	return ncv >= 0 && (ncv & capability);
+#endif
 }
 
 /* Curses supplies cell/terminal mappings, not physical fonts. Some terminals
@@ -55,6 +62,7 @@ static bool color_forbids(int capability)
  * emit an unmapped DEC graphics letter (for example q in place of a line).
  * The user can also request ASCII when the actual terminal font or remote
  * terminal disagrees with an otherwise valid terminfo description. */
+#ifndef PDCURSES
 static const char *terminal_string(const char *name)
 {
 	char *value = tigetstr(name);
@@ -74,9 +82,15 @@ static chtype terminal_glyph(const char *mapping, bool alternate,
 			return native;
 	return fallback;
 }
+#endif
 
 static void glyph_setup(void)
 {
+#ifdef PDCURSES
+	/* The VT port has its own ACS encoding, not DEC terminfo pairs.
+	 * Without a reliable terminal mapping use portable single cells. */
+#define GLYPH(field, name, code, fallback) glyphs.field = fallback
+#else
 	const char *mode = getenv("MENUCONFIG_GLYPHS");
 	const char *map = terminal_string("acsc");
 	bool alternate = terminal_string("smacs") && terminal_string("rmacs");
@@ -87,6 +101,7 @@ static void glyph_setup(void)
 
 #define GLYPH(field, name, code, fallback) \
 	glyphs.field = terminal_glyph(map, alternate, code, ACS_##name, fallback)
+#endif
 	GLYPH(ulcorner, ULCORNER, 'l', '+');
 	GLYPH(llcorner, LLCORNER, 'm', '+');
 	GLYPH(urcorner, URCORNER, 'k', '+');
@@ -217,6 +232,11 @@ int dialog_text_put(WINDOW *win, const char *s, size_t n, int skip, int cols)
 static void set_mono_theme(void)
 {
 	chtype supported = termattrs();
+#ifdef PDCURSES
+	/* The VT backend implements reverse video even though termattrs()
+	 * advertises only its optional extra attributes. Keep focus visible. */
+	supported |= A_REVERSE;
+#endif
 	chtype highlight = supported & A_REVERSE ? A_REVERSE :
 			    supported & A_STANDOUT ? A_STANDOUT :
 			    supported & A_BOLD ? A_BOLD : A_NORMAL;
@@ -547,7 +567,24 @@ int init_dialog(const char *backtitle)
 {
 	int height, width;
 
-	SCREEN *screen = newterm(NULL, stdout, stdin);
+	SCREEN *screen;
+
+#ifdef PDCURSES
+	PDC_VERSION version;
+	PDC_get_version(&version);
+	if (version.port != PDC_PORT_VT || version.csize != sizeof(chtype) ||
+	    version.bsize != sizeof(bool) ||
+#ifdef PDC_WIDE
+	    !(version.flags & PDC_VFLAG_WIDE)
+#else
+	    (version.flags & PDC_VFLAG_WIDE)
+#endif
+	    ) {
+		fputs("SeaBIOS menuconfig: use matched PDCursesMod VT headers and library.\n", stderr);
+		return -1;
+	}
+#endif
+	screen = newterm(NULL, stdout, stdin);
 
 	/* Unlike initscr(), newterm() lets the caller report missing terminfo. */
 	if (!screen)

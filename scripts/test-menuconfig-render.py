@@ -21,6 +21,7 @@ flags = dict(line.split(" := ", 1) for line in
              Path(sys.argv[1]).read_text().splitlines() if " := " in line)
 compiler = shlex.split(os.environ.get("HOSTCC", "cc"))
 compiler += shlex.split(os.environ.get("WHP_RENDER_CFLAGS", ""))
+pdcurses = bool(os.environ.get("WHP_TEST_PDCURSES"))
 
 with tempfile.TemporaryDirectory() as tmp:
     binary = Path(tmp) / "render"
@@ -49,7 +50,8 @@ with tempfile.TemporaryDirectory() as tmp:
         "whp-ncv|WHP incompatible color video attributes,\n"
         "    ncv#288, use=xterm-256color,\n"
     )
-    subprocess.run(["tic", "-o", str(database), str(source)], check=True)
+    if not pdcurses:
+        subprocess.run(["tic", "-o", str(database), str(source)], check=True)
     cases = [
         ("unknown-theme", "xterm-256color", "auto", "native"),
         ("mono", "xterm-256color", "auto", "native"),
@@ -79,6 +81,14 @@ with tempfile.TemporaryDirectory() as tmp:
         ("unknown-theme", "whp-tinypalette", "auto", "native", "C", "fallback"),
         ("unknown-theme", "whp-ncv", "auto", "ascii", "C", "no-bold"),
     ]
+    if pdcurses:
+        # PDCursesMod has no terminfo database. Exercise the common
+        # rendering contract, not ncurses-specific fake terminfo entries.
+        cases = [
+            (theme, "xterm-256color", "auto", "ascii", loc, "normal")
+            for theme in ("unknown-theme", "classic", "blackbg", "mono")
+            for loc in ("C", utf8)
+        ]
     for mode, terminal, glyph_mode, expected, loc, palette in cases:
         master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))

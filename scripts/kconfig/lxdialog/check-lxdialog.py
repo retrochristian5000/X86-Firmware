@@ -9,13 +9,25 @@ import subprocess
 import sys
 import tempfile
 
-PROBE = """#include CURSES_LOC
+PROBE = """#include <stdbool.h>
+#include CURSES_LOC
+#if defined(PDCURSES) && !defined(__PDCURSESMOD__)
+#error The terminal frontend needs the PDCursesMod VT port, not a GUI/console port
+#endif
 int main(void)
 {
+#ifdef PDCURSES
+    PDC_VERSION version;
+    PDC_get_version(&version);
+    if (version.port != PDC_PORT_VT || version.csize != sizeof(chtype))
+        return 1;
+#endif
     SCREEN *s = newterm(0, stdout, stdin);
     if (!s) return 1;
     set_term(s);
+#ifndef PDCURSES
     (void)tigetstr("acsc");
+#endif
     keypad(stdscr, TRUE);
     (void)wgetch(stdscr);
     endwin();

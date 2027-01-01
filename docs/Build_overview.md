@@ -69,6 +69,16 @@ make HOSTCC=clang HOST_CURSES_CFLAGS="-I$prefix/include -I$prefix/include/ncurse
      HOST_CURSES_LIBS="-L$prefix/lib -lncursesw" menuconfig
 ```
 
+As an independent reference, the optional PDCursesMod VT backend can
+be built from its source and selected with matching `HOST_CURSES_CFLAGS`
+and `HOST_CURSES_LIBS`. Original PDCurses targets graphics/console
+backends rather than a Unix terminal; the VT fork provides a terminal
+port. Its terminfo functions are stubs, so the menu uses portable ASCII
+graphics and does not ask those functions for color restrictions. The
+runtime checks the port, cell size and wide-character ABI before opening
+the screen. The default remains ncurses; no additional package or
+download is required for normal builds.
+
 The color palette is chosen from the active terminal description, not
 the OS. Menuconfig reuses identical foreground/background pairs and
 keeps borders, text and selections readable without depending on bold

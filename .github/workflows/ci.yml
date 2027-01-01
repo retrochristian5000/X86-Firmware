@@ -63,6 +63,35 @@ jobs:
           WHP_RENDER_CFLAGS="-O2 -fsanitize=undefined -fno-sanitize-recover=undefined" python3 scripts/test-menuconfig-render.py out-wide/scripts/kconfig/.whp-curses.mk
           python3 scripts/test-menuconfig-entry.py --interactive --launcher
 
+  menuconfig-pdcurses:
+    name: PDCursesMod VT reference (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: Bill-Gray/PDCursesMod
+          ref: 993542b44f5d3e5a13ddbd223880960aa755344e # v4.5.4
+          path: pdc-reference
+          persist-credentials: false
+      - name: Build a separate source-only VT curses reference
+        run: |
+          make -C pdc-reference/vt CC=cc WIDE=Y libpdcurses.a
+          export HOST_CURSES_CFLAGS="-I$PWD/pdc-reference -DPDC_WIDE"
+          export HOST_CURSES_LIBS="$PWD/pdc-reference/vt/libpdcurses.a"
+          export HOSTCC=cc WHP_TEST_PDCURSES=1
+          make CC=false PKG_CONFIG=false OUT=out-pdc/ KCONFIG_CONFIG=.config-pdc olddefconfig
+          make CC=false PKG_CONFIG=false OUT=out-pdc/ KCONFIG_CONFIG=.config-pdc menuconfig-build
+          python3 scripts/test-menuconfig-terminal.py out-pdc/scripts/kconfig/mconf .config-pdc
+          python3 scripts/test-menuconfig-render.py out-pdc/scripts/kconfig/.whp-curses.mk
+          WHP_RENDER_CFLAGS="-O2 -fsanitize=undefined -fno-sanitize-recover=undefined" python3 scripts/test-menuconfig-render.py out-pdc/scripts/kconfig/.whp-curses.mk
+          python3 scripts/test-menuconfig-entry.py --interactive --launcher
+
   darwin-legacy:
     runs-on: ubuntu-24.04
     timeout-minutes: 10

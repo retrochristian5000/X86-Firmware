@@ -70,8 +70,9 @@ assert rc == 0 and b"End of the configuration" in output, (rc, output[-2000:])
 # Conversely, an actual small terminal is not rescued by fake env geometry.
 rc, output = run_pty(10, 40, "xterm-256color", 80, 120)
 assert rc != 0 and b"display is too small" in output, (rc, output[-1000:])
-rc, output = run_pty(30, 100, "whp-nonexistent-terminal", 30, 100)
-assert rc != 0 and b"Unable to initialize terminal" in output, (rc, output[-1000:])
+if not os.environ.get("WHP_TEST_PDCURSES"):
+    rc, output = run_pty(30, 100, "whp-nonexistent-terminal", 30, 100)
+    assert rc != 0 and b"Unable to initialize terminal" in output, (rc, output[-1000:])
 r = subprocess.run([str(BINARY), str(ROOT / "src/Kconfig")],
                    cwd=ROOT, env=environment("xterm-256color", 30, 100),
                    stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
