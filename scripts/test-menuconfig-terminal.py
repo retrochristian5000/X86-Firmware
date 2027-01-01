@@ -6,10 +6,12 @@ import os
 from pathlib import Path
 import pty
 import select
+import signal
 import struct
 import subprocess
 import sys
 import termios
+import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -74,4 +76,73 @@ r = subprocess.run([str(BINARY), str(ROOT / "src/Kconfig")],
                    cwd=ROOT, env=environment("xterm-256color", 30, 100),
                    stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
 assert r.returncode != 0 and b"interactive terminal" in r.stderr
-print("SeaBIOS menuconfig: terminal geometry, carriage return, bad TERM and redirection passed")
+
+# The save dialog must cancel without destroying the active SCREEN.
+# External SIGINT is delivered while wgetch is blocked, not inside an
+# unsafe curses signal handler. Use a deliberately incomplete config.
+with tempfile.TemporaryDirectory() as tmp:
+    config = Path(tmp) / "unsaved.config"
+    config.write_text("")
+    env = dict(environment("xterm-256color", 30, 100),
+               KCONFIG_CONFIG=str(config))
+    master, slave = pty.openpty()
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
+    p = subprocess.Popen([str(BINARY), str(ROOT / "src/Kconfig")], cwd=ROOT,
+                         stdin=slave, stdout=slave, stderr=slave, env=env)
+    os.close(slave)
+
+    def until(marker):
+        data = bytearray()
+        deadline = time.monotonic() + 10
+        while marker not in data and time.monotonic() < deadline:
+            if not select.select([master], [], [], 0.1)[0]:
+                if p.poll() is not None:
+                    break
+                continue
+            try:
+                data.extend(os.read(master, 4096))
+            except OSError as exc:
+                if exc.errno != errno.EIO:
+                    raise
+                break
+        assert marker in data, (marker, bytes(data[-2500:]), p.poll())
+
+    try:
+        until(b"Arrow keys")
+        p.send_signal(signal.SIGINT)
+        until(b"Do you wish to save")
+        os.write(master, b"\x1b\x1b")
+        until(b"Arrow keys")
+        p.send_signal(signal.SIGINT)
+        until(b"Do you wish to save")
+        os.write(master, b"n")
+        assert p.wait(timeout=10) == 0
+        assert config.read_bytes() == b"", "cancel/discard wrote configuration"
+    finally:
+        if p.poll() is None:
+            p.kill()
+            p.wait()
+        os.close(master)
+
+    # Closing the terminal is an I/O failure, never an infinite ERR loop
+    # or an implicit save. Keep stderr readable after the PTY is gone.
+    master, slave = pty.openpty()
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
+    p = subprocess.Popen([str(BINARY), str(ROOT / "src/Kconfig")], cwd=ROOT,
+                         stdin=slave, stdout=slave, stderr=subprocess.PIPE, env=env)
+    os.close(slave)
+    try:
+        until(b"Arrow keys")
+        os.close(master)
+        master = -1
+        rc = p.wait(timeout=10)
+        error = p.stderr.read()
+        assert rc != 0 and b"Terminal disconnected" in error, (rc, error)
+        assert config.read_bytes() == b"", "terminal loss wrote configuration"
+    finally:
+        if p.poll() is None:
+            p.kill()
+            p.wait()
+        if master >= 0:
+            os.close(master)
+print("SeaBIOS menuconfig: geometry, input, signal, cancel and disconnect passed")

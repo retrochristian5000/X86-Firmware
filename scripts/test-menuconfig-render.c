@@ -209,6 +209,29 @@ int main(int argc, char **argv)
 	assert(item_activate_selected() && item_n() == 7);
 	item_reset();
 
+	/* ESC lookahead must neither flush queued typing nor swallow resize.
+	 * Keypad decoding remains active, and a signal never enters curses
+	 * from its handler. */
+	win = newwin(4, 20, 0, 0);
+	assert(win && keypad(win, TRUE) == OK);
+	assert(ungetch('b') == OK);
+	assert(ungetch('a') == OK);
+	assert(on_key_esc(win) == -1);
+	assert(dialog_getch(win) == 'a');
+	assert(dialog_getch(win) == 'b');
+	assert(ungetch(KEY_RESIZE) == OK);
+	assert(on_key_esc(win) == -1);
+	assert(dialog_getch(win) == KEY_RESIZE);
+	assert(ungetch('x') == OK);
+	assert(ungetch(KEY_ESC) == OK);
+	assert(on_key_esc(win) == KEY_ESC);
+	assert(dialog_getch(win) == 'x');
+	dialog_interrupted = 1;
+	assert(dialog_getch(win) == KEY_ESC);
+	assert(on_key_esc(win) == KEY_ESC);
+	dialog_interrupted = 0;
+	delwin(win);
+
 	/* Terminal control-H backspace, then submit with Return. */
 	assert(ungetch('\r') == OK);
 	assert(ungetch(8) == OK);
@@ -224,6 +247,7 @@ int main(int argc, char **argv)
 	assert(dialog_inputbox("Input", "Example", 10, 1000, "") ==
 	       -ERRDISPLAYTOOSMALL);
 	end_dialog(saved_x, saved_y);
+	end_dialog(saved_x, saved_y); /* idempotent final teardown */
 	puts("menuconfig rendering checks passed");
 	return 0;
 }

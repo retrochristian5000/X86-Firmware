@@ -25,6 +25,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdbool.h>
+#include <signal.h>
 
 #ifndef KBUILD_NO_NLS
 # include <libintl.h>
@@ -145,6 +146,8 @@ struct dialog_info {
  */
 extern struct dialog_info dlg;
 extern char dialog_input_result[];
+extern volatile sig_atomic_t dialog_interrupted;
+extern bool dialog_input_lost;
 extern int saved_x, saved_y;		/* Needed in signal handler in mconf.c */
 
 /*

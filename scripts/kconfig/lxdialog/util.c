@@ -24,12 +24,17 @@
 #endif
 #include <stdarg.h>
 #include <limits.h>
+#include <errno.h>
+#include <poll.h>
 #include <wchar.h>
 
 #include "dialog.h"
 
 /* Needed in signal handler in mconf.c */
 int saved_x, saved_y;
+volatile sig_atomic_t dialog_interrupted;
+bool dialog_input_lost;
+static SCREEN *dialog_screen;
 
 struct dialog_info dlg;
 struct dialog_glyphs glyphs;
@@ -545,6 +550,9 @@ int init_dialog(const char *backtitle)
 	if (!screen)
 		return -1;
 	set_term(screen);
+	dialog_screen = screen;
+	dialog_input_lost = false;
+	dialog_interrupted = 0;
 
 	/* Get current cursor position for signal handler in mconf.c */
 	getyx(stdscr, saved_y, saved_x);
@@ -553,6 +561,7 @@ int init_dialog(const char *backtitle)
 	if (height < WINDOW_HEIGTH_MIN || width < WINDOW_WIDTH_MIN) {
 		endwin();
 		delscreen(screen);
+		dialog_screen = NULL;
 		return -ERRDISPLAYTOOSMALL;
 	}
 
@@ -561,9 +570,12 @@ int init_dialog(const char *backtitle)
 	glyph_setup();
 	text_setup();
 
-	keypad(stdscr, TRUE);
-	cbreak();
-	noecho();
+	if (keypad(stdscr, TRUE) == ERR || cbreak() == ERR || noecho() == ERR) {
+		endwin();
+		delscreen(screen);
+		dialog_screen = NULL;
+		return -1;
+	}
 	dialog_clear();
 
 	return 0;
@@ -584,10 +596,19 @@ void set_dialog_subtitles(struct subtitle_list *subtitles)
  */
 void end_dialog(int x, int y)
 {
-	/* move cursor back to original position */
-	move(y, x);
-	refresh();
+	if (!dialog_screen)
+		return;
+	/* Do not redraw to a disconnected terminal. End curses once, then
+	 * release the SCREEN allocated by newterm(), including its windows. */
+	if (!dialog_input_lost && y >= 0 && y < getmaxy(stdscr) &&
+	    x >= 0 && x < getmaxx(stdscr)) {
+		wmove(stdscr, y, x);
+		wnoutrefresh(stdscr);
+		doupdate();
+	}
 	endwin();
+	delscreen(dialog_screen);
+	dialog_screen = NULL;
 }
 
 /* Print the title of the dialog. Center the title and truncate
@@ -802,44 +823,58 @@ int first_alpha(const char *string, const char *exempt)
 	return 0;
 }
 
-/*
- * ncurses uses ESC to detect escaped char sequences. This resutl in
- * a small timeout before ESC is actually delivered to the application.
- * lxdialog suggest <ESC> <ESC> which is correctly translated to two
- * times esc. But then we need to ignore the second esc to avoid stepping
- * out one menu too much. Filter away all escaped key sequences since
- * keypad(FALSE) turn off ncurses support for escape sequences - and thats
- * needed to make notimeout() do as expected.
- */
+/* Let curses decode escape sequences in keypad mode. A single or double Escape
+ * cancels a dialog, but another pending key (including KEY_RESIZE) is
+ * pushed back exactly once, instead of disabling keypad and draining
+ * unrelated keystrokes from the input queue. */
 int on_key_esc(WINDOW *win)
 {
 	int key;
-	int key2;
-	int key3;
 
-	nodelay(win, TRUE);
-	keypad(win, FALSE);
-	key = wgetch(win);
-	key2 = wgetch(win);
-	do {
-		key3 = wgetch(win);
-	} while (key3 != ERR);
-	nodelay(win, FALSE);
-	keypad(win, TRUE);
-	if (key == KEY_ESC && key2 == ERR)
+	if (dialog_interrupted || dialog_input_lost)
 		return KEY_ESC;
-	else if (key != ERR && key != KEY_ESC && key2 == ERR)
-		ungetch(key);
-
+	wtimeout(win, 0);
+	key = wgetch(win);
+	wtimeout(win, -1);
+	if (dialog_interrupted || dialog_input_lost || key == KEY_ESC || key == ERR)
+		return KEY_ESC;
+	if (ungetch(key) == ERR) {
+		dialog_input_lost = true;
+		return KEY_ESC;
+	}
 	return -1;
 }
 
-/* Terminal.app and some keypad modes return KEY_ENTER or carriage return
- * instead of literal LF. Normalize for all five dialog types. */
+/* Use a bounded blocking read to service signals even if one arrives
+ * just before wgetch(). Normal keys wake it immediately. ERR may mean
+ * a timeout or an interrupted read, not a key; check the terminal
+ * descriptor before retrying so disconnect/EOF cannot spin forever. */
 int dialog_getch(WINDOW *win)
 {
-	int key = wgetch(win);
-	return key == KEY_ENTER || key == '\r' ? '\n' : key;
+	int key;
+
+	wtimeout(win, 250);
+	while (!dialog_interrupted && !dialog_input_lost) {
+		struct pollfd input = { .fd = STDIN_FILENO, .events = POLLIN };
+		int error, ready;
+
+		errno = 0;
+		key = wgetch(win);
+		error = errno;
+		if (dialog_interrupted)
+			break;
+		if (key != ERR) {
+			wtimeout(win, -1);
+			return key == KEY_ENTER || key == '\r' ? '\n' : key;
+		}
+		ready = poll(&input, 1, 0);
+		if ((ready > 0 && (input.revents & (POLLHUP | POLLERR | POLLNVAL))) ||
+		    (ready < 0 && errno != EINTR) ||
+		    (error && error != EINTR && error != EAGAIN && error != EWOULDBLOCK))
+			dialog_input_lost = true;
+	}
+	wtimeout(win, -1);
+	return KEY_ESC;
 }
 
 /* redraw screen in new size */

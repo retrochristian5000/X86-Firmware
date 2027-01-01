@@ -456,7 +456,7 @@ again:
 		str_free(&res);
 		list_for_each_entry_safe(pos, tmp, &head, entries)
 			free(pos);
-	} while (again);
+	} while (again && !dialog_interrupted && !dialog_input_lost);
 	free(sym_arr);
 	str_free(&title);
 	list_del(trail.prev);
@@ -657,7 +657,7 @@ static void conf(struct menu *menu, struct menu *active_menu)
 		stpart.text = NULL;
 	list_add_tail(&stpart.entries, &trail);
 
-	while (1) {
+	while (!dialog_interrupted && !dialog_input_lost) {
 		item_reset();
 		current_menu = menu;
 		build_conf(menu);
@@ -802,7 +802,7 @@ static void conf_choice(struct menu *menu)
 	struct symbol *active;
 
 	active = sym_get_choice_value(menu->sym);
-	while (1) {
+	while (!dialog_interrupted && !dialog_input_lost) {
 		int res;
 		int selected;
 		item_reset();
@@ -859,7 +859,7 @@ static void conf_string(struct menu *menu)
 {
 	const char *prompt = menu_get_prompt(menu);
 
-	while (1) {
+	while (!dialog_interrupted && !dialog_input_lost) {
 		int res;
 		const char *heading;
 
@@ -899,7 +899,7 @@ static void conf_string(struct menu *menu)
 static void conf_load(void)
 {
 
-	while (1) {
+	while (!dialog_interrupted && !dialog_input_lost) {
 		int res;
 		dialog_clear();
 		res = dialog_inputbox(NULL, load_config_text,
@@ -927,7 +927,7 @@ static void conf_load(void)
 
 static void conf_save(void)
 {
-	while (1) {
+	while (!dialog_interrupted && !dialog_input_lost) {
 		int res;
 		dialog_clear();
 		res = dialog_inputbox(NULL, save_config_text,
@@ -956,6 +956,14 @@ static int handle_exit(void)
 {
 	int res;
 
+	if (dialog_input_lost) {
+		end_dialog(saved_x, saved_y);
+		fputs(_("Terminal disconnected; configuration changes were NOT saved.\n"), stderr);
+		return 1;
+	}
+	/* A first Ctrl-C unwinds nested UI and offers the usual save choice.
+	 * A second Ctrl-C at that prompt exits without saving. */
+	dialog_interrupted = 0;
 	save_and_exit = 1;
 	reset_subtitle();
 	dialog_clear();
@@ -967,7 +975,19 @@ static int handle_exit(void)
 	else
 		res = -1;
 
+	if (res == KEY_ESC && !dialog_interrupted && !dialog_input_lost) {
+		save_and_exit = 0;
+		return KEY_ESC;
+	}
 	end_dialog(saved_x, saved_y);
+	if (dialog_input_lost) {
+		fputs(_("Terminal disconnected; configuration changes were NOT saved.\n"), stderr);
+		return 1;
+	}
+	if (dialog_interrupted) {
+		fputs(_("Configuration changes were NOT saved.\n"), stderr);
+		return 1;
+	}
 
 	switch (res) {
 	case 0:
@@ -999,13 +1019,15 @@ static int handle_exit(void)
 
 static void sig_handler(int signo)
 {
-	exit(handle_exit());
+	(void)signo;
+	dialog_interrupted = 1;
 }
 
 int main(int ac, char **av)
 {
 	char *mode;
 	int res;
+	struct sigaction action = { 0 };
 
 	if (ac != 2) {
 		fprintf(stderr, "Usage: %s Kconfig\n", av[0]);
@@ -1053,7 +1075,13 @@ int main(int ac, char **av)
 		}
 		return 1;
 	}
-	signal(SIGINT, sig_handler);
+	action.sa_handler = sig_handler;
+	sigemptyset(&action.sa_mask);
+	if (sigaction(SIGINT, &action, NULL) < 0) {
+		end_dialog(saved_x, saved_y);
+		perror("sigaction");
+		return 1;
+	}
 
 	set_config_filename(conf_get_configname());
 	conf_set_message_callback(conf_message_callback);

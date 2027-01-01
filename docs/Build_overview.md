@@ -52,7 +52,11 @@ make HOSTCC=clang OUT=out-custom/ KCONFIG_CONFIG=.config-custom menuconfig
 
 Use a Terminal window at least 80 columns by 19 rows. Actual terminal
 dimensions take priority over stale inherited LINES and COLUMNS.
-Return and keypad Enter select consistently. For noninteractive builds,
+Return and keypad Enter select consistently. Escape cancellation retains
+queued typing and resize events. Ctrl-C is handled outside the signal
+handler, and terminal disconnection exits without saving or spinning.
+Cancelling the save dialog returns to the existing curses screen.
+For noninteractive builds,
 `make olddefconfig` does not require curses or a firmware compiler.
 Relative `KCONFIG_CONFIG` paths are interpreted relative to the source
 directory, not `OUT`. The UI preserves the caller's locale and accepts a
