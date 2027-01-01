@@ -2,6 +2,7 @@
 """Verify portable Kconfig entry points using the actual recursive make."""
 import errno
 import fcntl
+import json
 import os
 from pathlib import Path
 import pty
@@ -31,6 +32,30 @@ with tempfile.TemporaryDirectory(prefix="seabios-config-") as directory:
     shell.write_text('printf "%s\\n" "$LC_ALL" >> "$SHELL_LOG"\nexec sh "$@"\n')
     env = dict(os.environ, CONFIG_SHELL=f"sh {shell}", SHELL_LOG=str(log),
                LC_ALL="POSIX", TERM="xterm-256color", PKG_CONFIG="false")
+    # Record actual compiler actions rather than relying on filesystem
+    # timestamp granularity. Keep the real selected host compiler.
+    compiler = work / "compiler.py"
+    compiler_log = work / "compiler.log"
+    compiler.write_text(r"""import json, os, sys
+args = sys.argv[1:]
+if args == ["--version"] and os.environ.get("WHP_TEST_COMPILER_ID"):
+    print(os.environ["WHP_TEST_COMPILER_ID"])
+    sys.exit(0)
+if "-o" in args:
+    output = args[args.index("-o") + 1]
+    name = os.path.basename(output)
+    kind = "compile" if "-c" in args else "link"
+    if name in ("conf.o", "zconf.tab.o", "conf"):
+        with open(os.environ["WHP_TEST_COMPILER_LOG"], "a") as f:
+            f.write(json.dumps([kind, name, args]) + "\n")
+        if os.environ.get("WHP_TEST_FAIL") == kind:
+            sys.exit(72)
+cmd = json.loads(os.environ["WHP_REAL_HOSTCC"])
+os.execvp(cmd[0], cmd + args)
+""")
+    env["WHP_REAL_HOSTCC"] = json.dumps(shlex.split(env.get("HOSTCC", "cc")))
+    env["WHP_TEST_COMPILER_LOG"] = str(compiler_log)
+    env["HOSTCC"] = f"{shlex.quote(sys.executable)} {shlex.quote(str(compiler))}"
     options = [f"OUT={out}/", "CC=false", "LD=false",
                "HOST_EXTRACFLAGS=-DWHP_HOST_CONFIG_TEST=1"]
 
@@ -53,15 +78,62 @@ with tempfile.TemporaryDirectory(prefix="seabios-config-") as directory:
     dep = obj.with_suffix(".d")
     stamp = obj.parent / ".whp-host.mkstamp"
     assert dep.is_file() and "lkc.h" in dep.read_text()
+    exe = obj.parent / "conf"
+    obj_key = obj.with_name(obj.name + ".whp-command")
+    exe_key = exe.with_name(exe.name + ".whp-command")
+
+    def actions():
+        return [json.loads(line) for line in compiler_log.read_text().splitlines()]
+
+    def run(extra=(), changes=None, success=True):
+        compiler_log.write_text("")
+        p = subprocess.run(command("olddefconfig", *extra,
+                                   f"KCONFIG_CONFIG={relative}"),
+                           cwd=root, env=dict(env, **(changes or {})),
+                           capture_output=True, text=True)
+        assert (p.returncode == 0) == success, p.stdout + p.stderr
+        return actions()
+
     first = obj.stat().st_mtime_ns
-    subprocess.run(command("olddefconfig", f"KCONFIG_CONFIG={relative}"),
-                   cwd=root, env=env, check=True)
+    assert run() == [], "unchanged host compiler invoked"
     assert obj.stat().st_mtime_ns == first, "unchanged host object rebuilt"
-    subprocess.run(command("olddefconfig", "HOST_EXTRACFLAGS=-DWHP_HOST_CONFIG_TEST=2",
-                            f"KCONFIG_CONFIG={relative}"),
-                   cwd=root, env=env, check=True)
+
+    # Equal, second-resolution cached file times model Apple GNU Make 3.81.
+    second = int(time.time())
+    for file in (obj, obj.parent / "zconf.tab.o", exe, stamp):
+        os.utime(file, (second, second))
+    flags = ("HOST_EXTRACFLAGS=-DWHP_HOST_CONFIG_TEST=2",)
+    rebuilt = run(flags)
+    assert ("compile", "conf.o") in [tuple(a[:2]) for a in rebuilt]
+    assert ("link", "conf") in [tuple(a[:2]) for a in rebuilt]
     assert "WHP_HOST_CONFIG_TEST=2" in stamp.read_text()
-    assert obj.stat().st_mtime_ns != first, "changed host flags not rebuilt"
+    assert "WHP_HOST_CONFIG_TEST=2" in obj_key.read_text()
+    assert run(flags) == [], "stable flags rebuilt the host tools"
+
+    # A failed compile must not mark the requested configuration as valid.
+    failed_flags = ("HOST_EXTRACFLAGS=-DWHP_HOST_CONFIG_TEST=3",)
+    run(failed_flags, {"WHP_TEST_FAIL": "compile"}, success=False)
+    assert not obj_key.exists()
+    assert ("compile", "conf.o") in [tuple(a[:2]) for a in run(failed_flags)]
+
+    # Link-only flags must trigger a link without recompiling objects.
+    link_flags = (*failed_flags, "HOSTLDFLAGS=-g")
+    run(link_flags, {"WHP_TEST_FAIL": "link"}, success=False)
+    assert not exe_key.exists()
+    retried = run(link_flags)
+    assert [a[:2] for a in retried] == [["link", "conf"]]
+    assert "-g" in retried[0][2]
+    assert run(link_flags) == []
+
+    # The compiler can change in place without changing its command name.
+    changed = run(link_flags, {"WHP_TEST_COMPILER_ID": "replacement compiler"})
+    assert ("compile", "conf.o") in [tuple(a[:2]) for a in changed]
+    assert ("link", "conf") in [tuple(a[:2]) for a in changed]
+
+    # Driver-wide flags must reach the link, not only the compile/probe.
+    with_cflags = run((*link_flags, "HOSTCFLAGS=-O1"),
+                      {"WHP_TEST_COMPILER_ID": "replacement compiler"})
+    assert any(a[:2] == ["link", "conf"] and "-O1" in a[2] for a in with_cflags)
     if native:
         master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))

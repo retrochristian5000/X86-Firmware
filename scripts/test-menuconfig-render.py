@@ -20,6 +20,7 @@ src = root / "scripts/kconfig/lxdialog"
 flags = dict(line.split(" := ", 1) for line in
              Path(sys.argv[1]).read_text().splitlines() if " := " in line)
 compiler = shlex.split(os.environ.get("HOSTCC", "cc"))
+compiler += shlex.split(os.environ.get("WHP_RENDER_CFLAGS", ""))
 
 with tempfile.TemporaryDirectory() as tmp:
     binary = Path(tmp) / "render"

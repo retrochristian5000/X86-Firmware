@@ -85,8 +85,11 @@ the terminal emulator's responsibility.
 SeaBIOS stages overlapping menu windows before one terminal update, rather
 than relying on a particular curses implementation's subwindow dirty-line
 or scrolling behavior. Host compiler and linker
-flag changes invalidate stale Kconfig binaries independently of firmware
-objects. Linux kernel module inventory targets are not SeaBIOS options.
+flag, compiler-version, SDK and library changes invalidate stale Kconfig
+artifacts independently of firmware objects. Each successful compile or
+link records its own command identity, including driver-wide HOSTCFLAGS
+during linking. This works even when older GNU Make cannot distinguish
+two modification times within the same second. Linux kernel module inventory targets are not SeaBIOS options.
 
 Build for QEMU (along with KVM, Xen, and Bochs)
 -----------------------------------------------

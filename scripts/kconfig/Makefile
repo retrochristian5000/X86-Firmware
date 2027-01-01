@@ -325,28 +325,80 @@ $(obj)/%:: $(src)/%_shipped
 host-cobjs      := $(sort $(foreach m,$(hostprogs-y),$($(m)-objs)))
 host-cobjs      := $(addprefix $(obj)/,$(host-cobjs))
 hostprogs-y     := $(addprefix $(obj)/,$(hostprogs-y))
-ifneq ($(curses-config),)
-$(host-cobjs): $(curses-config)
-endif
-# Keep host ABI, compiler and link flags in the same cache identity. A
-# previous native arm64 build must not survive an explicit arm64e rebuild.
-host-config := $(obj)/.whp-host.mkstamp
+# The effective host compiler identity belongs to both compile and link
+# commands. A PATH/SDK change may select another Clang at the same name.
 host-quote = '$(subst ','"'"',$(1))'
-.PHONY: host-config-force
+host-compiler-id := $(shell $(HOSTCC) --version 2>/dev/null)
+host-tool-key = $(call host-quote,HOSTCC=$(HOSTCC)) \
+                $(call host-quote,VERSION=$(host-compiler-id)) \
+                $(call host-quote,PATH=$(PATH)) \
+                $(call host-quote,SDKROOT=$(SDKROOT)) \
+                $(call host-quote,DEVELOPER_DIR=$(DEVELOPER_DIR)) \
+                $(call host-quote,MACOSX_DEPLOYMENT_TARGET=$(MACOSX_DEPLOYMENT_TARGET))
+host-compile-key = $(host-tool-key) \
+                   $(call host-quote,HOSTCFLAGS=$(HOSTCFLAGS)) \
+                   $(call host-quote,HOST_EXTRACFLAGS=$(HOST_EXTRACFLAGS)) \
+                   $(call host-quote,LOCAL_FLAGS=$(HOSTCFLAGS_$(notdir $(1)))) \
+                   $(call host-quote,CPATH=$(CPATH)) \
+                   $(call host-quote,C_INCLUDE_PATH=$(C_INCLUDE_PATH))
+host-link-key = $(host-tool-key) \
+                $(call host-quote,HOSTCFLAGS=$(HOSTCFLAGS)) \
+                $(call host-quote,HOSTLDFLAGS=$(HOSTLDFLAGS)) \
+                $(call host-quote,HOST_LOADLIBES=$(HOST_LOADLIBES)) \
+                $(call host-quote,LOCAL_LIBS=$(HOSTLOADLIBES_$(notdir $(1)))) \
+                $(call host-quote,LIBRARY_PATH=$(LIBRARY_PATH)) \
+                $(call host-quote,OBJECTS=$($(notdir $(1))-objs)) \
+                $(call host-quote,HOST_EXTRACFLAGS=$(HOST_EXTRACFLAGS)) \
+                $(call host-quote,CPATH=$(CPATH)) \
+                $(call host-quote,C_INCLUDE_PATH=$(C_INCLUDE_PATH)) \
+                $(foreach o,$(call host-objects,$(1)),$(call host-quote,OBJECT_FLAGS_$(notdir $(o))=$(HOSTCFLAGS_$(notdir $(o)))))
+
+# GNU Make 3.81 on macOS can observe equal timestamps after a changed
+# stamp is replaced within one second. Compare the command of each
+# successfully built artifact before constructing the dependency graph;
+# force exactly stale targets and their links, independently of mtimes.
+# No marker is modified during this comparison (including make -n).
+host-stale = $(shell test -f $(call host-quote,$(1)) && printf '%s\n' $(2) | cmp -s - $(call host-quote,$(1).whp-command) || printf yes)
+host-stale-objs := $(foreach o,$(host-cobjs),$(if $(call host-stale,$(o),$(call host-compile-key,$(o))),$(o)))
+host-objects = $(addprefix $(obj)/,$($(notdir $(1))-objs))
+host-stale-links := $(foreach p,$(hostprogs-y),$(if $(or $(filter $(host-stale-objs),$(call host-objects,$(p))),$(call host-stale,$(p),$(call host-link-key,$(p)))),$(p)))
+.PHONY: host-signature-force host-config-force
+ifneq ($(strip $(host-stale-objs)),)
+$(host-stale-objs): host-signature-force
+endif
+ifneq ($(strip $(host-stale-links)),)
+$(host-stale-links): host-signature-force
+endif
+$(foreach p,$(hostprogs-y),$(eval $(p): $(call host-objects,$(p))))
+
+# Keep the aggregate stamp for diagnostics only. It cannot certify that
+# an individual object or executable has been successfully rebuilt.
+host-config := $(obj)/.whp-host.mkstamp
 $(host-config): host-config-force
 	$(Q)set -eu; tmp=$$(mktemp "$@.XXXXXX"); trap 'rm -f "$$tmp"' 0; \
-		printf '%s\n' $(call host-quote,HOSTCC=$(HOSTCC)) \
+		printf '%s\n' $(host-tool-key) \
 		    $(call host-quote,HOSTCFLAGS=$(HOSTCFLAGS)) \
 		    $(call host-quote,HOST_EXTRACFLAGS=$(HOST_EXTRACFLAGS)) \
 		    $(call host-quote,HOSTLDFLAGS=$(HOSTLDFLAGS)) \
 		    $(call host-quote,HOST_LOADLIBES=$(HOST_LOADLIBES)) > "$$tmp"; \
 		if ! cmp -s "$$tmp" "$@"; then mv -f "$$tmp" "$@"; fi
 
-# Header changes must rebuild the host UI too. GCC and Apple Clang both
-# support the dependency format, without depending on Linux path tools.
-$(host-cobjs): $(host-config) $(srctree)/$(src)/Makefile $(srctree)/$(src)/check.sh
+# Publish the per-artifact command only AFTER success. A failed compiler,
+# interrupted link, or missing sidecar must force a retry next time.
+host-write-key = tmp=$$(mktemp "$@.whp-command.XXXXXX"); \
+                 trap 'rm -f "$$tmp"' 0; \
+                 printf '%s\n' $(1) > "$$tmp"; mv -f "$$tmp" "$@.whp-command"
+
+# Header changes still use normal Make dependencies. The diagnostic
+# stamp is order-only, so checking it never causes a spurious rebuild.
+$(host-cobjs): $(srctree)/$(src)/Makefile $(srctree)/$(src)/check.sh
+$(host-cobjs) $(hostprogs-y): | $(host-config)
 $(host-cobjs) : $(obj)/%.o : $(src)/%.c
-	$(Q)$(HOSTCC) -I$(obj) -I"$(srctree)/$(src)" $(HOSTCFLAGS) $(HOSTCFLAGS_$(@F)) $(HOST_EXTRACFLAGS) -MMD -MP -MF $(@:.o=.d) -c -o $@ $<
+	$(Q)set -eu; rm -f "$@.whp-command"; \
+		$(HOSTCC) -I$(obj) -I"$(srctree)/$(src)" $(HOSTCFLAGS) $(HOSTCFLAGS_$(@F)) $(HOST_EXTRACFLAGS) -MMD -MP -MF $(@:.o=.d) -c -o $@ $<; \
+		$(call host-write-key,$(call host-compile-key,$@))
 -include $(host-cobjs:.o=.d)
-$(hostprogs-y) : $(obj)/% : $(host-cobjs)
-	$(Q)$(HOSTCC) $(HOSTLDFLAGS) -o $@ $(addprefix $(obj)/,$($(@F)-objs)) $(HOST_LOADLIBES) $(HOSTLOADLIBES_$(@F))
+$(hostprogs-y) : $(obj)/% :
+	$(Q)set -eu; rm -f "$@.whp-command"; \
+		$(HOSTCC) $(HOSTCFLAGS) $(HOSTLDFLAGS) -o $@ $(call host-objects,$@) $(HOST_LOADLIBES) $(HOSTLOADLIBES_$(@F)); \
+		$(call host-write-key,$(call host-link-key,$@))
