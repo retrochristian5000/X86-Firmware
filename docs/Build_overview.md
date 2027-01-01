@@ -19,12 +19,19 @@ For example, with Xcode Command Line Tools:
 
 ```sh
 make HOSTCC=clang PKG_CONFIG=false menuconfig
+# Keep a separate configuration outside the build output directory:
+make HOSTCC=clang OUT=out-custom/ KCONFIG_CONFIG=.config-custom menuconfig
 ```
 
 Use a Terminal window at least 80 columns by 19 rows. Actual terminal
 dimensions take priority over stale inherited LINES and COLUMNS.
 Return and keypad Enter select consistently. For noninteractive builds,
 `make olddefconfig` does not require curses or a firmware compiler.
+Relative `KCONFIG_CONFIG` paths are interpreted relative to the source
+directory, not `OUT`. The UI preserves the caller's locale and accepts a
+caller-selected POSIX-compatible `CONFIG_SHELL`. Host compiler and linker
+flag changes invalidate stale Kconfig binaries independently of firmware
+objects. Linux kernel module inventory targets are not SeaBIOS options.
 
 Build for QEMU (along with KVM, Xen, and Bochs)
 -----------------------------------------------

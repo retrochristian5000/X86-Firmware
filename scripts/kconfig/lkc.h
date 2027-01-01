@@ -30,7 +30,7 @@ extern "C" {
 #define SRCTREE "srctree"
 
 #ifndef PACKAGE
-#define PACKAGE "linux"
+#define PACKAGE "seabios"
 #endif
 
 #define LOCALEDIR "/usr/share/locale"

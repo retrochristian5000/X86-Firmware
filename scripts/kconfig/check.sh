@@ -1,11 +1,12 @@
 #!/bin/sh
 # Needed for systems without gettext
-"$@" -x c -o /dev/null - > /dev/null 2>&1 << EOF
+"$@" > /dev/null 2>&1 << EOF
 #include <libintl.h>
 int main(void)
 {
-	gettext("");
-	return 0;
+	bindtextdomain("seabios", ".");
+	textdomain("seabios");
+	return gettext("SeaBIOS") == 0;
 }
 EOF
 if [ ! "$?" -eq "0"  ]; then

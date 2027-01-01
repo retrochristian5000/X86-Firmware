@@ -40,20 +40,9 @@ silentoldconfig: $(obj)/conf
 	$(Q)mkdir -p include/config include/generated
 	$(Q)$< --$@ $(Kconfig)
 
-localyesconfig localmodconfig: $(obj)/streamline_config.pl $(obj)/conf
-	$(Q)mkdir -p include/config include/generated
-	$(Q)perl $< --$@ $(srctree) $(Kconfig) > .tmp.config
-	$(Q)if [ -f .config ]; then 					\
-			cmp -s .tmp.config .config ||			\
-			(mv -f .config .config.old.1;			\
-			 mv -f .tmp.config .config;			\
-			 $(obj)/conf --silentoldconfig $(Kconfig);	\
-			 mv -f .config.old.1 .config.old)		\
-	else								\
-			mv -f .tmp.config .config;			\
-			$(obj)/conf --silentoldconfig $(Kconfig);	\
-	fi
-	$(Q)rm -f .tmp.config
+localyesconfig localmodconfig:
+	@echo "SeaBIOS has no Linux kernel module inventory; use menuconfig or olddefconfig." >&2
+	@false
 
 # Create new linux.pot file
 # Adjust charset to UTF-8 in .po file to accept UTF-8 in Kconfig files
@@ -84,6 +73,7 @@ allnoconfig allyesconfig allmodconfig alldefconfig randconfig: $(obj)/conf
 	$< --$@ $(Kconfig)
 
 PHONY += listnewconfig olddefconfig oldnoconfig savedefconfig defconfig
+.PHONY: $(PHONY) nconfig help
 
 listnewconfig olddefconfig: $(obj)/conf
 	$< --$@ $(Kconfig)
@@ -112,10 +102,8 @@ help:
 	@echo  '  xconfig	  - Update current config utilising a QT based front-end'
 	@echo  '  gconfig	  - Update current config utilising a GTK based front-end'
 	@echo  '  oldconfig	  - Update current config utilising a provided .config as base'
-	@echo  '  localmodconfig  - Update current config disabling modules not loaded'
-	@echo  '  localyesconfig  - Update current config converting local mods to core'
 	@echo  '  silentoldconfig - Same as oldconfig, but quietly, additionally update deps'
-	@echo  '  defconfig	  - New config with default from ARCH supplied defconfig'
+	@echo  '  defconfig	  - New config using SeaBIOS Kconfig defaults'
 	@echo  '  savedefconfig   - Save current config as ./defconfig (minimal config)'
 	@echo  '  allnoconfig	  - New config where all options are answered with no'
 	@echo  '  allyesconfig	  - New config where all options are accepted with yes'
@@ -143,9 +131,9 @@ ifneq ($(curses-probe),yes)
 $(error SeaBIOS menuconfig curses detection failed)
 endif
 include $(curses-config)
-HOST_EXTRACFLAGS += $(WHP_CURSES_CFLAGS)
+override HOST_EXTRACFLAGS += $(WHP_CURSES_CFLAGS)
 endif
-HOST_EXTRACFLAGS += -DLOCALE
+override HOST_EXTRACFLAGS += -DLOCALE
 
 # ===========================================================================
 # Shared Makefile for the various kconfig executables:
@@ -207,7 +195,10 @@ clean-files     += mconf qconf gconf nconf
 clean-files     += config.pot linux.pot
 
 # Add environment specific flags
-HOST_EXTRACFLAGS += $(shell $(CONFIG_SHELL) $(srctree)/$(src)/check.sh $(HOSTCC) $(HOSTCFLAGS))
+# Probe the same host flags and libraries used for the actual link. Avoid
+# inferring GNU gettext availability from the OS or just a header.
+nls-flags := $(shell $(CONFIG_SHELL) "$(srctree)/$(src)/check.sh" $(HOSTCC) $(HOSTCFLAGS) $(HOST_EXTRACFLAGS) -x c - -x none $(HOSTLDFLAGS) $(HOST_LOADLIBES) -o /dev/null)
+override HOST_EXTRACFLAGS += $(nls-flags)
 
 # generated files seem to need this to find local include files
 HOSTCFLAGS_zconf.lex.o	:= -I$(src)
@@ -337,7 +328,25 @@ hostprogs-y     := $(addprefix $(obj)/,$(hostprogs-y))
 ifneq ($(curses-config),)
 $(host-cobjs): $(curses-config)
 endif
+# Keep host ABI, compiler and link flags in the same cache identity. A
+# previous native arm64 build must not survive an explicit arm64e rebuild.
+host-config := $(obj)/.whp-host.mkstamp
+host-quote = '$(subst ','"'"',$(1))'
+.PHONY: host-config-force
+$(host-config): host-config-force
+	$(Q)set -eu; tmp=$$(mktemp "$@.XXXXXX"); trap 'rm -f "$$tmp"' 0; \
+		printf '%s\n' $(call host-quote,HOSTCC=$(HOSTCC)) \
+		    $(call host-quote,HOSTCFLAGS=$(HOSTCFLAGS)) \
+		    $(call host-quote,HOST_EXTRACFLAGS=$(HOST_EXTRACFLAGS)) \
+		    $(call host-quote,HOSTLDFLAGS=$(HOSTLDFLAGS)) \
+		    $(call host-quote,HOST_LOADLIBES=$(HOST_LOADLIBES)) > "$$tmp"; \
+		if ! cmp -s "$$tmp" "$@"; then mv -f "$$tmp" "$@"; fi
+
+# Header changes must rebuild the host UI too. GCC and Apple Clang both
+# support the dependency format, without depending on Linux path tools.
+$(host-cobjs): $(host-config) $(srctree)/$(src)/Makefile $(srctree)/$(src)/check.sh
 $(host-cobjs) : $(obj)/%.o : $(src)/%.c
-	$(Q)$(HOSTCC) -I$(obj) -I$(srctree)/$(src) $(HOSTCFLAGS) $(HOSTCFLAGS_$(@F)) $(HOST_EXTRACFLAGS) -c -o $@ $<
+	$(Q)$(HOSTCC) -I$(obj) -I"$(srctree)/$(src)" $(HOSTCFLAGS) $(HOSTCFLAGS_$(@F)) $(HOST_EXTRACFLAGS) -MMD -MP -MF $(@:.o=.d) -c -o $@ $<
+-include $(host-cobjs:.o=.d)
 $(hostprogs-y) : $(obj)/% : $(host-cobjs)
 	$(Q)$(HOSTCC) $(HOSTLDFLAGS) -o $@ $(addprefix $(obj)/,$($(@F)-objs)) $(HOST_LOADLIBES) $(HOSTLOADLIBES_$(@F))

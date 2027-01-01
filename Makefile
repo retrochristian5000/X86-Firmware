@@ -10,10 +10,22 @@ OUT=out/
 # Common command definitions
 HOSTCC ?= cc
 export HOSTCC
-export CONFIG_SHELL       := sh
+CONFIG_SHELL ?= sh
+export CONFIG_SHELL
 export KCONFIG_AUTOHEADER := autoconf.h
-export KCONFIG_CONFIG     := $(CURDIR)/.config
-export LC_ALL             := C
+KCONFIG_CONFIG ?= $(CURDIR)/.config
+# The recursive Kconfig make runs in OUT, not in the source directory.
+# Resolve a caller's relative config filename before changing directory.
+ifeq ($(strip $(KCONFIG_CONFIG)),)
+$(error KCONFIG_CONFIG must name a configuration file)
+endif
+override KCONFIG_CONFIG := $(abspath $(KCONFIG_CONFIG))
+export KCONFIG_CONFIG
+# Keep firmware tooling deterministic, but don't force the interactive UI
+# out of the user's native locale on macOS or other hosts.
+ifeq ($(filter menuconfig,$(MAKECMDGOALS)),)
+export LC_ALL := C
+endif
 CROSS_PREFIX=
 ifneq ($(CROSS_PREFIX),)
 CC=$(CROSS_PREFIX)gcc
@@ -534,18 +546,21 @@ $(OUT)vgabios.bin: $(OUT)vgabios.bin.raw scripts/buildrom.py
 ################ Kconfig rules
 
 define do-kconfig
-$(Q)mkdir -p $(OUT)/scripts/kconfig/lxdialog
-$(Q)mkdir -p $(OUT)/include/config
+$(Q)mkdir -p "$(OUT)/scripts/kconfig/lxdialog"
+$(Q)mkdir -p "$(OUT)/include/config"
 $(Q)mkdir -p $(addprefix $(OUT), $(DIRS))
-$(Q)$(MAKE) -C $(OUT) -f $(CURDIR)/scripts/kconfig/Makefile srctree=$(CURDIR) src=scripts/kconfig obj=scripts/kconfig Q=$(Q) Kconfig=$(CURDIR)/src/Kconfig $1
+$(Q)$(MAKE) -C "$(OUT)" -f "$(CURDIR)/scripts/kconfig/Makefile" srctree="$(CURDIR)" src=scripts/kconfig obj=scripts/kconfig Q=$(Q) Kconfig="$(CURDIR)/src/Kconfig" KCONFIG_CONFIG="$(KCONFIG_CONFIG)" $1
 endef
 
 $(OUT)autoconf.h : $(KCONFIG_CONFIG) ; $(call do-kconfig, silentoldconfig)
 $(KCONFIG_CONFIG): src/Kconfig vgasrc/Kconfig ; $(call do-kconfig, olddefconfig)
+KCONFIG_TARGETS := menuconfig menuconfig-build config oldconfig olddefconfig \
+    oldnoconfig silentoldconfig defconfig savedefconfig listnewconfig \
+    allnoconfig allyesconfig allmodconfig alldefconfig randconfig \
+    nconfig xconfig gconfig localmodconfig localyesconfig help
+.PHONY: $(KCONFIG_TARGETS)
+$(KCONFIG_TARGETS): ; $(call do-kconfig, $@)
 %onfig: ; $(call do-kconfig, $@)
-.PHONY: menuconfig-build
-menuconfig-build: ; $(call do-kconfig, $@)
-help: ; $(call do-kconfig, $@)
 
 
 ################ Generic rules
@@ -556,4 +571,6 @@ clean:
 distclean: clean
 	$(Q)rm -f .config .config.old
 
+ifneq ($(config-only),y)
 -include $(OUT)*.d $(patsubst %,$(OUT)%/*.d,$(DIRS))
+endif
