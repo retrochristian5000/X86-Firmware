@@ -7,6 +7,7 @@ trap 'rm -rf "$tmp"' EXIT
 fixture="$tmp/firmware"
 mkdir -p "$fixture"/{scripts,seeds,src,toolchains/llvm-project/llvm}
 cp "$root/scripts/build-host-llvm.bash" "$fixture/scripts/"
+cp "$root/seeds/bash.sh" "$fixture/seeds/"
 cp "$root/seeds/git.sh" "$root/seeds/ld.sh" "$root/seeds/ld.py" "$fixture/seeds/"
 cp "$root/scripts/host-sdk.bash" "$root/scripts/resolve-host-sdk.py" "$fixture/scripts/"
 cp "$root/build.sh" "$fixture/"
@@ -54,6 +55,7 @@ cat > "$tmp/ninja" <<'MOCK'
 echo 'ninja fixture'
 MOCK
 chmod +x "$tmp/cmake" "$tmp/ninja"
+export SEABIOS_BUILD_BASH="$(command -v bash)"
 export TEST_LOG="$tmp/log" HOST_LLVM_CMAKE="$tmp/cmake" HOST_LLVM_NINJA="$tmp/ninja"
 export HOST_LLVM_SOURCE_AUTO_INIT=0 SEABIOS_AUTO_PULL=0
 unset GRUB_HOST_ARCH

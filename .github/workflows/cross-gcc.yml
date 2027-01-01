@@ -3,6 +3,11 @@ on:
   push:
     paths:
       - 'toolchains/llvm-project'
+      - 'toolchains/bash'
+      - 'scripts/build-host-bash.py'
+      - 'scripts/route-host-bash.py'
+      - 'scripts/test-host-bash.py'
+      - 'seeds/bash.sh'
       - 'scripts/build-host-llvm.bash'
       - 'seeds/ld.sh'
       - 'seeds/ld.py'
@@ -60,12 +65,21 @@ jobs:
           fi
       - name: Verify native linker selection
         run: python3 scripts/test-host-linker.py
+      - name: Verify Bash source pin and shell handoff fixtures
+        if: runner.os == 'Linux'
+        run: python3 scripts/test-host-bash.py
       - name: Verify launcher, pin and ELF-link fixtures
         if: runner.os == 'Linux'
         run: |
           bash scripts/test-host-llvm.bash
           bash scripts/test-cross-gcc.bash
           bash scripts/test-grub-source-build.bash
+      - name: Build and validate pinned native Bash
+        shell: bash
+        run: |
+          built_bash=$(./build.sh host-bash "$RUNNER_TEMP/host-bash")
+          "$built_bash" --version
+          echo "SEABIOS_BUILD_BASH=$built_bash" >> "$GITHUB_ENV"
       - name: Build and validate minimal native Clang
         id: host_llvm
         shell: bash

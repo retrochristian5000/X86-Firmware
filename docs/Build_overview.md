@@ -398,14 +398,21 @@ exact checkouts. A mismatched or locally modified checkout is rejected.
 
 ### Native LLVM host and GNU firmware handoff (default)
 
-The hybrid ISO menu builds the pinned native WHP LLVM Clang first, then
+The hybrid ISO source build prepares the pinned WHP GNU Bash before
+building the pinned native WHP LLVM Clang, then
 uses that C/C++ compiler for building the host-side GNU cross tools and
 the GRUB utilities. The pinned GCC and Binutils produce both i686-elf
 and x86_64-elf EFI intermediates; the i686 prefix is also passed to the
 SeaBIOS payload build, independently of the native HOSTCC selection.
 This happens before any PATH-based x86 compiler discovery, so an ARM64e
 host does not need an installed x86 cross compiler to enter the build.
-Normal ROM and menuconfig builds remain lazy and do not build LLVM.
+Normal ROM and menuconfig builds remain lazy and do not build LLVM or Bash.
+Use `./build.sh host-bash out/host-bash` to build only the pinned shell.
+The bootstrap uses an independently capability-checked Bash seed, disables
+NLS and interactive editing dependencies, and builds only the shell executable.
+The validated native shell becomes the source-build interpreter and is
+reused by LLVM, GCC, GRUB and the hybrid payload; `SEABIOS_BUILD_BASH` can
+name an explicitly selected existing executable. No system shell is replaced.
 The native linker seed is selected before LLVM configuration. It must
 actually link and run C and C++ through the compiler driver, including
 the selected macOS architecture and SDK. A stable local adapter routes the seed compiler to the same provider;

@@ -10,13 +10,14 @@ die() {
 
 usage() {
     cat <<'USAGE'
-Usage: ./build.sh [build|menuconfig|menuconfig-diagnose|configure-build|olddefconfig|grub-payload|grub-tools|host-llvm|cross-gcc|grub-iso|update|help] [make options or VAR=value ...]
+Usage: ./build.sh [build|menuconfig|menuconfig-diagnose|configure-build|olddefconfig|grub-payload|grub-tools|host-bash|host-llvm|cross-gcc|grub-iso|update|help] [make options or VAR=value ...]
   build            Build the configured x86 firmware (default).
   menuconfig       Open the native host configuration menu only.
   menuconfig-diagnose  Report terminal/curses capabilities without reading or saving configuration.
   configure-build  Open menuconfig, then build after it exits successfully.
   olddefconfig     Apply Kconfig defaults without a terminal.
   grub-payload     Build Multiboot ELF and framebuffer VGA ROM in out/grub-payload/.
+  host-bash        Build only the pinned native GNU Bash into OUTPUT_DIRECTORY.
   host-llvm        Build only pinned native Clang/C++ and headers into OUTPUT_DIRECTORY.
   cross-gcc        Build pinned freestanding C cross-GCC: OUTPUT_DIRECTORY TARGET.
   grub-tools       Build pinned IA32 and x86-64 GRUB EFI tools into OUTPUT_DIRECTORY.
@@ -52,7 +53,7 @@ USAGE
 
 mode=build
 case "${1-}" in
-    build|menuconfig|menuconfig-diagnose|configure-build|olddefconfig|grub-payload|grub-tools|host-llvm|cross-gcc|grub-iso|update) mode=$1; shift ;;
+    build|menuconfig|menuconfig-diagnose|configure-build|olddefconfig|grub-payload|grub-tools|host-bash|host-llvm|cross-gcc|grub-iso|update) mode=$1; shift ;;
     help|-h|--help) usage; exit 0 ;;
     ''|-*|*=*) ;;
     *) die "unknown action '$1' (see ./build.sh help)" ;;
@@ -211,9 +212,9 @@ auto_pull "$@"
 # ISO assembly is independent of Make, compiler, and QEMU sources.
 if [ "$mode" = grub-iso ]; then
     [ "$#" -eq 3 ] || die "grub-iso needs TOOL_CONFIG PAYLOAD OUTPUT_ISO"
-    command -v bash >/dev/null 2>&1 || die "Bash is required for GRUB ISO assembly"
-    unset BASH_ENV ENV
-    exec bash "$root/scripts/build-seabios-hybrid-iso.bash" "$@"
+    # ISO assembly does not bootstrap a toolchain. Use an already-selected
+    # Bash if present, otherwise capability-check the independent seed.
+    exec "$root/seeds/bash.sh" "$root/scripts/build-seabios-hybrid-iso.bash" "$@"
 fi
 
 is_gnu_make() {
@@ -236,25 +237,54 @@ else
     test -n "$make_tool" || die "GNU Make is required; set MAKE to its executable"
 fi
 
+if [ "$mode" = host-bash ]; then
+    [ "$#" -eq 1 ] || die "host-bash needs OUTPUT_DIRECTORY"
+    MAKE="$make_tool" exec python3 "$root/scripts/build-host-bash.py" "$1"
+fi
+
+# A source build gets one verified native shell, reused for nested stages.
+# An explicit already-built shell is allowed; normal ROM/config-only builds
+# do not fetch or compile the Bash fork.
+select_build_shell() {
+    if [ "${SEABIOS_BUILD_BASH+x}" != x ]; then
+        SEABIOS_BUILD_BASH=$(MAKE="$make_tool" python3 "$root/scripts/build-host-bash.py" "$1") ||
+            die "pinned native Bash bootstrap failed"
+    fi
+    test -n "$SEABIOS_BUILD_BASH" || die "SEABIOS_BUILD_BASH must name an executable"
+    export SEABIOS_BUILD_BASH
+    SEABIOS_BUILD_BASH=$("$root/seeds/bash.sh" --print-bash) ||
+        die "selected build Bash failed its capability check"
+    WHP_BUILD_BASH=$SEABIOS_BUILD_BASH
+    CONFIG_SHELL=${CONFIG_SHELL:-$SEABIOS_BUILD_BASH}
+    # A seed under /usr/bin or Homebrew does not authorize moving all its
+    # neighboring tools ahead of PATH. Reuse PATH when it already selects
+    # the same shell; otherwise expose only bash through a private route.
+    current_bash=$(command -v bash 2>/dev/null || true)
+    if [ -z "$current_bash" ] || ! [ "$current_bash" -ef "$SEABIOS_BUILD_BASH" ]; then
+        bash_route=$(python3 "$root/scripts/route-host-bash.py" "$1" "$SEABIOS_BUILD_BASH") ||
+            die "cannot route selected Bash"
+        PATH="$bash_route:$PATH"
+    fi
+    export SEABIOS_BUILD_BASH WHP_BUILD_BASH CONFIG_SHELL PATH
+    unset BASH_ENV ENV POSIXLY_CORRECT
+}
+
 if [ "$mode" = host-llvm ]; then
     [ "$#" -eq 1 ] || die "host-llvm needs OUTPUT_DIRECTORY"
-    command -v bash >/dev/null 2>&1 || die "Bash is required for native LLVM"
-    unset BASH_ENV ENV
-    exec bash "$root/scripts/build-host-llvm.bash" "$1"
+    select_build_shell "$1/host-bash"
+    exec "$root/seeds/bash.sh" "$root/scripts/build-host-llvm.bash" "$1"
 fi
 
 if [ "$mode" = cross-gcc ]; then
     [ "$#" -eq 2 ] || die "cross-gcc needs OUTPUT_DIRECTORY TARGET"
-    command -v bash >/dev/null 2>&1 || die "Bash is required for cross-GCC"
-    unset BASH_ENV ENV
-    MAKE="$make_tool" exec bash "$root/scripts/build-cross-gcc.bash" "$@"
+    select_build_shell "$1/host-bash"
+    MAKE="$make_tool" exec "$root/seeds/bash.sh" "$root/scripts/build-cross-gcc.bash" "$@"
 fi
 
 if [ "$mode" = grub-tools ]; then
     [ "$#" -eq 1 ] || die "grub-tools needs OUTPUT_DIRECTORY"
-    command -v bash >/dev/null 2>&1 || die "Bash is required for GRUB source builds"
-    unset BASH_ENV ENV
-    MAKE="$make_tool" exec bash "$root/scripts/build-grub-efi.bash" "$1"
+    select_build_shell "$1/host-bash"
+    MAKE="$make_tool" exec "$root/seeds/bash.sh" "$root/scripts/build-grub-efi.bash" "$1"
 fi
 
 # Capture explicit choices without eval or shell-word splitting. Last make
@@ -367,6 +397,7 @@ if [ "$mode" != grub-payload ] && [ -f "$selected_config" ] &&
     generated_source=0
     if [ ! -f "$grub_config" ]; then
         if [ "${GRUB_ISO_PROVIDER-source}" = source ]; then
+            select_build_shell "${out}grub-tools/host-bash"
             MAKE="$make_tool" SEABIOS_AUTO_PULL=0 "$root/build.sh" grub-tools "${out}grub-tools"
             grub_config="${out}grub-tools/tools.env"
             generated_source=1

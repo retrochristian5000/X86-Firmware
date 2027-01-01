@@ -89,8 +89,8 @@ native_profile=(
     -DCLANG_BUILD_TOOLS=OFF -DCLANG_LINKS_TO_CREATE=clang++
     -DCLANG_ENABLE_STATIC_ANALYZER=OFF
 )
-identity="$(printf '%s\n' schema=4 "$pin" "$host_os" "$requested" "$target" "$cmake_cmd" "$ninja_cmd" "$seed_cc" "$seed_cxx" "${SDKROOT-}" "$host_sdk_identity" "${MACOSX_DEPLOYMENT_TARGET-}" \
-    "${native_profile[@]}" "targets=${native_targets[*]}"; "$seed_cc" --version; "$seed_cxx" --version; "$cmake_cmd" --version; "$ninja_cmd" --version)"
+identity="$(printf '%s\n' schema=5 "$pin" "$host_os" "$requested" "$target" "$cmake_cmd" "$ninja_cmd" "$seed_cc" "$seed_cxx" "${SDKROOT-}" "$host_sdk_identity" "${MACOSX_DEPLOYMENT_TARGET-}" \
+    "${SEABIOS_BUILD_BASH-}" "${CONFIG_SHELL-}" "${native_profile[@]}" "targets=${native_targets[*]}"; "$seed_cc" --version; "$seed_cxx" --version; "$cmake_cmd" --version; "$ninja_cmd" --version)"
 key="$(printf '%s\n' "$identity" | python3 -c 'import hashlib,sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())')"
 build="$out/$pin-$key"
 bin="$build/bin"

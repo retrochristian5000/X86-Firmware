@@ -143,7 +143,7 @@ for tool in "${tool_names[@]}" python3; do
 done
 # Resolve and fingerprint the real programs, not an old PATH-only cache.
 identity="$(
-    printf 'schema=4\nrevision=%s\nprovider=%s\nhost_arch=%s\nhost_flags=%s\nhost_ldflags=%s\nSDKROOT=%s\nhost_sdk_identity=%s\nMACOSX_DEPLOYMENT_TARGET=%s\n' "$revision" "$provider" "$host_arch" "$host_flags" "$host_ldflags" "${SDKROOT-}" "$host_sdk_identity" "${MACOSX_DEPLOYMENT_TARGET-}"
+    printf 'schema=5\nbuild_bash=%s\nconfig_shell=%s\nrevision=%s\nprovider=%s\nhost_arch=%s\nhost_flags=%s\nhost_ldflags=%s\nSDKROOT=%s\nhost_sdk_identity=%s\nMACOSX_DEPLOYMENT_TARGET=%s\n' "${SEABIOS_BUILD_BASH-}" "${CONFIG_SHELL-}" "$revision" "$provider" "$host_arch" "$host_flags" "$host_ldflags" "${SDKROOT-}" "$host_sdk_identity" "${MACOSX_DEPLOYMENT_TARGET-}"
     for tool in "$host_cc" "$host_cxx" "$make_cmd" "${tool_names[@]}"; do
         executable="$(command -v "$tool")"
         printf '%s\n' "$executable"

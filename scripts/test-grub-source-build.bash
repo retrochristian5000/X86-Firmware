@@ -10,6 +10,7 @@ mkdir -p "$src/build-aux" "$src/grub-core" "$fixture/scripts" "$fixture/src" "$s
 cp "$root/scripts/host-sdk.bash" "$root/scripts/resolve-host-sdk.py" "$fixture/scripts/"
 cp "$root/build.sh" "$fixture/"
 mkdir -p "$fixture/seeds"
+cp "$root/seeds/bash.sh" "$fixture/seeds/"
 cp "$root/seeds/git.sh" "$fixture/seeds/"
 cp "$root/scripts/build-grub-efi.bash" "$fixture/scripts/"
 touch "$fixture/Makefile" "$fixture/src/Kconfig"
@@ -60,7 +61,7 @@ pin="$(git -C "$src" rev-parse HEAD)"
 git -C "$fixture" init -q
 git -C "$fixture" config user.email test@example.invalid
 git -C "$fixture" config user.name Test
-git -C "$fixture" add build.sh seeds/git.sh scripts/build-grub-efi.bash scripts/host-sdk.bash scripts/resolve-host-sdk.py Makefile src/Kconfig config.grub
+git -C "$fixture" add build.sh seeds/git.sh seeds/bash.sh scripts/build-grub-efi.bash scripts/host-sdk.bash scripts/resolve-host-sdk.py Makefile src/Kconfig config.grub
 git -C "$fixture" update-index --add --cacheinfo "160000,$pin,toolchains/grub"
 git -C "$fixture" commit -qm firmware
 cat > "$scratch/bin/mkimage" <<'MOCK'
@@ -120,6 +121,7 @@ test "$GRUB_SOURCE_REVISION" = "$TEST_PIN"
 test -f "$2"
 printf 'ISO from both pinned tools\n' > "$3"
 MOCK
+export SEABIOS_BUILD_BASH="$(command -v bash)"
 export PATH="$scratch/bin:$PATH" TEST_LOG="$scratch/log" TEST_MKIMAGE="$scratch/bin/mkimage"
 export GRUB_TARGET_TOOLCHAIN=llvm GRUB_HOST_CC="$scratch/bin/cc" GRUB_HOST_CXX="$scratch/bin/cc"
 export TEST_PIN="$pin" MAKE="$scratch/bin/make" SEABIOS_AUTO_PULL=0 GRUB_LLVM_BIN="$scratch/bin"

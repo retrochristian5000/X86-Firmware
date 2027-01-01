@@ -9,6 +9,7 @@ mkdir -p "$fixture"/{scripts,seeds,src,toolchains}
 cp "$root/scripts/build-cross-gcc.bash" "$fixture/scripts/"
 cp "$root/scripts/host-sdk.bash" "$root/scripts/resolve-host-sdk.py" "$fixture/scripts/"
 cp "$root/build.sh" "$fixture/"
+cp "$root/seeds/bash.sh" "$fixture/seeds/"
 cp "$root/seeds/git.sh" "$fixture/seeds/"
 touch "$fixture/Makefile" "$fixture/src/Kconfig"
 git -C "$fixture" init -q
@@ -59,6 +60,7 @@ case "$1" in
 esac
 MOCK
 chmod +x "$tmp/make"
+export SEABIOS_BUILD_BASH="$(command -v bash)"
 export TEST_LOG="$tmp/log" MAKE="$tmp/make" SEABIOS_AUTO_PULL=0 CROSS_GCC_SOURCE_AUTO_INIT=0
 for target in i686-elf x86_64-elf; do
     prefix="$(cd "$fixture" && sh build.sh cross-gcc "$tmp/output" "$target")"
@@ -81,4 +83,3 @@ if (cd "$fixture" && sh build.sh cross-gcc "$tmp/output" i686-elf) >"$tmp/error"
 fi
 grep -q 'differs from committed pin' "$tmp/error"
 echo 'Cross-GCC pin, stage order, cache, and real ELF32/ELF64 link fixtures passed'
-
