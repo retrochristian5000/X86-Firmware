@@ -26,6 +26,7 @@
 #include <limits.h>
 #include <errno.h>
 #include <poll.h>
+#include <termios.h>
 #include <wchar.h>
 
 #include "dialog.h"
@@ -33,6 +34,10 @@
 volatile sig_atomic_t dialog_interrupted;
 bool dialog_input_lost;
 static SCREEN *dialog_screen;
+#ifdef PDCURSES
+static struct termios original_tty;
+static bool original_tty_valid;
+#endif
 
 struct dialog_info dlg;
 struct dialog_glyphs glyphs;
@@ -583,6 +588,7 @@ int init_dialog(const char *backtitle)
 		fputs("SeaBIOS menuconfig: use matched PDCursesMod VT headers and library.\n", stderr);
 		return -1;
 	}
+	original_tty_valid = tcgetattr(STDIN_FILENO, &original_tty) == 0;
 #endif
 	screen = newterm(NULL, stdout, stdin);
 
@@ -639,7 +645,16 @@ void end_dialog(void)
 	/* endwin restores the terminal mode and cursor itself. Refreshing
 	 * the discarded menu first can block on terminal output or repaint
 	 * a screen the user is trying to leave. */
-	endwin();
+#ifdef PDCURSES
+	/* VT endwin() flushes input via select/fgetc, which never drains a
+	 * hung-up descriptor. Restore the mode directly if it is still
+	 * usable, then free the screen without entering that EOF loop. */
+	if (dialog_input_lost) {
+		if (original_tty_valid)
+			tcsetattr(STDIN_FILENO, TCSANOW, &original_tty);
+	} else
+#endif
+		endwin();
 	delscreen(dialog_screen);
 	dialog_screen = NULL;
 }
@@ -868,6 +883,17 @@ int first_alpha(const char *string, const char *exempt)
 	return 0;
 }
 
+static bool terminal_available(int timeout)
+{
+	struct pollfd input = { .fd = STDIN_FILENO, .events = POLLIN };
+	int ready = poll(&input, 1, timeout);
+
+	if ((ready > 0 && (input.revents & (POLLHUP | POLLERR | POLLNVAL))) ||
+	    (ready < 0 && errno != EINTR))
+		dialog_input_lost = true;
+	return !dialog_input_lost;
+}
+
 /* Let curses decode escape sequences in keypad mode. A single or double Escape
  * cancels a dialog, but another pending key (including KEY_RESIZE) is
  * pushed back exactly once, instead of disabling keypad and draining
@@ -878,6 +904,10 @@ int on_key_esc(WINDOW *win)
 
 	if (dialog_interrupted || dialog_input_lost)
 		return KEY_ESC;
+#ifdef PDCURSES
+	if (!terminal_available(0))
+		return KEY_ESC;
+#endif
 	wtimeout(win, 0);
 	key = wgetch(win);
 	wtimeout(win, -1);
@@ -903,11 +933,20 @@ int dialog_getch(WINDOW *win)
 {
 	int key;
 
+#ifdef PDCURSES
+	/* Keep VT's decoder out of blocked reads: it interprets fgetc(EOF)
+	 * as the start of a UTF-8 sequence. Poll the descriptor ourselves. */
+	wtimeout(win, 0);
+#else
 	wtimeout(win, 250);
+#endif
 	while (!dialog_interrupted && !dialog_input_lost) {
-		struct pollfd input = { .fd = STDIN_FILENO, .events = POLLIN };
-		int error, ready;
+		int error;
 
+#ifdef PDCURSES
+		if (!terminal_available(0))
+			break;
+#endif
 		errno = 0;
 		key = wgetch(win);
 		error = errno;
@@ -921,11 +960,15 @@ int dialog_getch(WINDOW *win)
 #endif
 			return key == KEY_ENTER || key == '\r' ? '\n' : key;
 		}
-		ready = poll(&input, 1, 0);
-		if ((ready > 0 && (input.revents & (POLLHUP | POLLERR | POLLNVAL))) ||
-		    (ready < 0 && errno != EINTR) ||
-		    (error && error != EINTR && error != EAGAIN && error != EWOULDBLOCK))
+		if (error && error != EINTR && error != EAGAIN && error != EWOULDBLOCK) {
 			dialog_input_lost = true;
+			break;
+		}
+#ifdef PDCURSES
+		terminal_available(250);
+#else
+		terminal_available(0);
+#endif
 	}
 	wtimeout(win, -1);
 	return KEY_ESC;
