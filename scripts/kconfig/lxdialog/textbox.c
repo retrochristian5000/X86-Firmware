@@ -97,6 +97,10 @@ do_resize:
 		else
 			width = 0;
 
+	if (height < 5 || width < 12 || height > getmaxy(stdscr) ||
+	    width > getmaxx(stdscr))
+		return -ERRDISPLAYTOOSMALL;
+
 	/* center dialog box on screen */
 	x = (getmaxx(stdscr) - width) / 2;
 	y = (getmaxy(stdscr) - height) / 2;
@@ -104,12 +108,18 @@ do_resize:
 	draw_shadow(stdscr, y, x, height, width);
 
 	dialog = newwin(height, width, y, x);
+	if (!dialog)
+		return -ERRDISPLAYTOOSMALL;
 	keypad(dialog, TRUE);
 
 	/* Create window for box region, used for scrolling text */
 	boxh = height - 4;
 	boxw = width - 2;
 	box = subwin(dialog, boxh, boxw, y + 1, x + 1);
+	if (!box) {
+		delwin(dialog);
+		return -ERRDISPLAYTOOSMALL;
+	}
 	wattrset(box, dlg.dialog.atr);
 	wbkgdset(box, dlg.dialog.atr & A_COLOR);
 
@@ -134,7 +144,7 @@ do_resize:
 	getyx(dialog, cur_y, cur_x);	/* Save cursor position */
 
 	/* Print first page of text */
-	attr_clear(box, boxh, boxw, dlg.dialog.atr);
+	attr_clear(box, dlg.dialog.atr);
 	refresh_text_box(dialog, box, boxh, boxw, cur_y, cur_x, update_text,
 			 data);
 
@@ -349,16 +359,7 @@ static void print_line(WINDOW * win, int row, int width)
 	waddnstr(win, line, MIN(strlen(line), width - 2));
 
 	/* Clear 'residue' of previous line */
-#if OLD_NCURSES
-	{
-		int x = getcurx(win);
-		int i;
-		for (i = 0; i < width - x; i++)
-			waddch(win, ' ');
-	}
-#else
 	wclrtoeol(win);
-#endif
 }
 
 /*
@@ -401,8 +402,7 @@ static void print_position(WINDOW * win)
 	int percent;
 
 	wattrset(win, dlg.position_indicator.atr);
-	wbkgdset(win, dlg.position_indicator.atr & A_COLOR);
-	percent = (page - buf) * 100 / strlen(buf);
+	percent = *buf ? (page - buf) * 100 / strlen(buf) : 100;
 	wmove(win, getmaxy(win) - 3, getmaxx(win) - 9);
 	wprintw(win, "(%3d%%)", percent);
 }

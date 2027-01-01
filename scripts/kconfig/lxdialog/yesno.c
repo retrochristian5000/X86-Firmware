@@ -57,6 +57,8 @@ do_resize:
 	draw_shadow(stdscr, y, x, height, width);
 
 	dialog = newwin(height, width, y, x);
+	if (!dialog)
+		return -ERRDISPLAYTOOSMALL;
 	keypad(dialog, TRUE);
 
 	draw_box(dialog, 0, 0, height, width,

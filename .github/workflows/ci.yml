@@ -28,6 +28,7 @@ jobs:
           make CC=false HOSTCC=clang PKG_CONFIG=false OUT=out-menu/ KCONFIG_CONFIG="$PWD/.config-menu" menuconfig-build
           file out-menu/scripts/kconfig/mconf
           python3 scripts/test-menuconfig-terminal.py out-menu/scripts/kconfig/mconf .config-menu
+          HOSTCC=clang python3 scripts/test-menuconfig-render.py out-menu/scripts/kconfig/.whp-curses.mk
 
   darwin-legacy:
     runs-on: ubuntu-24.04
@@ -79,6 +80,7 @@ jobs:
           make CC=false HOSTCC=cc KCONFIG_CONFIG="$PWD/.config-menu" olddefconfig
           make CC=false HOSTCC=cc KCONFIG_CONFIG="$PWD/.config-menu" menuconfig-build
           python3 scripts/test-menuconfig-terminal.py out/scripts/kconfig/mconf .config-menu
+          HOSTCC=cc python3 scripts/test-menuconfig-render.py out/scripts/kconfig/.whp-curses.mk
 
       - name: Verify Kconfig defaults and round trip
         run: |

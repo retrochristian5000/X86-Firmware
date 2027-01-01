@@ -76,15 +76,8 @@ static void do_print_item(WINDOW * win, const char *item, int line_y,
 	/* Clear 'residue' of last item */
 	wattrset(win, dlg.menubox.atr);
 	wmove(win, line_y, 0);
-#if OLD_NCURSES
-	{
-		int i;
-		for (i = 0; i < menu_width; i++)
-			waddch(win, ' ');
-	}
-#else
 	wclrtoeol(win);
-#endif
+
 	wattrset(win, selected ? dlg.item_selected.atr : dlg.item.atr);
 	mvwaddstr(win, line_y, item_x, menu_item);
 	if (hotkey) {
@@ -209,6 +202,8 @@ do_resize:
 	draw_shadow(stdscr, y, x, height, width);
 
 	dialog = newwin(height, width, y, x);
+	if (!dialog)
+		return -ERRDISPLAYTOOSMALL;
 	keypad(dialog, TRUE);
 
 	draw_box(dialog, 0, 0, height, width,
@@ -233,6 +228,11 @@ do_resize:
 	/* create new window for the menu */
 	menu = subwin(dialog, menu_height, menu_width,
 		      y + box_y + 1, x + box_x + 1);
+	if (!menu) {
+		delwin(dialog);
+		return -ERRDISPLAYTOOSMALL;
+	}
+	wbkgdset(menu, ' ' | (dlg.menubox.atr & A_COLOR));
 	keypad(menu, TRUE);
 
 	/* draw a box around the menu items */
@@ -282,23 +282,23 @@ do_resize:
 	while (key != KEY_ESC) {
 		key = dialog_getch(menu);
 
-		if (key < 256 && isalpha(key))
+		if (key >= 0 && key < 256 && isalpha(key))
 			key = tolower(key);
 
-		if (strchr("ynmh", key))
+		if (key <= 0 || key >= 256 || strchr("ynmh", key))
 			i = max_choice;
 		else {
 			for (i = choice + 1; i < max_choice; i++) {
 				item_set(scroll + i);
 				j = first_alpha(item_str(), "YyNnMmHh");
-				if (key == tolower(item_str()[j]))
+				if (key == tolower((unsigned char)item_str()[j]))
 					break;
 			}
 			if (i == max_choice)
 				for (i = 0; i < max_choice; i++) {
 					item_set(scroll + i);
 					j = first_alpha(item_str(), "YyNnMmHh");
-					if (key == tolower(item_str()[j]))
+					if (key == tolower((unsigned char)item_str()[j]))
 						break;
 				}
 		}

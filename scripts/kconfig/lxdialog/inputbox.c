@@ -56,9 +56,9 @@ int dialog_inputbox(const char *title, const char *prompt, int height, int width
 		snprintf(instr, sizeof(dialog_input_result), "%s", init);
 
 do_resize:
-	if (getmaxy(stdscr) <= (height - INPUTBOX_HEIGTH_MIN))
+	if (getmaxy(stdscr) < (height + INPUTBOX_HEIGTH_MIN))
 		return -ERRDISPLAYTOOSMALL;
-	if (getmaxx(stdscr) <= (width - INPUTBOX_WIDTH_MIN))
+	if (getmaxx(stdscr) < (width + INPUTBOX_WIDTH_MIN))
 		return -ERRDISPLAYTOOSMALL;
 
 	/* center dialog box on screen */
@@ -68,6 +68,8 @@ do_resize:
 	draw_shadow(stdscr, y, x, height, width);
 
 	dialog = newwin(height, width, y, x);
+	if (!dialog)
+		return -ERRDISPLAYTOOSMALL;
 	keypad(dialog, TRUE);
 
 	draw_box(dialog, 0, 0, height, width,
@@ -126,6 +128,7 @@ do_resize:
 			case KEY_DOWN:
 				break;
 			case KEY_BACKSPACE:
+			case 8:
 			case 127:
 				if (pos) {
 					wattrset(dialog, dlg.inputbox.atr);
@@ -194,7 +197,7 @@ do_resize:
 				}
 				continue;
 			default:
-				if (key < 0x100 && isprint(key)) {
+				if (key >= 0 && key < 0x100 && isprint(key)) {
 					if (len < MAX_LEN) {
 						wattrset(dialog, dlg.inputbox.atr);
 						if (pos < len) {

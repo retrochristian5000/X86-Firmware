@@ -28,6 +28,8 @@ int saved_x, saved_y;
 
 struct dialog_info dlg;
 
+static bool color_enabled;
+
 static void set_mono_theme(void)
 {
 	dlg.screen.atr = A_NORMAL;
@@ -162,63 +164,66 @@ static void set_bluetitle_theme(void)
 static int set_theme(const char *theme)
 {
 	int use_color = 1;
-	if (!theme)
-		set_bluetitle_theme();
-	else if (strcmp(theme, "classic") == 0)
+	if (theme && strcmp(theme, "classic") == 0)
 		set_classic_theme();
-	else if (strcmp(theme, "bluetitle") == 0)
-		set_bluetitle_theme();
-	else if (strcmp(theme, "blackbg") == 0)
+	else if (theme && strcmp(theme, "blackbg") == 0)
 		set_blackbg_theme();
-	else if (strcmp(theme, "mono") == 0)
+	else if (theme && strcmp(theme, "mono") == 0)
 		use_color = 0;
+	else
+		set_bluetitle_theme();
 
 	return use_color;
 }
 
-static void init_one_color(struct dialog_color *color)
+static bool init_dialog_colors(void)
 {
-	static int pair = 0;
+	struct dialog_color *colors[] = {
+		&dlg.screen,
+		&dlg.shadow,
+		&dlg.dialog,
+		&dlg.title,
+		&dlg.border,
+		&dlg.button_active,
+		&dlg.button_inactive,
+		&dlg.button_key_active,
+		&dlg.button_key_inactive,
+		&dlg.button_label_active,
+		&dlg.button_label_inactive,
+		&dlg.inputbox,
+		&dlg.inputbox_border,
+		&dlg.searchbox,
+		&dlg.searchbox_title,
+		&dlg.searchbox_border,
+		&dlg.position_indicator,
+		&dlg.menubox,
+		&dlg.menubox_border,
+		&dlg.item,
+		&dlg.item_selected,
+		&dlg.tag,
+		&dlg.tag_selected,
+		&dlg.tag_key,
+		&dlg.tag_key_selected,
+		&dlg.check,
+		&dlg.check_selected,
+		&dlg.uarrow,
+		&dlg.darrow,
+	};
+	size_t i;
 
-	pair++;
-	init_pair(pair, color->fg, color->bg);
-	if (color->hl)
-		color->atr = A_BOLD | COLOR_PAIR(pair);
-	else
-		color->atr = COLOR_PAIR(pair);
-}
+	/* Pair zero is reserved. Never select an uninitialized color pair,
+	 * even on a terminal that advertises color but has a small palette. */
+	if (COLORS < 8 || COLOR_PAIRS <= sizeof(colors) / sizeof(colors[0]))
+		return false;
+	for (i = 0; i < sizeof(colors) / sizeof(colors[0]); i++) {
+		struct dialog_color *color = colors[i];
+		short pair = i + 1;
 
-static void init_dialog_colors(void)
-{
-	init_one_color(&dlg.screen);
-	init_one_color(&dlg.shadow);
-	init_one_color(&dlg.dialog);
-	init_one_color(&dlg.title);
-	init_one_color(&dlg.border);
-	init_one_color(&dlg.button_active);
-	init_one_color(&dlg.button_inactive);
-	init_one_color(&dlg.button_key_active);
-	init_one_color(&dlg.button_key_inactive);
-	init_one_color(&dlg.button_label_active);
-	init_one_color(&dlg.button_label_inactive);
-	init_one_color(&dlg.inputbox);
-	init_one_color(&dlg.inputbox_border);
-	init_one_color(&dlg.searchbox);
-	init_one_color(&dlg.searchbox_title);
-	init_one_color(&dlg.searchbox_border);
-	init_one_color(&dlg.position_indicator);
-	init_one_color(&dlg.menubox);
-	init_one_color(&dlg.menubox_border);
-	init_one_color(&dlg.item);
-	init_one_color(&dlg.item_selected);
-	init_one_color(&dlg.tag);
-	init_one_color(&dlg.tag_selected);
-	init_one_color(&dlg.tag_key);
-	init_one_color(&dlg.tag_key_selected);
-	init_one_color(&dlg.check);
-	init_one_color(&dlg.check_selected);
-	init_one_color(&dlg.uarrow);
-	init_one_color(&dlg.darrow);
+		if (init_pair(pair, color->fg, color->bg) == ERR)
+			return false;
+		color->atr = COLOR_PAIR(pair) | (color->hl ? A_BOLD : 0);
+	}
+	return true;
 }
 
 /*
@@ -226,30 +231,19 @@ static void init_dialog_colors(void)
  */
 static void color_setup(const char *theme)
 {
-	int use_color;
-
-	use_color = set_theme(theme);
-	if (use_color && has_colors()) {
-		start_color();
-		init_dialog_colors();
-	} else
+	color_enabled = set_theme(theme) && has_colors() &&
+		start_color() != ERR && init_dialog_colors();
+	if (!color_enabled)
 		set_mono_theme();
 }
 
-/*
- * Set window to attribute 'attr'
- */
-void attr_clear(WINDOW * win, int height, int width, chtype attr)
+/* Clear the entire window with its intended background, without writing
+ * through the lower-right cell (which may wrap or return ERR). */
+void attr_clear(WINDOW *win, chtype attr)
 {
-	int i, j;
-
+	wbkgdset(win, ' ' | attr);
+	werase(win);
 	wattrset(win, attr);
-	for (i = 0; i < height; i++) {
-		wmove(win, i, 0);
-		for (j = 0; j < width; j++)
-			waddch(win, ' ');
-	}
-	touchwin(win);
 }
 
 void dialog_clear(void)
@@ -259,14 +253,14 @@ void dialog_clear(void)
 	lines = getmaxy(stdscr);
 	columns = getmaxx(stdscr);
 
-	attr_clear(stdscr, lines, columns, dlg.screen.atr);
+	attr_clear(stdscr, dlg.screen.atr);
 	/* Display background title if it exists ... - SLH */
-	if (dlg.backtitle != NULL) {
+	if (dlg.backtitle != NULL && lines >= 2 && columns >= 10) {
 		int i, len = 0, skip = 0;
 		struct subtitle_list *pos;
 
 		wattrset(stdscr, dlg.screen.atr);
-		mvwaddstr(stdscr, 0, 1, (char *)dlg.backtitle);
+		mvwaddnstr(stdscr, 0, 1, dlg.backtitle, columns - 2);
 
 		for (pos = dlg.subtitles; pos != NULL; pos = pos->next) {
 			/* 3 is for the arrow and spaces */
@@ -514,23 +508,44 @@ draw_box(WINDOW * win, int y, int x, int height, int width,
  * Draw shadows along the right and bottom edge to give a more 3D look
  * to the boxes
  */
-void draw_shadow(WINDOW * win, int y, int x, int height, int width)
+static void shadow_span(WINDOW *win, int y, int left, int right)
 {
-	int i;
+	int x;
+	chtype attr = dlg.shadow.atr;
+	short pair = PAIR_NUMBER(attr);
 
-	if (has_colors()) {	/* Whether terminal supports color? */
-		wattrset(win, dlg.shadow.atr);
-		wmove(win, y + height, x + 2);
-		for (i = 0; i < width; i++)
-			waddch(win, winch(win) & A_CHARTEXT);
-		for (i = y + 1; i < y + height + 1; i++) {
-			wmove(win, i, x + width);
-			waddch(win, winch(win) & A_CHARTEXT);
-			waddch(win, winch(win) & A_CHARTEXT);
-		}
-		wnoutrefresh(win);
+	for (x = left; x < right; x++) {
+		chtype cell = mvwinch(win, y, x);
+
+		/* Preserve alternate-character-set state for line-drawing glyphs. */
+		mvwchgat(win, y, x, 1, (attr & ~A_COLOR) |
+			 (cell & A_ALTCHARSET), pair, NULL);
 	}
 }
+
+void draw_shadow(WINDOW *win, int y, int x, int height, int width)
+{
+	int i, rows, cols, left, right;
+
+	if (!color_enabled)
+		return;
+	getmaxyx(win, rows, cols);
+	/* Change attributes in place instead of overwriting glyphs, and
+	 * clip at the edge so drawing cannot wrap into the next line. */
+	if (y + height < rows && y + height >= 0) {
+		left = MAX(0, x + 2);
+		right = MIN(cols, x + width + 2);
+		if (right > left)
+			shadow_span(win, y + height, left, right);
+	}
+	left = MAX(0, x + width);
+	right = MIN(cols, x + width + 2);
+	if (right > left)
+		for (i = MAX(0, y + 1); i < MIN(rows, y + height + 1); i++)
+			shadow_span(win, i, left, right);
+	wnoutrefresh(win);
+}
+
 
 /*
  *  Return the position of the first alphabetic character in a string.
@@ -540,7 +555,7 @@ int first_alpha(const char *string, const char *exempt)
 	int i, in_paren = 0, c;
 
 	for (i = 0; i < strlen(string); i++) {
-		c = tolower(string[i]);
+		c = tolower((unsigned char)string[i]);
 
 		if (strchr("<[(", c))
 			++in_paren;

@@ -30,7 +30,6 @@ static int list_width, check_x, item_x;
  */
 static void print_item(WINDOW * win, int choice, int selected)
 {
-	int i;
 	char *list_item = malloc(list_width + 1);
 
 	strncpy(list_item, item_str(), list_width - item_x);
@@ -39,8 +38,7 @@ static void print_item(WINDOW * win, int choice, int selected)
 	/* Clear 'residue' of last item */
 	wattrset(win, dlg.menubox.atr);
 	wmove(win, choice, 0);
-	for (i = 0; i < list_width; i++)
-		waddch(win, ' ');
+	wclrtoeol(win);
 
 	wmove(win, choice, check_x);
 	wattrset(win, selected ? dlg.check_selected.atr
@@ -146,6 +144,8 @@ do_resize:
 	draw_shadow(stdscr, y, x, height, width);
 
 	dialog = newwin(height, width, y, x);
+	if (!dialog)
+		return -ERRDISPLAYTOOSMALL;
 	keypad(dialog, TRUE);
 
 	draw_box(dialog, 0, 0, height, width,
@@ -169,7 +169,12 @@ do_resize:
 	/* create new window for the list */
 	list = subwin(dialog, list_height, list_width, y + box_y + 1,
 		      x + box_x + 1);
+	if (!list) {
+		delwin(dialog);
+		return -ERRDISPLAYTOOSMALL;
+	}
 
+	wbkgdset(list, ' ' | (dlg.menubox.atr & A_COLOR));
 	keypad(list, TRUE);
 
 	/* draw a box around the list items */
@@ -210,7 +215,8 @@ do_resize:
 
 		for (i = 0; i < max_choice; i++) {
 			item_set(i + scroll);
-			if (toupper(key) == toupper(item_str()[0]))
+			if (key >= 0 && key < 256 &&
+			    toupper(key) == toupper((unsigned char)item_str()[0]))
 				break;
 		}
 

@@ -849,7 +849,6 @@ static void conf_choice(struct menu *menu)
 				show_help(menu);
 			break;
 		case KEY_ESC:
-			return;
 		case -ERRDISPLAYTOOSMALL:
 			return;
 		}
@@ -891,6 +890,7 @@ static void conf_string(struct menu *menu)
 			show_help(menu);
 			break;
 		case KEY_ESC:
+		case -ERRDISPLAYTOOSMALL:
 			return;
 		}
 	}
@@ -919,6 +919,7 @@ static void conf_load(void)
 			show_helptext(_("Load Alternate Configuration"), load_config_help);
 			break;
 		case KEY_ESC:
+		case -ERRDISPLAYTOOSMALL:
 			return;
 		}
 	}
@@ -945,6 +946,7 @@ static void conf_save(void)
 			show_helptext(_("Save Alternate Configuration"), save_config_help);
 			break;
 		case KEY_ESC:
+		case -ERRDISPLAYTOOSMALL:
 			return;
 		}
 	}
