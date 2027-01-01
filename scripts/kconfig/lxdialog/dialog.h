@@ -228,6 +228,9 @@ int dialog_text_width(const char *s, size_t n);
 int dialog_text_put(WINDOW *win, const char *s, size_t n, int skip, int cols);
 void draw_box(WINDOW * win, int y, int x, int height, int width, chtype box,
 	      chtype border);
+void draw_divider(WINDOW *win, int y, int x, int width, chtype border);
+void draw_scroll_markers(WINDOW *win, int y, int x, int height, int width,
+			 int marker_x, int count, int scroll);
 void draw_shadow(WINDOW * win, int y, int x, int height, int width);
 
 int first_alpha(const char *string, const char *exempt);

@@ -33,7 +33,7 @@ with tempfile.TemporaryDirectory() as tmp:
                     *shlex.split(flags["WHP_CURSES_LIBS"]),
                     "-o", str(binary)], check=True)
     # Build deliberately incomplete terminfo descriptions. Test the native
-    # default, forced ASCII, missing ACS, and one available graphics glyph.
+    # default, forced ASCII, missing ACS, incomplete and aliased shapes.
     database = Path(tmp) / "terminfo"
     source = Path(tmp) / "whp.ti"
     source.write_text(
@@ -41,6 +41,8 @@ with tempfile.TemporaryDirectory() as tmp:
         "    acsc@, smacs@, rmacs@, use=xterm-256color,\n"
         "whp-partialacs|WHP partial graphics,\n"
         "    acsc=qq, use=xterm-256color,\n"
+        "whp-aliasacs|WHP aliased corner and line,\n"
+        "    acsc=lqmmkkjjqqxxttuu, use=xterm-256color,\n"
         "whp-nosmacs|WHP no graphics switching,\n"
         "    smacs@, rmacs@, use=xterm-256color,\n"
         "whp-smallpalette|WHP eight pairs,\n"
@@ -57,7 +59,8 @@ with tempfile.TemporaryDirectory() as tmp:
         ("mono", "xterm-256color", "auto", "native"),
         ("unknown-theme", "xterm-256color", "ascii", "ascii"),
         ("unknown-theme", "whp-noacs", "auto", "ascii"),
-        ("unknown-theme", "whp-partialacs", "auto", "partial"),
+        ("unknown-theme", "whp-partialacs", "auto", "ascii"),
+        ("unknown-theme", "whp-aliasacs", "auto", "ascii"),
         ("unknown-theme", "whp-nosmacs", "auto", "ascii"),
     ]
     # Pick an actually available UTF-8 locale, not an OS-specific spelling.

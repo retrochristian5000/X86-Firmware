@@ -76,18 +76,59 @@ static const char *terminal_string(const char *name)
 	return value && value != (char *)-1 && *value ? value : NULL;
 }
 
+/* A mapping must occur exactly once and designate a printable cell.
+ * Distinct line primitives must not alias the same terminal character. */
+static int terminal_glyph_target(const char *mapping, char code)
+{
+	const unsigned char *p = (const unsigned char *)mapping;
+	int target = -1;
+
+	for (; p && p[0] && p[1]; p += 2) {
+		if (p[0] != (unsigned char)code)
+			continue;
+		if (target >= 0 || p[1] < 0x20 || p[1] == 0x7f)
+			return -1;
+		target = p[1];
+	}
+	return target;
+}
+
+static bool terminal_frame_valid(const char *mapping)
+{
+	const char codes[] = "lmkjqxtu";
+	bool seen[UCHAR_MAX + 1] = { false };
+	size_t i;
+
+	if (!mapping || strlen(mapping) % 2)
+		return false;
+	for (i = 0; codes[i]; i++) {
+		int target = terminal_glyph_target(mapping, codes[i]);
+
+		if (target < 0 || seen[target])
+			return false;
+		seen[target] = true;
+	}
+	return true;
+}
+
 static chtype terminal_glyph(const char *mapping, bool alternate,
 			     char code, chtype native, chtype fallback)
 {
+	int target;
 	const char *p;
 
 	if (!native || !alternate)
 		return fallback;
+	target = terminal_glyph_target(mapping, code);
+	if (target < 0)
+		return fallback;
+	/* An arrow must not be advertised as another drawing primitive. */
 	for (p = mapping; p && p[0] && p[1]; p += 2)
-		if (p[0] == code)
-			return native;
-	return fallback;
+		if (p[0] != code && (unsigned char)p[1] == target)
+			return fallback;
+	return native;
 }
+
 #endif
 
 static void glyph_setup(void)
@@ -108,6 +149,13 @@ static void glyph_setup(void)
 #define GLYPH(field, name, code, fallback) \
 	glyphs.field = terminal_glyph(map, alternate, code, ACS_##name, fallback)
 #endif
+#ifndef PDCURSES
+	/* Connected edges and junctions must use one coherent shape set.
+	 * A half-native box can produce disconnected corners on a terminal. */
+	const char *arrow_map = map;
+	if (!terminal_frame_valid(map))
+		map = NULL;
+#endif
 	GLYPH(ulcorner, ULCORNER, 'l', '+');
 	GLYPH(llcorner, LLCORNER, 'm', '+');
 	GLYPH(urcorner, URCORNER, 'k', '+');
@@ -116,6 +164,20 @@ static void glyph_setup(void)
 	GLYPH(vline, VLINE, 'x', '|');
 	GLYPH(ltee, LTEE, 't', '+');
 	GLYPH(rtee, RTEE, 'u', '+');
+#ifndef PDCURSES
+	/* Missing compile-time ACS definitions can also yield mixed frames. */
+	if (glyphs.ulcorner == '+' || glyphs.llcorner == '+' ||
+	    glyphs.urcorner == '+' || glyphs.lrcorner == '+' ||
+	    glyphs.hline == '-' || glyphs.vline == '|' ||
+	    glyphs.ltee == '+' || glyphs.rtee == '+') {
+		glyphs.ulcorner = glyphs.llcorner = '+';
+		glyphs.urcorner = glyphs.lrcorner = '+';
+		glyphs.hline = '-';
+		glyphs.vline = '|';
+		glyphs.ltee = glyphs.rtee = '+';
+	}
+	map = arrow_map;
+#endif
 	GLYPH(uarrow, UARROW, '-', '^');
 	GLYPH(darrow, DARROW, '.', 'v');
 	GLYPH(rarrow, RARROW, '+', '>');
@@ -938,6 +1000,64 @@ draw_box(WINDOW * win, int y, int x, int height, int width,
 	mvwhline(win, y + height - 1, x, border | glyphs.llcorner, 1);
 	mvwhline(win, y + height - 1, x + width - 1,
 		 border | glyphs.lrcorner, 1);
+}
+
+/* Draw a horizontal divider using the same junctions as its frame.
+ * Never advance the cursor through the right-hand junction. */
+void draw_divider(WINDOW *win, int y, int x, int width, chtype border)
+{
+	int rows, cols;
+
+	getmaxyx(win, rows, cols);
+	if (y < 0 || y >= rows || x < 0 || x >= cols)
+		return;
+	width = MIN(width, cols - x);
+	if (width < 2)
+		return;
+
+	wattrset(win, 0);
+	mvwhline(win, y, x, border | glyphs.ltee, 1);
+	if (width > 2)
+		mvwhline(win, y, x + 1, border | glyphs.hline, width - 2);
+	mvwhline(win, y, x + width - 1, border | glyphs.rtee, 1);
+}
+
+static void draw_scroll_marker(WINDOW *win, int y, int x, bool visible,
+			       chtype arrow, const char *label, chtype attr)
+{
+	int i;
+
+	wattrset(win, 0);
+	if (!visible) {
+		mvwhline(win, y, x, dlg.menubox_border.atr | glyphs.hline, 4);
+		return;
+	}
+	mvwhline(win, y, x, attr | arrow, 1);
+	for (i = 0; i < 3; i++)
+		mvwhline(win, y, x + i + 1, attr | (unsigned char)label[i], 1);
+}
+
+/* Marker positions are relative to the actual inner box. Clamp them to
+ * the horizontal edge so neither the corners nor the outer frame can
+ * be overwritten by a centered checklist or a resized window. */
+void draw_scroll_markers(WINDOW *win, int y, int x, int height, int width,
+			 int marker_x, int count, int scroll)
+{
+	int rows, cols, cy, cx;
+
+	getmaxyx(win, rows, cols);
+	if (height < 1 || width < 6 || y < 0 || x < 0 ||
+	    y >= rows || x >= cols || height > rows - y - 2 ||
+	    width > cols - x)
+		return;
+	getyx(win, cy, cx);
+	marker_x = MAX(x + 1, MIN(marker_x, x + width - 5));
+	draw_scroll_marker(win, y, marker_x, scroll > 0,
+			   glyphs.uarrow, "(-)", dlg.uarrow.atr);
+	draw_scroll_marker(win, y + height + 1, marker_x,
+			   count > height && scroll < count - height,
+			   glyphs.darrow, "(+)", dlg.darrow.atr);
+	wmove(win, cy, cx);
 }
 
 /*

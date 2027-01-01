@@ -101,48 +101,6 @@ do {									\
 } while (0)
 
 /*
- * Print the scroll indicators.
- */
-static void print_arrows(WINDOW * win, int item_no, int scroll, int y, int x,
-			 int height)
-{
-	int cur_y, cur_x;
-
-	getyx(win, cur_y, cur_x);
-
-	wmove(win, y, x);
-
-	if (scroll > 0) {
-		wattrset(win, dlg.uarrow.atr);
-		waddch(win, glyphs.uarrow);
-		waddstr(win, "(-)");
-	} else {
-		wattrset(win, dlg.menubox_border.atr);
-		waddch(win, glyphs.hline);
-		waddch(win, glyphs.hline);
-		waddch(win, glyphs.hline);
-		waddch(win, glyphs.hline);
-	}
-
-	y = y + height + 1;
-	wmove(win, y, x);
-
-	if ((height < item_no) && (scroll + height < item_no)) {
-		wattrset(win, dlg.darrow.atr);
-		waddch(win, glyphs.darrow);
-		waddstr(win, "(+)");
-	} else {
-		wattrset(win, dlg.menubox_border.atr);
-		waddch(win, glyphs.hline);
-		waddch(win, glyphs.hline);
-		waddch(win, glyphs.hline);
-		waddch(win, glyphs.hline);
-	}
-
-	wmove(win, cur_y, cur_x);
-}
-
-/*
  * Display the termination buttons.
  */
 static void print_buttons(WINDOW * win, int height, int width, int selected)
@@ -198,11 +156,7 @@ do_resize:
 
 	draw_box(dialog, 0, 0, height, width,
 		 dlg.dialog.atr, dlg.border.atr);
-	wattrset(dialog, dlg.border.atr);
-	mvwaddch(dialog, height - 3, 0, glyphs.ltee);
-	for (i = 0; i < width - 2; i++)
-		waddch(dialog, glyphs.hline);
-	waddch(dialog, glyphs.rtee);
+	draw_divider(dialog, height - 3, 0, width, dlg.border.atr);
 	wattrset(dialog, dlg.dialog.atr);
 	wbkgdset(dialog, ' ' | (dlg.dialog.atr & A_COLOR));
 
@@ -263,8 +217,8 @@ do_resize:
 	for (i = 0; i < max_choice; i++)
 		print_item(scroll + i, i, i == choice);
 
-	print_arrows(dialog, item_count(), scroll,
-		     box_y, box_x + item_x + 1, menu_height);
+	draw_scroll_markers(dialog, box_y, box_x, menu_height, menu_width + 2,
+			    box_x + item_x + 1, item_count(), scroll);
 
 	print_buttons(dialog, height, width, button);
 	wmove(menu, choice, item_x + 1);
@@ -340,8 +294,8 @@ do_resize:
 				print_item(scroll + i, i, i == choice);
 			wmove(menu, choice, item_x + 1);
 
-			print_arrows(dialog, item_count(), scroll,
-				     box_y, box_x + item_x + 1, menu_height);
+			draw_scroll_markers(dialog, box_y, box_x, menu_height, menu_width + 2,
+			    box_x + item_x + 1, item_count(), scroll);
 
 			dialog_refresh(dialog, menu, menu);
 

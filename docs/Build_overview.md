@@ -113,7 +113,8 @@ MENUCONFIG_GLYPHS=ascii MENUCONFIG_TEXT=ascii ./build.sh menuconfig
 
 Terminal fonts are selected by the terminal emulator, not ncurses or the
 firmware. Menuconfig checks the terminal's advertised alternate graphics
-characters and uses printable ASCII for missing mappings. If boxes or
+characters and uses a complete printable ASCII frame if connected line shapes
+are missing or share the same mapping. Arrows are validated independently. If boxes or
 arrows still appear as incorrect characters (for example with a custom
 font or inaccurate terminfo), use a plain ASCII menu without changing
 the terminal's global settings:

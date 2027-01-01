@@ -40,7 +40,7 @@ static void print_buttons(WINDOW * dialog, int height, int width, int selected)
  */
 int dialog_yesno(const char *title, const char *prompt, int height, int width)
 {
-	int i, x, y, key = 0, button = 0;
+	int x, y, key = 0, button = 0;
 	WINDOW *dialog;
 
 do_resize:
@@ -63,11 +63,7 @@ do_resize:
 
 	draw_box(dialog, 0, 0, height, width,
 		 dlg.dialog.atr, dlg.border.atr);
-	wattrset(dialog, dlg.border.atr);
-	mvwaddch(dialog, height - 3, 0, glyphs.ltee);
-	for (i = 0; i < width - 2; i++)
-		waddch(dialog, glyphs.hline);
-	waddch(dialog, glyphs.rtee);
+	draw_divider(dialog, height - 3, 0, width, dlg.border.atr);
 	wattrset(dialog, dlg.dialog.atr);
 
 	print_title(dialog, title, width);

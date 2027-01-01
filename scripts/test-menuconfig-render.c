@@ -18,7 +18,6 @@ int main(int argc, char **argv)
 	bool no_bold = !strcmp(palette, "no-bold");
 	const char *mode = argc > 2 ? argv[2] : "native";
 	bool ascii = !strcmp(mode, "ascii");
-	bool partial = !strcmp(mode, "partial");
 
 	assert(setlocale(LC_ALL, "") != NULL);
 	assert(init_dialog("SeaBIOS menuconfig regression") == 0);
@@ -62,10 +61,8 @@ int main(int argc, char **argv)
 		assert(dlg.item_selected.atr != dlg.item.atr);
 	}
 
-	/* Test the selected cells, not just curses' compiled ACS macros.
-	 * An incomplete table may keep its good horizontal glyph while the
-	 * remaining cells use printable, single-column ASCII. */
-	if (ascii || partial) {
+	/* A partial or aliased frame uses a coherent ASCII shape set. */
+	if (ascii) {
 		assert(glyphs.ulcorner == '+' && glyphs.llcorner == '+');
 		assert(glyphs.urcorner == '+' && glyphs.lrcorner == '+');
 		assert(glyphs.vline == '|' && glyphs.ltee == '+');
@@ -100,6 +97,33 @@ int main(int argc, char **argv)
 	assert((mvwinch(win, 4, 0) & (A_CHARTEXT | A_ALTCHARSET)) == glyphs.llcorner);
 	assert((mvwinch(win, 4, 11) & (A_CHARTEXT | A_ALTCHARSET)) == glyphs.lrcorner);
 	assert((mvwinch(win, 2, 5) & A_CHARTEXT) == ' ');
+	/* Even a divider ending at the window edge must preserve the
+	 * bottom row and its corners with scrolling enabled. */
+	draw_divider(win, 2, 0, 12, dlg.border.atr);
+	assert((mvwinch(win, 2, 0) & (A_CHARTEXT | A_ALTCHARSET)) == glyphs.ltee);
+	assert((mvwinch(win, 2, 11) & (A_CHARTEXT | A_ALTCHARSET)) == glyphs.rtee);
+	assert((mvwinch(win, 2, 6) & (A_CHARTEXT | A_ALTCHARSET)) == glyphs.hline);
+	assert((mvwinch(win, 4, 0) & (A_CHARTEXT | A_ALTCHARSET)) == glyphs.llcorner);
+	assert((mvwinch(win, 4, 11) & (A_CHARTEXT | A_ALTCHARSET)) == glyphs.lrcorner);
+
+	/* Overlarge arrow positions must be clamped between corners.
+	 * When a direction becomes unavailable, erase all four marker cells. */
+	draw_scroll_markers(win, 0, 0, 3, 12, 100, 10, 1);
+	assert((mvwinch(win, 0, 7) & (A_CHARTEXT | A_ALTCHARSET)) == glyphs.uarrow);
+	assert((mvwinch(win, 0, 8) & A_CHARTEXT) == '(');
+	assert((mvwinch(win, 0, 10) & A_CHARTEXT) == ')');
+	assert((mvwinch(win, 4, 7) & (A_CHARTEXT | A_ALTCHARSET)) == glyphs.darrow);
+	assert((mvwinch(win, 0, 11) & (A_CHARTEXT | A_ALTCHARSET)) == glyphs.urcorner);
+	assert((mvwinch(win, 4, 11) & (A_CHARTEXT | A_ALTCHARSET)) == glyphs.lrcorner);
+	draw_scroll_markers(win, 0, 0, 3, 12, 100, 3, 0);
+	for (i = 7; i <= 10; i++) {
+		assert((mvwinch(win, 0, i) & (A_CHARTEXT | A_ALTCHARSET)) == glyphs.hline);
+		assert((mvwinch(win, 4, i) & (A_CHARTEXT | A_ALTCHARSET)) == glyphs.hline);
+	}
+	/* Invalid frame bounds cannot paint unrelated cells. */
+	draw_scroll_markers(win, -1, 0, 3, 12, 7, 10, 1);
+	assert((mvwinch(win, 0, 7) & (A_CHARTEXT | A_ALTCHARSET)) == glyphs.hline);
+
 	/* A requested rectangle stretching beyond the window is clipped. */
 	draw_box(win, 3, 9, 10, 10, dlg.dialog.atr, dlg.border.atr);
 	assert((mvwinch(win, 3, 9) & (A_CHARTEXT | A_ALTCHARSET)) == glyphs.ulcorner);
