@@ -115,7 +115,7 @@ do_resize:
 	/* Create window for box region, used for scrolling text */
 	boxh = height - 4;
 	boxw = width - 2;
-	box = subwin(dialog, boxh, boxw, y + 1, x + 1);
+	box = derwin(dialog, boxh, boxw, 1, 1);
 	if (!box) {
 		delwin(dialog);
 		return -ERRDISPLAYTOOSMALL;
@@ -250,7 +250,7 @@ do_resize:
 				done = true;
 			break;
 		case KEY_RESIZE:
-			back_lines(height);
+			back_lines(page_length);
 			delwin(box);
 			delwin(dialog);
 			on_key_resize();

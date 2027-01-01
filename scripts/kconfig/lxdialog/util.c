@@ -511,17 +511,22 @@ void dialog_clear(void)
 		while (i++ < columns - 1)
 			waddch(stdscr, glyphs.hline);
 	}
-	wnoutrefresh(stdscr);
 }
 
 /* Compose overlapping windows in a defined order. Subwindows share cells,
  * but curses implementations differ in how their dirty lines propagate.
- * Stage both windows before a single physical update; put the cursor on
+ * Stage the background, frame and content before one physical update; put the cursor on
  * the input window rather than whichever window happened to draw last. */
 int dialog_refresh(WINDOW *frame, WINDOW *content, WINDOW *focus)
 {
 	int y, x, cy, cx;
 
+	/* The virtual screen can retain cells of a previously larger dialog.
+	 * Recompose the background even when it did not itself change.
+	 * doupdate still emits only the physical differences. */
+	if (frame != stdscr &&
+	    (touchwin(stdscr) == ERR || wnoutrefresh(stdscr) == ERR))
+		return ERR;
 	if (touchwin(frame) == ERR || wnoutrefresh(frame) == ERR)
 		return ERR;
 	if (content && (touchwin(content) == ERR ||
@@ -625,12 +630,15 @@ void print_title(WINDOW *dialog, const char *title, int width)
  * characters '\n' are properly processed. Long words are split only
  * at complete characters, and the prompt never writes through the frame.
  */
-void print_autowrap(WINDOW * win, const char *prompt, int width, int y, int x)
+void print_autowrap(WINDOW * win, const char *prompt, int width, int y, int x, int bottom)
 {
 	int cur_x = x, cur_y = y;
 	int right = width - x;
-	int bottom = getmaxy(win) - 5;
 	const char *word = prompt;
+
+	bottom = MIN(bottom, getmaxy(win) - 2);
+	if (y > bottom || right <= x)
+		return;
 
 	if (!strchr(prompt, '\n') &&
 	    dialog_text_width(prompt, strlen(prompt)) <= right - x) {
@@ -682,9 +690,13 @@ void print_autowrap(WINDOW * win, const char *prompt, int width, int y, int x)
  */
 void print_button(WINDOW * win, const char *label, int y, int x, int selected)
 {
-	int temp = MIN(8, strspn(label, " "));
-	int used = 0;
+	int max_label = MIN(8, getmaxx(win) - x - 3);
+	int temp, used = 0;
 	size_t first;
+
+	if (x < 0 || y < 0 || y >= getmaxy(win) || max_label < 0)
+		return;
+	temp = MIN(max_label, strspn(label, " "));
 
 	wmove(win, y, x);
 	wattrset(win, selected ? dlg.button_active.atr
@@ -700,13 +712,13 @@ void print_button(WINDOW * win, const char *label, int y, int x, int selected)
 	first = dialog_text_next(label, strlen(label));
 	wattrset(win, selected ? dlg.button_key_active.atr
 		 : dlg.button_key_inactive.atr);
-	if (first && dialog_text_width(label, first) <= 8 - used) {
-		used += dialog_text_put(win, label, first, 0, 8 - used);
+	if (first && dialog_text_width(label, first) <= max_label - used) {
+		used += dialog_text_put(win, label, first, 0, max_label - used);
 		label += first;
 	}
 	wattrset(win, selected ? dlg.button_label_active.atr
 		 : dlg.button_label_inactive.atr);
-	dialog_text_put(win, label, strlen(label), 0, 8 - used);
+	dialog_text_put(win, label, strlen(label), 0, max_label - used);
 	wattrset(win, selected ? dlg.button_active.atr
 		 : dlg.button_inactive.atr);
 	waddch(win, '>');
@@ -720,31 +732,37 @@ void
 draw_box(WINDOW * win, int y, int x, int height, int width,
 	 chtype box, chtype border)
 {
-	int i, j;
+	int i, rows, cols;
 
+	getmaxyx(win, rows, cols);
+	if (y < 0 || x < 0 || y >= rows || x >= cols)
+		return;
+	height = MIN(height, rows - y);
+	width = MIN(width, cols - x);
+	if (height < 2 || width < 2)
+		return;
+
+	/* Line primitives do not advance across the lower-right cell.
+	 * waddch there can wrap or return ERR even after drawing it. */
 	wattrset(win, 0);
-	for (i = 0; i < height; i++) {
-		wmove(win, y + i, x);
-		for (j = 0; j < width; j++)
-			if (!i && !j)
-				waddch(win, border | glyphs.ulcorner);
-			else if (i == height - 1 && !j)
-				waddch(win, border | glyphs.llcorner);
-			else if (!i && j == width - 1)
-				waddch(win, border | glyphs.urcorner);
-			else if (i == height - 1 && j == width - 1)
-				waddch(win, border | glyphs.lrcorner);
-			else if (!i)
-				waddch(win, border | glyphs.hline);
-			else if (i == height - 1)
-				waddch(win, border | glyphs.hline);
-			else if (!j)
-				waddch(win, border | glyphs.vline);
-			else if (j == width - 1)
-				waddch(win, border | glyphs.vline);
-			else
-				waddch(win, box | ' ');
+	for (i = 1; i < height - 1; i++)
+		if (width > 2)
+			mvwhline(win, y + i, x + 1, box | ' ', width - 2);
+	if (width > 2) {
+		mvwhline(win, y, x + 1, border | glyphs.hline, width - 2);
+		mvwhline(win, y + height - 1, x + 1,
+			 border | glyphs.hline, width - 2);
 	}
+	if (height > 2) {
+		mvwvline(win, y + 1, x, border | glyphs.vline, height - 2);
+		mvwvline(win, y + 1, x + width - 1,
+			 border | glyphs.vline, height - 2);
+	}
+	mvwhline(win, y, x, border | glyphs.ulcorner, 1);
+	mvwhline(win, y, x + width - 1, border | glyphs.urcorner, 1);
+	mvwhline(win, y + height - 1, x, border | glyphs.llcorner, 1);
+	mvwhline(win, y + height - 1, x + width - 1,
+		 border | glyphs.lrcorner, 1);
 }
 
 /*
@@ -786,7 +804,6 @@ void draw_shadow(WINDOW *win, int y, int x, int height, int width)
 	if (right > left)
 		for (i = MAX(0, y + 1); i < MIN(rows, y + height + 1); i++)
 			shadow_span(win, i, left, right);
-	wnoutrefresh(win);
 }
 
 

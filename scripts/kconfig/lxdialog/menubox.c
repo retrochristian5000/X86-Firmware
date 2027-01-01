@@ -206,15 +206,14 @@ do_resize:
 	print_title(dialog, title, width);
 
 	wattrset(dialog, dlg.dialog.atr);
-	print_autowrap(dialog, prompt, width - 2, 1, 3);
+	print_autowrap(dialog, prompt, width - 2, 1, 3, height - menu_height - 6);
 
 	menu_width = width - 6;
 	box_y = height - menu_height - 5;
 	box_x = (width - menu_width) / 2 - 1;
 
 	/* create new window for the menu */
-	menu = subwin(dialog, menu_height, menu_width,
-		      y + box_y + 1, x + box_x + 1);
+	menu = derwin(dialog, menu_height, menu_width, box_y + 1, box_x + 1);
 	if (!menu) {
 		delwin(dialog);
 		return -ERRDISPLAYTOOSMALL;
@@ -403,9 +402,9 @@ do_resize:
 		case KEY_RESIZE:
 			saved_choice = scroll + choice;
 			*s_scroll = scroll;
-			on_key_resize();
 			delwin(menu);
 			delwin(dialog);
+			on_key_resize();
 			goto do_resize;
 		}
 	}

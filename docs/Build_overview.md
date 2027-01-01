@@ -95,9 +95,12 @@ uses printable replacements, while the configuration value keeps its
 original bytes. Terminal font metrics and complex grapheme shaping remain
 the terminal emulator's responsibility.
 
-SeaBIOS stages overlapping menu windows before one terminal update, rather
-than relying on a particular curses implementation's subwindow dirty-line
-or scrolling behavior. Host compiler and linker
+SeaBIOS stages the background, frame and relative child windows before
+one terminal update. Replacing a dialog restores uncovered cells even
+if the background itself has not changed. Borders use bounded line
+primitives rather than advancing through the lower-right cell, prompts
+cannot overwrite their reserved controls, and resizing keeps input,
+button focus and help scroll positions. Host compiler and linker
 flag, compiler-version, SDK and library changes invalidate stale Kconfig
 artifacts independently of firmware objects. Each successful compile or
 link records its own command identity, including driver-wide HOSTCFLAGS

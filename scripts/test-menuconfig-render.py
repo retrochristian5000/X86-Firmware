@@ -28,7 +28,7 @@ with tempfile.TemporaryDirectory() as tmp:
                     *shlex.split(flags["WHP_CURSES_CFLAGS"]),
                     str(root / "scripts/test-menuconfig-render.c"),
                     *[str(src / name) for name in
-                      ("util.c", "inputbox.c", "textbox.c", "menubox.c", "checklist.c")],
+                      ("util.c", "inputbox.c", "textbox.c", "menubox.c", "checklist.c", "yesno.c")],
                     *shlex.split(flags["WHP_CURSES_LIBS"]),
                     "-o", str(binary)], check=True)
     # Build deliberately incomplete terminfo descriptions. Test the native

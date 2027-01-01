@@ -33,7 +33,6 @@ static void print_buttons(WINDOW * dialog, int height, int width, int selected)
 	print_button(dialog, gettext("  No  "), y, x + 13, selected == 1);
 
 	wmove(dialog, y, x + 1 + 13 * selected);
-	wrefresh(dialog);
 }
 
 /*
@@ -45,7 +44,8 @@ int dialog_yesno(const char *title, const char *prompt, int height, int width)
 	WINDOW *dialog;
 
 do_resize:
-	if (getmaxy(stdscr) < (height + YESNO_HEIGTH_MIN))
+	if (height < 5 || width < 32 ||
+	    getmaxy(stdscr) < (height + YESNO_HEIGTH_MIN))
 		return -ERRDISPLAYTOOSMALL;
 	if (getmaxx(stdscr) < (width + YESNO_WIDTH_MIN))
 		return -ERRDISPLAYTOOSMALL;
@@ -73,9 +73,10 @@ do_resize:
 	print_title(dialog, title, width);
 
 	wattrset(dialog, dlg.dialog.atr);
-	print_autowrap(dialog, prompt, width - 2, 1, 3);
+	print_autowrap(dialog, prompt, width - 2, 1, 3, height - 4);
 
-	print_buttons(dialog, height, width, 0);
+	print_buttons(dialog, height, width, button);
+	dialog_refresh(dialog, NULL, dialog);
 
 	while (key != KEY_ESC) {
 		key = dialog_getch(dialog);
@@ -95,7 +96,7 @@ do_resize:
 			button = ((key == KEY_LEFT ? --button : ++button) < 0) ? 1 : (button > 1 ? 0 : button);
 
 			print_buttons(dialog, height, width, button);
-			wrefresh(dialog);
+			dialog_refresh(dialog, NULL, dialog);
 			break;
 		case ' ':
 		case '\n':

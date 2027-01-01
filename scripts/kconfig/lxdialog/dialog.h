@@ -219,7 +219,7 @@ void end_dialog(void);
 void attr_clear(WINDOW *win, chtype attr);
 void dialog_clear(void);
 int dialog_refresh(WINDOW *frame, WINDOW *content, WINDOW *focus);
-void print_autowrap(WINDOW * win, const char *prompt, int width, int y, int x);
+void print_autowrap(WINDOW * win, const char *prompt, int width, int y, int x, int bottom);
 void print_button(WINDOW * win, const char *label, int y, int x, int selected);
 void print_title(WINDOW *dialog, const char *title, int width);
 size_t dialog_text_next(const char *s, size_t n);

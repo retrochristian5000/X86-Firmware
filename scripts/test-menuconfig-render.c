@@ -90,6 +90,23 @@ int main(int argc, char **argv)
 	assert(PAIR_NUMBER(mvwinch(curscr, 2, 12)) == PAIR_NUMBER(dlg.border.atr));
 	delwin(win);
 
+	/* Draw all the way to the lower-right cell even when scrolling is
+	 * enabled. Character-at-a-time output used to scroll the whole box. */
+	win = newwin(5, 12, 0, 0);
+	assert(win && scrollok(win, TRUE) == OK);
+	draw_box(win, 0, 0, 5, 12, dlg.dialog.atr, dlg.border.atr);
+	assert((mvwinch(win, 0, 0) & (A_CHARTEXT | A_ALTCHARSET)) == glyphs.ulcorner);
+	assert((mvwinch(win, 0, 11) & (A_CHARTEXT | A_ALTCHARSET)) == glyphs.urcorner);
+	assert((mvwinch(win, 4, 0) & (A_CHARTEXT | A_ALTCHARSET)) == glyphs.llcorner);
+	assert((mvwinch(win, 4, 11) & (A_CHARTEXT | A_ALTCHARSET)) == glyphs.lrcorner);
+	assert((mvwinch(win, 2, 5) & A_CHARTEXT) == ' ');
+	/* A requested rectangle stretching beyond the window is clipped. */
+	draw_box(win, 3, 9, 10, 10, dlg.dialog.atr, dlg.border.atr);
+	assert((mvwinch(win, 3, 9) & (A_CHARTEXT | A_ALTCHARSET)) == glyphs.ulcorner);
+	assert((mvwinch(win, 4, 11) & (A_CHARTEXT | A_ALTCHARSET)) == glyphs.lrcorner);
+	assert((mvwinch(win, 0, 0) & (A_CHARTEXT | A_ALTCHARSET)) == glyphs.ulcorner);
+	delwin(win);
+
 	win = newwin(5, 12, 0, 0);
 	assert(win);
 	attr_clear(win, dlg.dialog.atr);
@@ -180,6 +197,51 @@ int main(int argc, char **argv)
 	assert((mvwinch(curscr, 4, 5) & A_CHARTEXT) == 'n');
 	delwin(child);
 	delwin(win);
+
+	/* Replacing a large dialog with a smaller one must restore the
+	 * uncovered background, even if no new background drawing occurred. */
+	assert(mvwaddch(stdscr, 11, 12, 'B') == OK);
+	win = newwin(8, 20, 7, 8);
+	assert(win);
+	assert(mvwaddch(win, 4, 4, 'X') == OK);
+	assert(dialog_refresh(win, NULL, win) == OK);
+	assert((mvwinch(curscr, 11, 12) & A_CHARTEXT) == 'X');
+	delwin(win);
+	win = newwin(3, 8, 7, 8);
+	assert(win);
+	assert(dialog_refresh(win, NULL, win) == OK);
+	assert((mvwinch(curscr, 11, 12) & A_CHARTEXT) == 'B');
+	delwin(win);
+
+	/* The same input byte position and button focus survive recreation. */
+	assert(ungetch('\n') == OK);
+	assert(ungetch('X') == OK);
+	assert(ungetch(KEY_RESIZE) == OK);
+	assert(ungetch(KEY_LEFT) == OK);
+	assert(dialog_inputbox("Input", "Example", 10, 50, "ABC") == 0);
+	assert(!strcmp(dialog_input_result, "ABXC"));
+	assert(ungetch('\n') == OK);
+	assert(ungetch(KEY_RESIZE) == OK);
+	assert(ungetch(TAB) == OK);
+	assert(dialog_yesno("Confirm", "First line\nSecond line", 6, 60) == 1);
+	/* 100x30 test screen: centered 60x6 dialog, second line at (14,23),
+	 * No button at (16,53) remains selected after the redraw. */
+	assert((mvwinch(curscr, 14, 23) & A_CHARTEXT) == 'S');
+	assert((mvwinch(curscr, 16, 53) & (A_COLOR | A_REVERSE)) ==
+	       (dlg.button_active.atr & (A_COLOR | A_REVERSE)));
+
+	/* A help window resize restores the actual page length, not the
+	 * taller frame's height. */
+	{
+		char help[] = "00\n01\n02\n03\n04\n05\n06\n07\n08\n09\n10\n11\n";
+		int vscroll = 5, hscroll = 0;
+
+		assert(ungetch('\n') == OK);
+		assert(ungetch(KEY_RESIZE) == OK);
+		assert(dialog_textbox("Help", help, 8, 40, keys, &vscroll, &hscroll,
+				      NULL, NULL) == '\n');
+		assert(vscroll == 5);
+	}
 
 	/* Page down, resize notification and Return must preserve the
 	 * absolute selection and its rendered row. */

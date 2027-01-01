@@ -34,8 +34,8 @@ static void print_buttons(WINDOW * dialog, int height, int width, int selected)
 	print_button(dialog, gettext("  Ok  "), y, x, selected == 0);
 	print_button(dialog, gettext(" Help "), y, x + 14, selected == 1);
 
-	wmove(dialog, y, x + 1 + 14 * selected);
-	wrefresh(dialog);
+	if (selected >= 0)
+		wmove(dialog, y, x + 1 + 14 * selected);
 }
 
 /* Byte offsets belong to the configuration value, cell offsets to the UI. */
@@ -63,7 +63,6 @@ static int paint_input(WINDOW *win, const char *s, int len, int pos,
 	while (drawn++ < width)
 		waddch(win, ' ');
 	wmove(win, y, x + cursor - skip);
-	wrefresh(win);
 	return cursor - skip;
 }
 
@@ -83,9 +82,12 @@ int dialog_inputbox(const char *title, const char *prompt, int height, int width
 		instr[0] = '\0';
 	else
 		snprintf(instr, sizeof(dialog_input_result), "%s", init);
+	len = strlen(instr);
+	pos = len;
 
 do_resize:
-	if (getmaxy(stdscr) < (height + INPUTBOX_HEIGTH_MIN))
+	if (height < 8 || width < 32 ||
+	    getmaxy(stdscr) < (height + INPUTBOX_HEIGTH_MIN))
 		return -ERRDISPLAYTOOSMALL;
 	if (getmaxx(stdscr) < (width + INPUTBOX_WIDTH_MIN))
 		return -ERRDISPLAYTOOSMALL;
@@ -113,7 +115,7 @@ do_resize:
 	print_title(dialog, title, width);
 
 	wattrset(dialog, dlg.dialog.atr);
-	print_autowrap(dialog, prompt, width - 2, 1, 3);
+	print_autowrap(dialog, prompt, width - 2, 1, 3, height - 7);
 
 	/* Draw the input field box */
 	box_width = width - 6;
@@ -123,16 +125,13 @@ do_resize:
 	draw_box(dialog, box_y - 1, box_x - 1, 3, box_width + 2,
 		 dlg.dialog.atr, dlg.border.atr);
 
-	print_buttons(dialog, height, width, 0);
-
-	/* Set up the initial value */
-	wmove(dialog, box_y, box_x);
-	wattrset(dialog, dlg.inputbox.atr);
-
-	len = strlen(instr);
-	pos = len;
-
+	/* Draw both controls before the first physical update. Preserve the
+	 * value, cursor and focused button across KEY_RESIZE. */
 	input_x = paint_input(dialog, instr, len, pos, box_y, box_x, box_width);
+	print_buttons(dialog, height, width, button);
+	if (button == -1)
+		wmove(dialog, box_y, box_x + input_x);
+	dialog_refresh(dialog, NULL, dialog);
 
 	while (key != KEY_ESC) {
 		key = dialog_getch(dialog);
@@ -154,6 +153,7 @@ do_resize:
 					pos = prev;
 					input_x = paint_input(dialog, instr, len, pos,
 							      box_y, box_x, box_width);
+					dialog_refresh(dialog, NULL, dialog);
 				}
 				continue;
 			case KEY_LEFT:
@@ -161,6 +161,7 @@ do_resize:
 					pos = previous_char(instr, pos);
 					input_x = paint_input(dialog, instr, len, pos,
 							      box_y, box_x, box_width);
+					dialog_refresh(dialog, NULL, dialog);
 				}
 				continue;
 			case KEY_RIGHT:
@@ -168,6 +169,7 @@ do_resize:
 					pos += dialog_text_next(instr + pos, len - pos);
 					input_x = paint_input(dialog, instr, len, pos,
 							      box_y, box_x, box_width);
+					dialog_refresh(dialog, NULL, dialog);
 				}
 				continue;
 			default:
@@ -178,6 +180,7 @@ do_resize:
 						len++;
 						input_x = paint_input(dialog, instr, len, pos,
 								      box_y, box_x, box_width);
+						dialog_refresh(dialog, NULL, dialog);
 					} else
 						flash();	/* Alarm user about overflow */
 					continue;
@@ -195,42 +198,17 @@ do_resize:
 			return 1;
 		case KEY_UP:
 		case KEY_LEFT:
-			switch (button) {
-			case -1:
-				button = 1;	/* Indicates "Help" button is selected */
-				print_buttons(dialog, height, width, 1);
-				break;
-			case 0:
-				button = -1;	/* Indicates input box is selected */
-				print_buttons(dialog, height, width, 0);
-				wmove(dialog, box_y, box_x + input_x);
-				wrefresh(dialog);
-				break;
-			case 1:
-				button = 0;	/* Indicates "OK" button is selected */
-				print_buttons(dialog, height, width, 0);
-				break;
-			}
-			break;
+			button = button == -1 ? 1 : button - 1;
+			goto buttons;
 		case TAB:
 		case KEY_DOWN:
 		case KEY_RIGHT:
-			switch (button) {
-			case -1:
-				button = 0;	/* Indicates "OK" button is selected */
-				print_buttons(dialog, height, width, 0);
-				break;
-			case 0:
-				button = 1;	/* Indicates "Help" button is selected */
-				print_buttons(dialog, height, width, 1);
-				break;
-			case 1:
-				button = -1;	/* Indicates input box is selected */
-				print_buttons(dialog, height, width, 0);
+			button = button == 1 ? -1 : button + 1;
+buttons:
+			print_buttons(dialog, height, width, button);
+			if (button == -1)
 				wmove(dialog, box_y, box_x + input_x);
-				wrefresh(dialog);
-				break;
-			}
+			dialog_refresh(dialog, NULL, dialog);
 			break;
 		case ' ':
 		case '\n':

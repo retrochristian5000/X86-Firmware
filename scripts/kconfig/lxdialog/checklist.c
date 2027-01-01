@@ -138,8 +138,8 @@ do_resize:
 	if (getmaxx(stdscr) < (width + CHECKLIST_WIDTH_MIN))
 		return -ERRDISPLAYTOOSMALL;
 
-	if (height < 8 || width < 16 || list_height < 1 ||
-	    list_height > height - 5 || !item_count())
+	if (height < 8 || width < 32 || list_height < 1 ||
+	    list_height > height - 7 || !item_count())
 		return -ERRDISPLAYTOOSMALL;
 	max_choice = MIN(list_height, item_count());
 
@@ -166,15 +166,14 @@ do_resize:
 	print_title(dialog, title, width);
 
 	wattrset(dialog, dlg.dialog.atr);
-	print_autowrap(dialog, prompt, width - 2, 1, 3);
+	print_autowrap(dialog, prompt, width - 2, 1, 3, height - list_height - 6);
 
 	list_width = width - 6;
 	box_y = height - list_height - 5;
 	box_x = (width - list_width) / 2 - 1;
 
 	/* create new window for the list */
-	list = subwin(dialog, list_height, list_width, y + box_y + 1,
-		      x + box_x + 1);
+	list = derwin(dialog, list_height, list_width, box_y + 1, box_x + 1);
 	if (!list) {
 		delwin(dialog);
 		return -ERRDISPLAYTOOSMALL;
