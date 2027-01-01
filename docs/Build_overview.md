@@ -358,8 +358,10 @@ Build GRUB boot handoff ISO (IA32 + x86-64 UEFI)**, save, then run
 in `OUT/grub-payload/` and `OUT/whp-seabios-hybrid.iso`; the regular
 firmware configuration is not changed or built first. Deselect it to
 return to the ordinary firmware build. It defaults off and direct
-`make all` is unchanged. The launcher uses a supplied `tools.env` when present; otherwise it builds
-both GRUB EFI tools from the pinned fork and uses the generated configuration.
+`make all` is unchanged. The launcher builds both GRUB EFI tools from the pinned fork and uses the
+generated configuration by default. A leftover root-level `tools.env` is
+not selected automatically. Pass `GRUB_ISO_TOOL_CONFIG=tools.env` to
+intentionally reuse a trusted configuration.
 For intentionally installed GRUB tools, set `GRUB_ISO_PROVIDER=installed`
 (or supply a trusted `GRUB_ISO_TOOL_CONFIG`). `GRUB_ISO_OUTPUT` overrides
 the ISO destination. No packages are automatically installed. Both EFI
@@ -395,6 +397,10 @@ source build validates the machine/class and type of actual ELF relocatable
 and executable links before publishing its prefix. No silent compiler
 fallback occurs. `CROSS_GCC_SOURCE_AUTO_INIT=0` requires initialized
 exact checkouts. A mismatched or locally modified checkout is rejected.
+Ignored in-source artifacts (such as `config.status`) are isolated by
+building that dependency from an exact Git archive on a cache miss;
+clean dependencies continue to build directly from their checkout.
+No ignored or user-owned files are deleted from the dependency.
 
 ### Native LLVM host and GNU firmware handoff (default)
 

@@ -155,6 +155,9 @@ base="$out/$revision-$key"
 modules=(part_gpt part_msdos fat iso9660 search search_fs_file normal configfile echo efi_gop multiboot multiboot2 reboot halt)
 work="$(mktemp -d "$out/.grub-build.XXXXXX")"
 trap 'rm -rf -- "$work"' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 # GRUB and gnulib bootstrap call the literal command "git"; route it to
 # the selected executable even if that executable has a different name.
 mkdir "$work/git-bin"
@@ -266,6 +269,10 @@ mv -- "$work/host-sdk.path" "$out/host-sdk.path"
 if [[ "$provider" == gnu ]]; then
     printf '%s\n' "$gcc32" > "$work/firmware-cross-prefix.path"
     mv -- "$work/firmware-cross-prefix.path" "$out/firmware-cross-prefix.path"
+else
+    # A previous GNU build must not advertise a firmware cross prefix
+    # after switching successfully to the LLVM target provider.
+    rm -f -- "$out/firmware-cross-prefix.path"
 fi
 mv -- "$work/tools.env" "$out/tools.env"
 printf 'GRUB EFI: %s\n' "$out/tools.env"

@@ -370,7 +370,7 @@ complete_prefix() {
 # Do not compile an unrelated standard ROM first, or rewrite its .config.
 if [ "$mode" != grub-payload ] && [ -f "$selected_config" ] &&
     grep -qx 'CONFIG_GRUB_HYBRID_ISO=y' "$selected_config"; then
-    grub_config=${GRUB_ISO_TOOL_CONFIG-tools.env}
+    grub_config=${GRUB_ISO_TOOL_CONFIG-}
     if [ "${GRUB_ISO_TOOL_CONFIG+x}" = x ]; then
         [ -f "$grub_config" ] ||
             die "GRUB_ISO_TOOL_CONFIG does not name a file: $grub_config"
@@ -395,7 +395,7 @@ if [ "$mode" != grub-payload ] && [ -f "$selected_config" ] &&
         *) die "GRUB_ISO_PROVIDER must be source or installed" ;;
     esac
     generated_source=0
-    if [ ! -f "$grub_config" ]; then
+    if [ "${GRUB_ISO_TOOL_CONFIG+x}" != x ]; then
         if [ "${GRUB_ISO_PROVIDER-source}" = source ]; then
             select_build_shell "${out}grub-tools/host-bash"
             MAKE="$make_tool" SEABIOS_AUTO_PULL=0 "$root/build.sh" grub-tools "${out}grub-tools"
@@ -469,9 +469,16 @@ if [ "$mode" = grub-payload ]; then
     # Never overwrite the ordinary source .config or other ROM products.
     # Keep a deliberately separate canonical firmware profile.
     if [ ! -f "$config" ] || ! cmp -s config.grub "$source_stamp"; then
+        # Invalidate first: an interrupted olddefconfig must be retried,
+        # even when an earlier source stamp matches the canonical profile.
+        rm -f "$source_stamp"
         cp config.grub "$config"
         "$make_tool" "$@" "KCONFIG_CONFIG=$config" olddefconfig
-        cp config.grub "$source_stamp"
+        tmp_stamp=$(mktemp "$source_stamp.XXXXXX")
+        trap 'rm -f "$tmp_stamp"' EXIT
+        cp config.grub "$tmp_stamp"
+        mv -f "$tmp_stamp" "$source_stamp"
+        trap - EXIT
     fi
     exec "$make_tool" "$@" "KCONFIG_CONFIG=$config" all
 fi

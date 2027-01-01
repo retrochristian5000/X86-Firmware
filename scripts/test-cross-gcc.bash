@@ -21,6 +21,8 @@ for module in gcc binutils-gdb; do
     cat > "$src/configure" <<'MOCK'
 #!/bin/sh
 set -eu
+# Real out-of-tree configure rejects an in-source configuration.
+test ! -e "$(dirname "$0")/config.status" || exit 19
 for arg; do
     case "$arg" in
         --prefix=*) printf '%s\n' "${arg#*=}" > prefix ;;
@@ -30,8 +32,10 @@ done
 printf '%s %s\n' "$(basename "$(dirname "$0")")" "$*" >> "$TEST_LOG"
 MOCK
     chmod +x "$src/configure"
+    printf "config.status\n" > "$src/.gitignore"
     git -C "$src" add .
     git -C "$src" -c user.name=Test -c user.email=test@example.invalid commit -qm source
+    printf "stale in-source configuration\n" > "$src/config.status"
     git -C "$fixture" update-index --add --cacheinfo "160000,$(git -C "$src" rev-parse HEAD),toolchains/$module"
 done
 git -C "$fixture" -c user.name=Test -c user.email=test@example.invalid commit -qm parent
@@ -82,4 +86,7 @@ if (cd "$fixture" && sh build.sh cross-gcc "$tmp/output" i686-elf) >"$tmp/error"
     echo 'wrong pin accepted' >&2; exit 1
 fi
 grep -q 'differs from committed pin' "$tmp/error"
+for module in gcc binutils-gdb; do
+    grep -Fxq 'stale in-source configuration' "$fixture/toolchains/$module/config.status"
+done
 echo 'Cross-GCC pin, stage order, cache, and real ELF32/ELF64 link fixtures passed'

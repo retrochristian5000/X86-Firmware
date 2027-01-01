@@ -58,7 +58,7 @@ export CFLAGS="${CROSS_GCC_HOST_CFLAGS:--O2}" CXXFLAGS="${CROSS_GCC_HOST_CXXFLAG
 export CPPFLAGS="${CROSS_GCC_HOST_CPPFLAGS-}" LDFLAGS="${CROSS_GCC_HOST_LDFLAGS-}"
 unset AS LD AR NM RANLIB STRIP OBJCOPY OBJDUMP CFLAGS_FOR_TARGET CXXFLAGS_FOR_TARGET LDFLAGS_FOR_TARGET CC_FOR_TARGET CXX_FOR_TARGET
 source "$root/scripts/host-sdk.bash"
-identity="$(printf '%s\n' schema=4 "$target" "${pins[@]}" "${SEABIOS_BUILD_BASH-}" "${CONFIG_SHELL-}" "$CC" "$CXX" "$CFLAGS" "$CXXFLAGS" "$CPPFLAGS" "$LDFLAGS" "${SDKROOT-}" "$host_sdk_identity" "${MACOSX_DEPLOYMENT_TARGET-}" ${math[@]+"${math[@]}"}; "$CC" --version; "$CXX" --version; "$make_cmd" --version)"
+identity="$(printf '%s\n' schema=5 "$target" "${pins[@]}" "${SEABIOS_BUILD_BASH-}" "${CONFIG_SHELL-}" "$CC" "$CXX" "$CFLAGS" "$CXXFLAGS" "$CPPFLAGS" "$LDFLAGS" "${SDKROOT-}" "$host_sdk_identity" "${MACOSX_DEPLOYMENT_TARGET-}" ${math[@]+"${math[@]}"}; "$CC" --version; "$CXX" --version; "$make_cmd" --version)"
 key="$(printf '%s\n' "$identity" | python3 -c 'import hashlib,sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())')"
 work="$(mktemp -d "$out/.cross-build.XXXXXX")"
 prefix=
@@ -70,6 +70,9 @@ cleanup() {
     fi
 }
 trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 validate_binutils() {
     local p="$1" tool banner
     for tool in as ld ar ranlib nm objcopy objdump strip; do
@@ -109,12 +112,31 @@ if [[ -f "$stamp" ]]; then
         exit 0
     fi
 fi
+# An out-of-tree GNU configure still inspects its source directory. Build
+# from an exact archive when ignored files (e.g. config.status, Makefiles,
+# generated headers) are present. Never clean or modify a user's checkout.
+# Keep the fast, zero-copy route for an uncontaminated dependency.
+source_dirs=()
+for i in 0 1; do
+    module=gcc
+    [[ "$i" == 0 ]] || module=binutils-gdb
+    src="$root/toolchains/$module"
+    ignored="$("$git_seed" -C "$src" ls-files --others --ignored --exclude-standard --directory)"
+    if [[ -n "$ignored" ]]; then
+        printf 'Cross GCC: isolating ignored files in %s from pinned source\n' "$module" >&2
+        snapshot="$work/source/$module"
+        mkdir -p "$snapshot"
+        "$git_seed" -C "$src" archive --format=tar "${pins[$i]}" | tar -xf - -C "$snapshot"
+        src="$snapshot"
+    fi
+    source_dirs+=("$src")
+done
 # Do not expose an incomplete toolchain, or overwrite a previous good one.
 prefix="$(mktemp -d "$out/$target-$key.XXXXXX")"
 mkdir "$work/binutils" "$work/gcc"
 (
     cd "$work/binutils"
-    "$root/toolchains/binutils-gdb/configure" --target="$target" --prefix="$prefix" \
+    "${source_dirs[1]}/configure" --target="$target" --prefix="$prefix" \
         --disable-nls --disable-werror --disable-gdb --disable-gdbserver --disable-sim --disable-gprofng --disable-gold
     "$make_cmd" -j"$jobs" all-binutils all-gas all-ld
     "$make_cmd" install-binutils install-gas install-ld
@@ -123,7 +145,7 @@ validate_binutils "$prefix" || die "installed GNU Binutils failed tool/version v
 (
     cd "$work/gcc"
     export PATH="$prefix/bin:$PATH"
-    "$root/toolchains/gcc/configure" --target="$target" --prefix="$prefix" \
+    "${source_dirs[0]}/configure" --target="$target" --prefix="$prefix" \
         --enable-languages=c --without-headers --disable-bootstrap --disable-multilib \
         --disable-nls --disable-shared --disable-threads --disable-libssp --disable-libquadmath \
         --disable-libgomp --disable-libatomic --disable-libsanitizer --disable-libstdcxx \

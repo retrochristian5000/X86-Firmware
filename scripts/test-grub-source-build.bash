@@ -100,6 +100,7 @@ if [ -f prefix ]; then
     esac
 else
     echo "payload $*" >> "$TEST_LOG"
+    case " $* " in *" olddefconfig "*) test "${TEST_FAIL_OLDDEFCONFIG:-0}" = 0 || exit 23;; esac
     if [ -n "${TEST_EXPECT_SDK:-}" ]; then test "$SDKROOT" = "$TEST_EXPECT_SDK"; fi
     for arg; do case "$arg" in OUT=*) out="${arg#*=}";; esac; done
     mkdir -p "$out"
@@ -128,15 +129,23 @@ export TEST_PIN="$pin" MAKE="$scratch/bin/make" SEABIOS_AUTO_PULL=0 GRUB_LLVM_BI
 export GRUB_SOURCE_AUTO_INIT=0 TARGET_CFLAGS=stale
 (
     cd "$fixture"
+    # An abandoned root tools.env must not override the source-pinned default.
+    printf 'GRUB_SOURCE_REVISION=stale\n' > tools.env
     # Default menu path selects the source build, not PATH GRUB.
     ./build.sh OUT=out/
     test -s out/whp-seabios-hybrid.iso
     test -s out/grub-tools/tools.env
+    grep -Fxq GRUB_SOURCE_REVISION=stale tools.env
     grep -Fxq CONFIG_GRUB_HYBRID_ISO=y .config
     grep -q -- '--target=i386-none-elf' "$TEST_LOG"
     grep -q -- '--target=x86_64-none-elf' "$TEST_LOG"
     test "$(grep -c '^configure ' "$TEST_LOG")" = 2
     ./build.sh OUT=out/
+    test "$(grep -c '^configure ' "$TEST_LOG")" = 2
+    # Explicit trusted input remains supported; it must not bootstrap again.
+    GRUB_ISO_TOOL_CONFIG=out/grub-tools/tools.env ./build.sh OUT=explicit/
+    test -s explicit/whp-seabios-hybrid.iso
+    test ! -e explicit/grub-tools
     test "$(grep -c '^configure ' "$TEST_LOG")" = 2
     # GNU mode selects both cross compilers and does not reuse LLVM outputs.
     cat > scripts/build-cross-gcc.bash <<'MOCK_GCC'
@@ -160,6 +169,7 @@ MOCK_GCC
     test -s out/grub-tools/firmware-cross-prefix.path
     test -s out/grub-tools/host-cc.path
     GRUB_TARGET_TOOLCHAIN=llvm ./build.sh grub-tools out/grub-tools
+    test ! -e out/grub-tools/firmware-cross-prefix.path
     test "$(grep -c '^configure ' "$TEST_LOG")" = 4
     cat > scripts/build-host-llvm.bash <<'MOCK_HOST'
 #!/bin/bash
@@ -197,6 +207,14 @@ MOCK_UNAME
         test "$(cat darwin-split/grub-tools/host-sdk.path)" = "$TEST_EXPECT_SDK"
     )
     test "$(grep -c '^configure ' "$TEST_LOG")" = 8
+    # A failed normalization after config deletion must not leave a valid stamp.
+    rm out/grub-payload/.config
+    if TEST_FAIL_OLDDEFCONFIG=1 ./build.sh grub-payload OUT=out/grub-payload/ > "$scratch/bad" 2>&1; then
+        echo "accepted failed olddefconfig" >&2; exit 1
+    fi
+    test ! -e out/grub-payload/.config.source
+    ./build.sh grub-payload OUT=out/grub-payload/
+    test -s out/grub-payload/.config.source
     # Changing the revision, without moving the parent pin, fails closed.
     git -C toolchains/grub commit --allow-empty -qm newer
     if ./build.sh grub-tools out/grub-tools > "$scratch/bad" 2>&1; then
