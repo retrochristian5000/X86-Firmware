@@ -164,7 +164,7 @@ int dialog_menu(const char *title, const char *prompt,
 	int i, j, x, y, box_x, box_y;
 	int height, width, menu_height;
 	int key = 0, button = 0, scroll = 0, choice = 0;
-	int first_item =  0, max_choice;
+	int max_choice, saved_choice = -1;
 	WINDOW *dialog, *menu;
 
 do_resize:
@@ -230,36 +230,35 @@ do_resize:
 	else
 		item_x = 4;
 
-	/* Set choice to default item */
-	if (saved_choice >= 0)
-		choice = saved_choice;
-	else
-		item_foreach()
-			if (selected && (selected == item_data()))
-				choice = item_n();
-	/* get the saved scroll info */
-	scroll = *s_scroll;
-	first_item = 0;
-	if ((scroll <= choice) && (scroll + max_choice > choice) &&
-	   (scroll >= 0) && (scroll + max_choice <= item_count())) {
-		first_item = scroll;
-		choice = choice - scroll;
+	/* Keep the absolute choice across window recreation. Convert it
+	 * into a visible row only after validating the saved scroll offset. */
+	choice = 0;
+	if (saved_choice >= 0) {
+		choice = MIN(saved_choice, item_count() - 1);
 	} else {
-		scroll = 0;
+		item_foreach() {
+			if (selected && selected == item_data()) {
+				choice = item_n();
+				break;
+			}
+		}
 	}
-	if ((choice >= max_choice)) {
-		if (choice >= item_count() - max_choice / 2)
-			scroll = first_item = item_count() - max_choice;
+
+	scroll = *s_scroll;
+	if (scroll < 0 || scroll > item_count() - max_choice ||
+	    scroll > choice || choice - scroll >= max_choice) {
+		if (choice < max_choice)
+			scroll = 0;
+		else if (choice >= item_count() - max_choice / 2)
+			scroll = item_count() - max_choice;
 		else
-			scroll = first_item = choice - max_choice / 2;
-		choice = choice - scroll;
+			scroll = choice - max_choice / 2;
 	}
+	choice -= scroll;
 
-	/* Print the menu */
-	for (i = 0; i < max_choice; i++) {
-		print_item(first_item + i, i, i == choice);
-	}
-
+	/* Print the menu. */
+	for (i = 0; i < max_choice; i++)
+		print_item(scroll + i, i, i == choice);
 
 	print_arrows(dialog, item_count(), scroll,
 		     box_y, box_x + item_x + 1, menu_height);
