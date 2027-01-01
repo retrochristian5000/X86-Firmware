@@ -95,12 +95,17 @@ with tempfile.TemporaryDirectory() as tmp:
     cases = [(*case, "auto") for case in cases] + [
         ("unknown-theme", "xterm-256color", "ascii", "ascii", utf8, "normal", "ascii"),
     ]
-    for mode, terminal, glyph_mode, expected, loc, palette, textmode in cases:
+    for index, (mode, terminal, glyph_mode, expected, loc, palette, textmode) in enumerate(cases):
         master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
         env = dict(os.environ, TERM=terminal, MENUCONFIG_COLOR=mode,
                    MENUCONFIG_GLYPHS=glyph_mode, MENUCONFIG_TEXT=textmode,
                    LINES="30", COLUMNS="100", LC_ALL=loc)
+        snapshot_dir = os.environ.get("WHP_RENDER_SNAPSHOT_DIR")
+        if snapshot_dir:
+            snapshot = Path(snapshot_dir) / f"{index:02d}.cells"
+            snapshot.unlink(missing_ok=True)
+            env["WHP_RENDER_SNAPSHOT"] = str(snapshot)
         if textmode != "ascii" and loc != "C" and "-lncursesw" in shlex.split(flags["WHP_CURSES_LIBS"]):
             env["WHP_TEST_REQUIRE_WIDE"] = "1"
         if terminal.startswith("whp-"):

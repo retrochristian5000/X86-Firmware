@@ -63,6 +63,48 @@ jobs:
           WHP_RENDER_CFLAGS="-O2 -fsanitize=undefined -fno-sanitize-recover=undefined" python3 scripts/test-menuconfig-render.py out-wide/scripts/kconfig/.whp-curses.mk
           python3 scripts/test-menuconfig-entry.py --interactive --launcher
 
+  menuconfig-compiler-parity:
+    name: GCC and Clang menuconfig parity (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Compare both compilers with the same host curses provider
+        shell: bash
+        run: |
+          if [[ "${{ runner.os }}" == macOS ]]; then
+            brew list --versions ncurses || brew install ncurses
+            brew list --versions gcc || brew install gcc
+            prefix="$(brew --prefix ncurses)"
+            export HOST_CURSES_CFLAGS="-I$prefix/include -I$prefix/include/ncursesw"
+            export HOST_CURSES_LIBS="-L$prefix/lib -Wl,-rpath,$prefix/lib -lncursesw"
+            if [[ -d "$prefix/share/terminfo" ]]; then
+              export TERMINFO="$prefix/share/terminfo"
+            fi
+            gcc_prefix="$(brew --prefix gcc)"
+            gcc=""
+            version=0
+            for candidate in "$gcc_prefix"/bin/gcc-[0-9]*; do
+              number="${candidate##*-}"
+              if [[ -x "$candidate" && "$number" =~ ^[0-9]+$ ]] && (( number > version )); then
+                gcc="$candidate"
+                version="$number"
+              fi
+            done
+            test -n "$gcc"
+          else
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends gcc clang libncurses-dev pkg-config
+            gcc="$(command -v gcc)"
+            export HOST_CURSES_CFLAGS="$(pkg-config --cflags ncursesw)"
+            export HOST_CURSES_LIBS="$(pkg-config --libs ncursesw)"
+          fi
+          python3 scripts/test-menuconfig-compiler-parity.py "$gcc" "$(command -v clang)"
+
   menuconfig-pdcurses:
     name: PDCursesMod VT reference (${{ matrix.os }})
     runs-on: ${{ matrix.os }}

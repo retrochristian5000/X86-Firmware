@@ -23,7 +23,7 @@ override KCONFIG_CONFIG := $(abspath $(KCONFIG_CONFIG))
 export KCONFIG_CONFIG
 # Keep firmware tooling deterministic, but don't force the interactive UI
 # out of the user's native locale on macOS or other hosts.
-ifeq ($(filter menuconfig,$(MAKECMDGOALS)),)
+ifeq ($(filter menuconfig menuconfig-diagnose,$(MAKECMDGOALS)),)
 export LC_ALL := C
 endif
 CROSS_PREFIX=

@@ -4,6 +4,31 @@
 #include <stdio.h>
 #include <locale.h>
 
+/* Capture cells, attributes and cursor, rather than escape-sequence timing.
+ * With one curses provider these snapshots must match across compilers. */
+static void snapshot(const char *name)
+{
+	const char *path = getenv("WHP_RENDER_SNAPSHOT");
+	int y, x, cy, cx, rows, cols;
+	FILE *out;
+
+	if (!path)
+		return;
+	out = fopen(path, "a");
+	assert(out);
+	getmaxyx(curscr, rows, cols);
+	getyx(curscr, cy, cx);
+	fprintf(out, "%s %d %d %d %d\n", name, rows, cols, cy, cx);
+	for (y = 0; y < rows; y++) {
+		for (x = 0; x < cols; x++)
+			fprintf(out, "%llx ", (unsigned long long)mvwinch(curscr, y, x));
+		fputc('\n', out);
+	}
+	if (cy >= 0 && cy < rows && cx >= 0 && cx < cols)
+		assert(wmove(curscr, cy, cx) == OK);
+	assert(fclose(out) == 0);
+}
+
 int main(int argc, char **argv)
 {
 	int rows, cols;
@@ -85,6 +110,7 @@ int main(int argc, char **argv)
 	assert(PAIR_NUMBER(mvwinch(curscr, 1, 12)) == PAIR_NUMBER(dlg.border.atr));
 	assert(PAIR_NUMBER(mvwinch(curscr, 5, 2)) == PAIR_NUMBER(dlg.border.atr));
 	assert(PAIR_NUMBER(mvwinch(curscr, 2, 12)) == PAIR_NUMBER(dlg.border.atr));
+	snapshot("frame");
 	delwin(win);
 
 	/* Draw all the way to the lower-right cell even when scrolling is
@@ -242,6 +268,7 @@ int main(int argc, char **argv)
 	assert(dialog_refresh(win, child, child) == OK);
 	assert((mvwinch(curscr, 2, 2) & A_CHARTEXT) == 'G');
 	assert((mvwinch(curscr, 4, 5) & A_CHARTEXT) == 'n');
+	snapshot("composition");
 	delwin(child);
 	delwin(win);
 
@@ -267,6 +294,7 @@ int main(int argc, char **argv)
 	assert(ungetch(KEY_LEFT) == OK);
 	assert(dialog_inputbox("Input", "Example", 10, 50, "ABC") == 0);
 	assert(!strcmp(dialog_input_result, "ABXC"));
+	snapshot("input");
 	assert(ungetch('\n') == OK);
 	assert(ungetch(KEY_RESIZE) == OK);
 	assert(ungetch(TAB) == OK);
@@ -276,6 +304,7 @@ int main(int argc, char **argv)
 	assert((mvwinch(curscr, 14, 23) & A_CHARTEXT) == 'S');
 	assert((mvwinch(curscr, 16, 53) & (A_COLOR | A_REVERSE)) ==
 	       (dlg.button_active.atr & (A_COLOR | A_REVERSE)));
+	snapshot("yesno");
 
 	/* A help window resize restores the actual page length, not the
 	 * taller frame's height. */
@@ -304,6 +333,7 @@ int main(int argc, char **argv)
 		assert(hscroll == MAX_LEN + 2);
 		/* 30x100 screen, dialog at (11,30), text at (12,32). */
 		assert((mvwinch(curscr, 12, 32) & A_CHARTEXT) == 'T');
+		snapshot("help");
 	}
 
 	/* Page down, resize notification and Return must preserve the
@@ -321,6 +351,7 @@ int main(int argc, char **argv)
 	assert((mvwinch(curscr, 8, 14) & A_CHARTEXT) == 'E');
 	assert(PAIR_NUMBER(mvwinch(curscr, 8, 15)) ==
 	       PAIR_NUMBER(dlg.item_selected.atr));
+	snapshot("menu");
 	item_reset();
 
 	/* Scroll a choice list well past its visible rows. */
@@ -332,6 +363,7 @@ int main(int argc, char **argv)
 	dialog_clear();
 	assert(dialog_checklist("Choice", "Choose", 15, 65, 6) == 0);
 	assert(item_activate_selected() && item_n() == 7);
+	snapshot("checklist");
 	item_reset();
 
 	/* ESC lookahead must neither flush queued typing nor swallow resize.

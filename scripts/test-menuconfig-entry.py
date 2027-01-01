@@ -3,6 +3,7 @@
 import errno
 import fcntl
 import json
+import locale
 import os
 from pathlib import Path
 import pty
@@ -175,8 +176,16 @@ os.execvp(cmd[0], cmd + args)
         original = config.read_bytes()
         master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
+        for utf8 in ("C.UTF-8", "en_US.UTF-8", "UTF-8"):
+            try:
+                locale.setlocale(locale.LC_CTYPE, utf8)
+                break
+            except locale.Error:
+                continue
+        else:
+            raise RuntimeError("No UTF-8 locale for diagnostic test")
         p = subprocess.Popen(command("menuconfig-diagnose", f"KCONFIG_CONFIG={relative}"),
-                             cwd=root, env=env, stdin=slave, stdout=slave, stderr=slave)
+                             cwd=root, env=dict(env, LC_ALL=utf8), stdin=slave, stdout=slave, stderr=slave)
         os.close(slave)
         data = bytearray()
         try:
@@ -196,6 +205,8 @@ os.execvp(cmd[0], cmd + args)
                     break
             assert p.wait(timeout=2) == 0 and b"SeaBIOS menuconfig diagnostics" in data, bytes(data[-2000:])
             assert b"Terminal: 30 rows x 100 columns" in data, bytes(data[-2000:])
+            assert b"LC_CTYPE: C\r\n" not in data and b"LC_CTYPE: POSIX" not in data, bytes(data[-2000:])
+            assert b"U+754C=2" in data, bytes(data[-2000:])
             assert config.read_bytes() == original
         finally:
             if p.poll() is None:

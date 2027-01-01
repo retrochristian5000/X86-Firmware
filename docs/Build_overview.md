@@ -111,6 +111,12 @@ unexpected widths, compare the same menu with both ASCII overrides:
 MENUCONFIG_GLYPHS=ascii MENUCONFIG_TEXT=ascii ./build.sh menuconfig
 ```
 
+The host UI honors `HOSTCC` independently from the x86 firmware compiler.
+The CI compiler parity test switches between real GCC and Clang in one
+host output directory and compares screen cells at `-O0` and `-O2`
+using the same curses provider. A compiler name is not a reason to
+change the layout. The diagnostic uses the same locale as menuconfig.
+
 Terminal fonts are selected by the terminal emulator, not ncurses or the
 firmware. Menuconfig checks the terminal's advertised alternate graphics
 characters and uses a complete printable ASCII frame if connected line shapes
