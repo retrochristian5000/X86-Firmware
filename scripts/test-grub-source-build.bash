@@ -123,5 +123,29 @@ export GRUB_SOURCE_AUTO_INIT=0 TARGET_CFLAGS=stale
     fi
     grep -q 'differs from the pinned revision' "$scratch/bad"
     test -s out/whp-seabios-hybrid.iso
+    next_pin="$(git -C toolchains/grub rev-parse HEAD)"
+    git -C toolchains/grub checkout -q --detach "$pin"
+    git update-index --cacheinfo "160000,$next_pin,toolchains/grub"
+    git commit -qm updated-firmware-pin
+    # New committed gitlink, stale detached checkout: advance exactly to
+    # the new pin and invalidate both cached EFI toolchains.
+    export GRUB_SOURCE_AUTO_INIT=1 TEST_PIN="$next_pin"
+    ./build.sh OUT=out/
+    test "$(git -C toolchains/grub rev-parse HEAD)" = "$next_pin"
+    grep -Fxq "GRUB_SOURCE_REVISION=$next_pin" out/grub-tools/tools.env
+    test "$(grep -c '^configure ' "$TEST_LOG")" = 4
+    # A newer detached checkout and a staged-only gitlink are protected.
+    git -C toolchains/grub commit --allow-empty -qm unpinned
+    newer="$(git -C toolchains/grub rev-parse HEAD)"
+    if ./build.sh grub-tools out/grub-tools > "$scratch/bad" 2>&1; then
+        echo "rewound a newer GRUB checkout" >&2; exit 1
+    fi
+    grep -q 'not a fast-forward' "$scratch/bad"
+    test "$(git -C toolchains/grub rev-parse HEAD)" = "$newer"
+    git update-index --cacheinfo "160000,$newer,toolchains/grub"
+    if ./build.sh grub-tools out/grub-tools > "$scratch/bad" 2>&1; then
+        echo "accepted staged-only pin" >&2; exit 1
+    fi
+    grep -q 'staged GRUB gitlink differs' "$scratch/bad"
 )
-echo 'Pinned dual-architecture source launcher, cache and revision guard passed'
+echo 'Pinned dual-architecture source launcher, cache, fast-forward and revision guards passed'

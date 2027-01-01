@@ -60,6 +60,10 @@ jobs:
             autoconf automake autopoint bison flex gettext gawk help2man pkg-config texinfo xz-utils
       - name: Check source routing and cache with isolated fixture
         run: bash scripts/test-grub-source-build.bash
+      - name: Verify GRUB bootstrap respects repository boundaries
+        run: |
+          git submodule update --init --checkout -- toolchains/grub
+          sh toolchains/grub/tests/whp_bootstrap_checkout_test.sh
       - name: Build ISO through the normal menu-selected launcher
         run: |
           printf 'CONFIG_QEMU=y\nCONFIG_GRUB_HYBRID_ISO=y\n' > .config-grub-ci

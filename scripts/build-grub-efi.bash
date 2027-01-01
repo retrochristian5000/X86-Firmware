@@ -17,10 +17,46 @@ command -v git >/dev/null || die "Git is required to build pinned GRUB"
 [[ "$(git -C "$root" ls-tree HEAD "$path" | cut -d ' ' -f 1)" == 160000 ]] ||
     die "missing GRUB source gitlink"
 revision="$(git -C "$root" rev-parse --verify "HEAD:$path")"
+[[ ! -L "$src" ]] || die "refusing symlinked GRUB source checkout"
+[[ "$(git -C "$root" ls-files --stage -- "$path")" == "160000 $revision 0"$'\t'"$path" ]] ||
+    die "staged GRUB gitlink differs from HEAD; commit it first"
 if [[ ! -e "$src/.git" ]]; then
     [[ "${GRUB_SOURCE_AUTO_INIT:-1}" == 1 ]] ||
         die "initialize $path before an offline build"
     git -C "$root" submodule update --init --checkout -- "$path"
+fi
+top="$(git -C "$src" rev-parse --show-toplevel)"
+[[ "$(cd "$top" && pwd -P)" == "$(cd "$src" && pwd -P)" ]] ||
+    die "GRUB source is not its own checkout"
+current="$(git -C "$src" rev-parse HEAD)"
+if [[ "$current" != "$revision" ]]; then
+    [[ "${GRUB_SOURCE_AUTO_INIT:-1}" == 1 ]] ||
+        die "GRUB checkout differs from the pinned revision; resolve it before building"
+    [[ -z "$(git -C "$src" status --porcelain --untracked-files=all)" ]] ||
+        die "GRUB has local changes; refusing to move its checkout"
+    if git -C "$src" symbolic-ref -q HEAD >/dev/null; then
+        die "GRUB is on a development branch; refusing to move its checkout"
+    fi
+    if ! git -C "$src" cat-file -e "$revision^{commit}" 2>/dev/null; then
+        git -C "$src" fetch --no-tags --no-recurse-submodules origin "$revision"
+    fi
+    if ! git -C "$src" merge-base --is-ancestor "$current" "$revision" &&
+       [[ "$(git -C "$src" rev-parse --is-shallow-repository)" == true ]]; then
+        # Recover enough ancestry to distinguish an older checkout from
+        # a divergent or newer local one. Never guess from a shallow clone.
+        for deepen in 64 256 1024; do
+            git -C "$src" fetch --deepen="$deepen" --no-tags --no-recurse-submodules origin "$revision"
+            git -C "$src" merge-base --is-ancestor "$current" "$revision" && break
+        done
+    fi
+    git -C "$src" merge-base --is-ancestor "$current" "$revision" ||
+        die "GRUB checkout differs from the pinned revision (not a fast-forward); preserving it"
+    [[ "$(git -C "$root" rev-parse --verify "HEAD:$path")" == "$revision" &&
+       "$(git -C "$root" ls-files --stage -- "$path")" == "160000 $revision 0"$'\t'"$path" &&
+       "$(git -C "$src" rev-parse HEAD)" == "$current" &&
+       -z "$(git -C "$src" status --porcelain --untracked-files=all)" ]] ||
+        die "GRUB checkout or pin changed during refresh"
+    git -C "$src" checkout --detach "$revision"
 fi
 [[ "$(git -C "$src" rev-parse HEAD)" == "$revision" ]] ||
     die "GRUB checkout differs from the pinned revision; resolve it before building"
