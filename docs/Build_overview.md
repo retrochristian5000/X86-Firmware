@@ -103,8 +103,12 @@ read-only terminal capability comparison from the affected Terminal window:
 ```
 
 It reports build/runtime curses versions, TERM, locale cell widths, actual
-dimensions and effective graphics/color/text selection. It does not load or
-save a configuration. If Terminal uses ambiguous-wide glyphs or a font with
+dimensions and effective graphics/color/text selection. It also separates
+the initialized color limits from the advertised terminfo limits, reports
+ACS switching and background-erase capabilities, and compares libc cell
+widths against cursor advance in a curses window. Neither measurement
+proves the physical Terminal profile draws those cells correctly.
+It does not load or save a configuration. If Terminal uses ambiguous-wide glyphs or a font with
 unexpected widths, compare the same menu with both ASCII overrides:
 
 ```sh

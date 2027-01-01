@@ -190,26 +190,37 @@ static void glyph_setup(void)
  * replacement on those libraries instead of spilling over the border. */
 static bool unicode_display;
 
-static void text_setup(void)
+/* Measure the library's cursor advance in an unrefreshed window.
+ * This is separate from libc's wcwidth and never probes the physical
+ * terminal with interactive escape sequences. */
+static int curses_cell_width(wchar_t ch)
 {
 	char sample[MB_LEN_MAX];
 	mbstate_t state = { 0 };
-	size_t n = wcrtomb(sample, L'\u754c', &state);
+	size_t n = wcrtomb(sample, ch, &state);
 	WINDOW *probe;
+	int width = -1;
 
+	if (n == (size_t)-1)
+		return -1;
+	probe = newwin(1, 8, 0, 0);
+	if (!probe)
+		return -1;
+	if (waddnstr(probe, sample, n) == OK)
+		width = getcurx(probe);
+	delwin(probe);
+	return width;
+}
+
+static void text_setup(void)
+{
 	const char *mode = getenv("MENUCONFIG_TEXT");
 
 	unicode_display = false;
 	if (mode && !strcmp(mode, "ascii"))
 		return;
-	if (n == (size_t)-1 || wcwidth(L'\u754c') != 2)
-		return;
-	probe = newwin(1, 8, 0, 0);
-	if (!probe)
-		return;
-	unicode_display = waddnstr(probe, sample, n) == OK &&
-			  getcurx(probe) == 2;
-	delwin(probe);
+	unicode_display = wcwidth(L'\u754c') == 2 &&
+			  curses_cell_width(L'\u754c') == 2;
 }
 
 /* Return a complete character's byte length and rendered cell width.
@@ -730,6 +741,12 @@ int dialog_diagnose(void)
 {
 	char version[128] = "unknown";
 	int rows = 0, cols = 0, colors = -1, pairs = -1, ncv = -1;
+	int active_colors = -1, active_pairs = -1;
+	int u2500 = -1, u00b7 = -1, u754c = -1;
+#ifndef PDCURSES
+	int bce = -1, u8 = -2;
+	bool acsc = false, smacs = false, rmacs = false;
+#endif
 	bool graphics = false, utf8 = false, color = false;
 	int error = init_dialog_internal(NULL, false);
 
@@ -745,7 +762,19 @@ int dialog_diagnose(void)
 		colors = tigetnum("colors");
 		pairs = tigetnum("pairs");
 		ncv = tigetnum("ncv");
+		bce = tigetflag("bce");
+		u8 = tigetnum("U8");
+		acsc = terminal_frame_valid(terminal_string("acsc"));
+		smacs = terminal_string("smacs") != NULL;
+		rmacs = terminal_string("rmacs") != NULL;
 #endif
+		if (color_enabled) {
+			active_colors = COLORS;
+			active_pairs = COLOR_PAIRS;
+		}
+		u2500 = curses_cell_width(L'\u2500');
+		u00b7 = curses_cell_width(L'\u00b7');
+		u754c = curses_cell_width(L'\u754c');
 		graphics = glyphs.hline != '-' || glyphs.vline != '|';
 		utf8 = unicode_display;
 		color = color_enabled;
@@ -764,6 +793,8 @@ int dialog_diagnose(void)
 	printf("Runtime provider: %s\n", version);
 	printf("TERM: %s\n", diagnostic_env("TERM"));
 	printf("TERM_PROGRAM: %s\n", diagnostic_env("TERM_PROGRAM"));
+	printf("TERM_PROGRAM_VERSION: %s\n", diagnostic_env("TERM_PROGRAM_VERSION"));
+	printf("NCURSES_NO_UTF8_ACS: %s\n", diagnostic_env("NCURSES_NO_UTF8_ACS"));
 	printf("TERMINFO: %s\n", diagnostic_env("TERMINFO"));
 	printf("TERMINFO_DIRS: %s\n", diagnostic_env("TERMINFO_DIRS"));
 	printf("LC_CTYPE: %s\n", setlocale(LC_CTYPE, NULL));
@@ -777,6 +808,15 @@ int dialog_diagnose(void)
 	       rows < WINDOW_HEIGTH_MIN || cols < WINDOW_WIDTH_MIN ?
 	       " (too small for menuconfig)" : "");
 	printf("Advertised colors: %d, pairs: %d, ncv: %d\n", colors, pairs, ncv);
+	printf("Initialized colors: %d, pairs: %d (negative if color disabled)\n",
+	       active_colors, active_pairs);
+#ifndef PDCURSES
+	printf("Terminfo ACS: frame=%s smacs=%s rmacs=%s; bce=%d U8=%d\n",
+	       acsc ? "complete" : "incomplete", smacs ? "yes" : "no",
+	       rmacs ? "yes" : "no", bce, u8);
+#endif
+	printf("Curses cell advance: U+2500=%d U+00B7=%d U+754C=%d\n",
+	       u2500, u00b7, u754c);
 	printf("Effective graphics: %s\n", graphics ? "terminal ACS" : "ASCII");
 	printf("Effective text: %s\n", utf8 ? "multibyte" : "ASCII replacements");
 	printf("Effective color: %s\n", color ? "enabled" : "monochrome");

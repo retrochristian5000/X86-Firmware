@@ -137,7 +137,7 @@ os.execvp(cmd[0], cmd + args)
     assert any(a[:2] == ["link", "conf"] and "-O1" in a[2] for a in with_cflags)
     if native:
         master, slave = pty.openpty()
-        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 97, 166, 0, 0))
         p = subprocess.Popen(command("menuconfig", f"KCONFIG_CONFIG={relative}"),
                              cwd=root, env=env, stdin=slave, stdout=slave, stderr=slave)
         os.close(slave)
@@ -175,8 +175,8 @@ os.execvp(cmd[0], cmd + args)
         # Test the public diagnostic entry point through make and build.sh.
         original = config.read_bytes()
         master, slave = pty.openpty()
-        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
-        for utf8 in ("C.UTF-8", "en_US.UTF-8", "UTF-8"):
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 97, 166, 0, 0))
+        for utf8 in ("en_US.UTF-8", "C.UTF-8", "UTF-8"):
             try:
                 locale.setlocale(locale.LC_CTYPE, utf8)
                 break
@@ -185,7 +185,8 @@ os.execvp(cmd[0], cmd + args)
         else:
             raise RuntimeError("No UTF-8 locale for diagnostic test")
         p = subprocess.Popen(command("menuconfig-diagnose", f"KCONFIG_CONFIG={relative}"),
-                             cwd=root, env=dict(env, LC_ALL=utf8), stdin=slave, stdout=slave, stderr=slave)
+                             cwd=root, env=dict(env, LC_ALL=utf8, TERM_PROGRAM_VERSION="WHP-test"),
+                             stdin=slave, stdout=slave, stderr=slave)
         os.close(slave)
         data = bytearray()
         try:
@@ -204,9 +205,17 @@ os.execvp(cmd[0], cmd + args)
                 if p.poll() is not None:
                     break
             assert p.wait(timeout=2) == 0 and b"SeaBIOS menuconfig diagnostics" in data, bytes(data[-2000:])
-            assert b"Terminal: 30 rows x 100 columns" in data, bytes(data[-2000:])
+            assert b"Terminal: 97 rows x 166 columns" in data, bytes(data[-2000:])
             assert b"LC_CTYPE: C\r\n" not in data and b"LC_CTYPE: POSIX" not in data, bytes(data[-2000:])
             assert b"U+754C=2" in data, bytes(data[-2000:])
+            assert b"TERM_PROGRAM_VERSION: WHP-test" in data
+            assert b"NCURSES_NO_UTF8_ACS:" in data
+            assert b"Initialized colors:" in data and b"Curses cell advance:" in data
+            assert b"Terminfo ACS: frame=complete smacs=yes rmacs=yes" in data
+            # A provider that accepted multibyte text must advance two cells
+            # for the very character used by text_setup().
+            if b"Effective text: multibyte" in data:
+                assert b"U+754C=2" in data.split(b"Curses cell advance:", 1)[1]
             assert config.read_bytes() == original
         finally:
             if p.poll() is None:
