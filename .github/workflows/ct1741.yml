@@ -4,6 +4,10 @@ on:
     paths:
       - 'firmware/ct1741/**'
       - '.github/workflows/ct1741.yml'
+      - 'scripts/bootstrap-sdcc.sh'
+      - 'scripts/test-sdcc-source-init.sh'
+      - 'toolchains/sdcc'
+      - '.gitmodules'
   workflow_dispatch:
 permissions:
   contents: read
@@ -32,3 +36,22 @@ jobs:
             firmware/ct1741/build/ct1741.ihx
             firmware/ct1741/build/ct1741.mem
           if-no-files-found: error
+
+  pinned-sdcc:
+    name: Build CT1741 with the pinned SDCC source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Verify automatic exact-pinned source initialization
+        run: sh scripts/test-sdcc-source-init.sh
+      - name: Install host build dependencies
+        run: sudo apt-get update && sudo apt-get install -y build-essential flex bison libboost-dev zlib1g-dev
+      - name: Build and validate the pinned MCS-51 toolchain and ROM
+        run: |
+          prefix="$RUNNER_TEMP/whp-sdcc"
+          bin="$(scripts/bootstrap-sdcc.sh "$prefix")"
+          test "$(git -C toolchains/sdcc rev-parse HEAD)" = "$(git rev-parse HEAD:toolchains/sdcc)"
+          make -C firmware/ct1741 check all SDCC="$bin/sdcc" MAKEBIN="$bin/makebin"
+          test "$(wc -c < firmware/ct1741/build/ct1741.bin)" -eq 8192
+          test "$(SDCC_SOURCE_AUTO_INIT=0 scripts/bootstrap-sdcc.sh "$prefix")" = "$bin"

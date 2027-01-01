@@ -30,6 +30,7 @@ jobs:
           git submodule update --init toolchains/grub
           test "$(git -C toolchains/grub rev-parse HEAD)" = "$(git rev-parse HEAD:toolchains/grub)"
           test -f toolchains/grub/configure.ac
+          grep -Fq https://github.com/retrochristian5000/gnulib.git toolchains/grub/bootstrap.conf
       - name: Install standalone build and media tools
         run: sudo apt-get update && sudo apt-get install -y gcc binutils make python3 xorriso mtools
       - name: Build the canonical Multiboot payload and VGA ROM

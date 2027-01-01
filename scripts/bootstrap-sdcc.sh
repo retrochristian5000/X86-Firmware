@@ -12,10 +12,23 @@ case "$jobs" in ''|*[!0-9]*|0) echo 'SDCC_JOBS must be positive' >&2; exit 2;; e
 mkdir -p "$1"
 prefix=$(CDPATH= cd -- "$1" && pwd -P)
 case "$prefix/" in "$root/"*) echo 'SDCC prefix must be outside firmware source' >&2; exit 2;; esac
-pin=$("$git" -C "$root" rev-parse HEAD:toolchains/sdcc)
+# Initialize only the actual recorded source dependency. Do not update an
+# already initialized checkout (its revision or edits may be intentional).
+case "${SDCC_SOURCE_AUTO_INIT:-1}" in
+    0|1) ;;
+    *) echo 'SDCC_SOURCE_AUTO_INIT must be 0 or 1' >&2; exit 2 ;;
+esac
+[ "$("$git" -C "$root" ls-tree HEAD toolchains/sdcc | cut -d ' ' -f 1)" = 160000 ] ||
+    { echo 'SDCC source gitlink is missing' >&2; exit 1; }
+pin=$("$git" -C "$root" rev-parse --verify HEAD:toolchains/sdcc)
+if [ ! -e "$src/.git" ]; then
+    [ "${SDCC_SOURCE_AUTO_INIT:-1}" = 1 ] ||
+        { echo 'Initialize the pinned dependency: git submodule update --init toolchains/sdcc' >&2; exit 1; }
+    "$git" -C "$root" submodule update --init --checkout -- toolchains/sdcc >&2
+fi
 actual=$("$git" -C "$src" rev-parse --show-toplevel 2>/dev/null || :)
 [ "$actual" = "$src" ] && [ "$("$git" -C "$src" rev-parse HEAD)" = "$pin" ] ||
-    { echo 'Initialize the pinned dependency: git submodule update --init toolchains/sdcc' >&2; exit 1; }
+    { echo 'SDCC checkout differs from the recorded pin; resolve it before building' >&2; exit 1; }
 [ -z "$("$git" -C "$src" status --porcelain)" ] ||
     { echo 'SDCC checkout has local changes; use an explicit external compiler for experiments' >&2; exit 1; }
 

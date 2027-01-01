@@ -302,7 +302,7 @@ this exact revision using the fork's own LLVM configure frontend. Use
 checkout or Homebrew package installation is performed. The host needs
 GNU Make, LLVM Clang/LLD/object tools, Git, Python and the GRUB bootstrap
 prerequisites (Autoconf, Automake, gettext/autopoint, flex, bison, etc.).
-GRUB's own bootstrap imports its pinned Gnulib revision. On macOS, set
+GRUB's own bootstrap imports the compatible 2022 Gnulib revision\n`9f48fb9` from the WHP gnulib fork, not Savannah. The current WHP\ngnulib tip is thousands of commits newer; advancing the import requires\nrevalidating GRUB's existing Gnulib patches, separately from the provider swap. On macOS, set
 `GRUB_LLVM_BIN` to your WHP LLVM or Homebrew LLVM bin directory if needed;
 `GRUB_HOST_CC` chooses the host compiler separately. `GRUB_JOBS` controls
 GRUB's parallel build (default 2). The two validated EFI tools are cached
