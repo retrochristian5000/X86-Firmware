@@ -27,6 +27,17 @@ choice
 
 endchoice
 
+    config GRUB_HYBRID_ISO
+        bool "Build GRUB boot handoff ISO (IA32 + x86-64 UEFI)"
+        default n
+        help
+            When selected, ./build.sh builds a dedicated GRUB Multiboot
+            SeaBIOS payload, its framebuffer VGA ROM, and a hybrid EFI
+            ISO. The ordinary firmware target and configuration stay
+            separate. This option changes the launcher build output,
+            not the runtime firmware. GRUB EFI tools and ISO/FAT tools
+            must already be installed; tools.env is optional.
+
     config QEMU_HARDWARE
         bool "Support hardware found on emulators (QEMU/Xen/KVM/Bochs)" if !QEMU
         default n

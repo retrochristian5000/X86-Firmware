@@ -19,12 +19,32 @@ output="$3"
     exit 1
 }
 
+# A matching VGA ROM chosen by the caller outranks old paths in the
+# reusable tool configuration. The config is trusted shell input.
+caller_vgabios="${SEABIOS_VGABIOS:-}"
 # shellcheck disable=SC1090
 source "$tool_config"
+SEABIOS_VGABIOS="${caller_vgabios:-${SEABIOS_VGABIOS:-}}"
 
 legacy_grub_mkimage="${GRUB_MKIMAGE:-}"
+explicit_i386_mkimage="${GRUB_I386_MKIMAGE:-}"
+explicit_x86_64_mkimage="${GRUB_X86_64_MKIMAGE:-}"
 GRUB_I386_MKIMAGE="${GRUB_I386_MKIMAGE:-${legacy_grub_mkimage:-i386-efi-grub-mkimage}}"
 GRUB_X86_64_MKIMAGE="${GRUB_X86_64_MKIMAGE:-${legacy_grub_mkimage:-x86_64-elf-grub-mkimage}}"
+# Distributions may supply a common mkimage with both module trees.
+# Do not replace an explicit selection, including a broken one.
+if [[ -z "$legacy_grub_mkimage" ]]; then
+    if [[ -z "$explicit_i386_mkimage" ]] &&
+       ! command -v "$GRUB_I386_MKIMAGE" >/dev/null 2>&1 &&
+       command -v grub-mkimage >/dev/null 2>&1; then
+        GRUB_I386_MKIMAGE=grub-mkimage
+    fi
+    if [[ -z "$explicit_x86_64_mkimage" ]] &&
+       ! command -v "$GRUB_X86_64_MKIMAGE" >/dev/null 2>&1 &&
+       command -v grub-mkimage >/dev/null 2>&1; then
+        GRUB_X86_64_MKIMAGE=grub-mkimage
+    fi
+fi
 GRUB_I386_MODULE_DIR="${GRUB_I386_MODULE_DIR:-${GRUB_I386_EFI_DIR:-}}"
 GRUB_X86_64_MODULE_DIR="${GRUB_X86_64_MODULE_DIR:-${GRUB_X86_64_EFI_DIR:-}}"
 GRUB_I386_INSTALL_PREFIX="${GRUB_I386_INSTALL_PREFIX:-${GRUB_I386_PREFIX:-}}"
@@ -185,6 +205,7 @@ resolve_grub_module_dir()
     local target_triple="$3"
     local format="$4"
     local formula="$5"
+    local executable="$6"
     local formula_prefix=
     local dir=
 
@@ -208,6 +229,19 @@ resolve_grub_module_dir()
         printf 'error: GRUB %s install prefix has no matching module tree: %s\n' \
             "$format" "$configured_install_prefix" >&2
         return 1
+    fi
+
+    local executable_path
+    executable_path="$(command -v "$executable" 2>/dev/null || true)"
+    if [[ "$executable_path" == */* ]]; then
+        local executable_prefix
+        executable_prefix="$(cd -- "$(dirname -- "$executable_path")/.." && pwd)"
+        dir="$(find_grub_module_dir_under_prefix \
+            "$executable_prefix" "$target_triple" "$format" || true)"
+        if [[ -n "$dir" ]]; then
+            printf '%s\n' "$dir"
+            return 0
+        fi
     fi
 
     # Ask Homebrew for the formula's stable opt prefix first. This avoids the
@@ -243,10 +277,10 @@ resolve_grub_module_dir()
 
 i386_module_dir="$(resolve_grub_module_dir \
     "$GRUB_I386_MODULE_DIR" "$GRUB_I386_INSTALL_PREFIX" \
-    i386-none-elf i386-efi i686-elf-grub)"
+    i386-none-elf i386-efi i686-elf-grub "$GRUB_I386_MKIMAGE")"
 x86_64_module_dir="$(resolve_grub_module_dir \
     "$GRUB_X86_64_MODULE_DIR" "$GRUB_X86_64_INSTALL_PREFIX" \
-    x86_64-elf x86_64-efi x86_64-elf-grub)"
+    x86_64-elf x86_64-efi x86_64-elf-grub "$GRUB_X86_64_MKIMAGE")"
 
 if [[ -z "$i386_module_dir" &&
       "$(basename "$GRUB_I386_MKIMAGE")" == i686-elf-grub-mkimage ]]; then

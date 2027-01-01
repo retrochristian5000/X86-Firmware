@@ -316,3 +316,15 @@ the pinned X86-Firmware submodule; it no longer carries a second ISO
 implementation or configuration profile. Both EFI images and the optical
 and USB media layout are validated before publishing the ISO. The media
 test uses synthetic EFI images and does not prove a real machine boots.
+
+
+Alternatively, in `./build.sh menuconfig` select **General Features →
+Build GRUB boot handoff ISO (IA32 + x86-64 UEFI)**, save, then run
+`./build.sh`. This builds only the isolated canonical GRUB payload and ISO
+in `OUT/grub-payload/` and `OUT/whp-seabios-hybrid.iso`; the regular
+firmware configuration is not changed or built first. Deselect it to
+return to the ordinary firmware build. It defaults off and direct
+`make all` is unchanged. The launcher uses `tools.env` when present,
+otherwise installed tools on PATH. `GRUB_ISO_TOOL_CONFIG` and
+`GRUB_ISO_OUTPUT` optionally override the config and output. No packages
+are automatically installed.

@@ -195,6 +195,9 @@ SEABIOS_BUILD_ROOT=$seabios_build_root
 EOF
 
 run_iso() {
+local command=("${iso_command[@]}" "$scratch/tools.env"
+               "$scratch/seabios-grub.elf" "$scratch/build/whp-seabios-hybrid.iso")
+if (( $# )); then command=("$@"); fi
 PATH="$scratch/bin:$PATH" \
 WHP_TEST_HOMEBREW_PREFIX="$homebrew_prefix" \
 WHP_TEST_X86_64_GRUB_PREFIX="$x86_64_formula_prefix" \
@@ -204,8 +207,7 @@ WHP_ISO_TEST_MTOOLS_LOG="$scratch/mtools.log" \
 WHP_ISO_TEST_XORRISO_LOG="$scratch/xorriso.log" \
 WHP_ISO_TEST_TREE_LOG="$scratch/tree.log" \
 WHP_ISO_TEST_GRUB_CFG_LOG="$scratch/grub.cfg.log" \
-"${iso_command[@]}" "$scratch/tools.env" \
-    "$scratch/seabios-grub.elf" "$scratch/build/whp-seabios-hybrid.iso"
+"${command[@]}"
 }
 run_iso
 
@@ -250,6 +252,28 @@ mv "$scratch/tools.standalone.env" "$scratch/tools.env"
 run_iso
 cmp "$scratch/vgabios.bin" "$fat/boot/seabios/seabios-grub-vgabios.bin"
 
+# Select the menu option in a separate Kconfig, and use only the normal
+# launcher. Build real firmware but mock EFI/media tools as above.
+if [[ ${WHP_ISO_TEST_AUTO_BUILD:-0} == 1 ]]; then
+    printf 'CONFIG_QEMU=y\nCONFIG_GRUB_HYBRID_ISO=y\n' > "$scratch/menu.config"
+    "$root/build.sh" olddefconfig "KCONFIG_CONFIG=$scratch/menu.config" "OUT=$scratch/menu-out/"
+    grep -Fxq CONFIG_GRUB_HYBRID_ISO=y "$scratch/menu.config"
+    cp "$scratch/menu.config" "$scratch/menu.saved"
+    # Deliberately stale path: the matching payload's VGA ROM wins.
+    printf 'SEABIOS_VGABIOS=%q\n' "$scratch/nonexistent-vgabios.bin" >> "$scratch/tools.env"
+    GRUB_ISO_TOOL_CONFIG="$scratch/tools.env" run_iso "$root/build.sh" \
+        build "KCONFIG_CONFIG=$scratch/menu.config" "OUT=$scratch/menu-out/" -j2
+    cmp "$scratch/menu.saved" "$scratch/menu.config"
+    test -s "$scratch/menu-out/whp-seabios-hybrid.iso"
+    test -s "$scratch/menu-out/grub-payload/bios.bin.elf"
+    test ! -e "$scratch/menu-out/bios.bin"
+    cmp "$scratch/menu-out/grub-payload/vgabios.bin" "$fat/boot/seabios/seabios-grub-vgabios.bin"
+    echo "Kconfig-selected standalone GRUB ISO build passed"
+    # Restore exact test settings for the real media case below.
+    sed '/^SEABIOS_VGABIOS=/d' "$scratch/tools.env" > "$scratch/tools.clean.env"
+    mv "$scratch/tools.clean.env" "$scratch/tools.env"
+fi
+
 # An opt-in integration test exercises the real FAT/ISO tools while keeping
 # the EFI images synthetic; this does not claim that GRUB or SeaBIOS boot.
 if [[ ${WHP_ISO_TEST_REAL_TOOLS:-0} == 1 ]]; then
@@ -266,6 +290,15 @@ if [[ ${WHP_ISO_TEST_REAL_TOOLS:-0} == 1 ]]; then
     run_iso
     "$real_xorriso" -indev "$scratch/build/whp-seabios-hybrid.iso" \
         -report_el_torito plain -report_system_area plain
+    if [[ ${WHP_ISO_TEST_AUTO_BUILD:-0} == 1 ]]; then
+        # Exercise the menu-selected normal launcher with real media
+        # tools too. EFI modules remain synthetic; no boot claim.
+        GRUB_ISO_TOOL_CONFIG="$scratch/tools.env" run_iso "$root/build.sh" \
+            build "KCONFIG_CONFIG=$scratch/menu.config" "OUT=$scratch/menu-out/" -j2
+        "$real_xorriso" -indev "$scratch/menu-out/whp-seabios-hybrid.iso" \
+            -report_el_torito plain -report_system_area plain
+        echo "Kconfig-selected real FAT/ISO generation passed"
+    fi
 fi
 
 printf 'hybrid x86 UEFI SeaBIOS stable GRUB module wiring: verified\n'

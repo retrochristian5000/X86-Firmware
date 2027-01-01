@@ -160,6 +160,7 @@ if [ "$mode" = grub-payload ]; then
 else
     out=${OUT-out/}
 fi
+selected_config=${KCONFIG_CONFIG-.config}
 cc_set=${CC+x}
 as_set=${AS+x}
 ld_set=${LD+x}
@@ -174,7 +175,8 @@ for arg do
         OUT=*) out=${arg#*=} ;;
         KCONFIG_CONFIG=*)
             [ "$mode" != grub-payload ] ||
-                die "grub-payload uses its own OUT/.config; set OUT instead" ;;
+                die "grub-payload uses its own OUT/.config; set OUT instead"
+            selected_config=${arg#*=} ;;
         CC=*) cc_set=x ;;
         AS=*) as_set=x ;;
         LD=*) ld_set=x ;;
@@ -244,6 +246,47 @@ else
             set -- "$@" "CROSS_PREFIX=$cross"
             ;;
     esac
+fi
+
+# The saved Kconfig option is an independent launcher output choice.
+# Do not compile an unrelated standard ROM first, or rewrite its .config.
+if [ "$mode" != grub-payload ] && [ -f "$selected_config" ] &&
+    grep -qx 'CONFIG_GRUB_HYBRID_ISO=y' "$selected_config"; then
+    grub_config=${GRUB_ISO_TOOL_CONFIG-tools.env}
+    if [ "${GRUB_ISO_TOOL_CONFIG+x}" = x ]; then
+        [ -f "$grub_config" ] ||
+            die "GRUB_ISO_TOOL_CONFIG does not name a file: $grub_config"
+    fi
+    grub_out="${out}grub-payload/"
+    iso=${GRUB_ISO_OUTPUT-${out}whp-seabios-hybrid.iso}
+    [ -n "$iso" ] || die "GRUB_ISO_OUTPUT must name an ISO file"
+    for arg do
+        shift
+        case "$arg" in
+            OUT=*|KCONFIG_CONFIG=*) ;; # dedicate the payload configuration
+            -n|--just-print|--dry-run|--recon)
+                printf '%s\n' "SeaBIOS: would build GRUB payload $grub_out and ISO $iso"
+                exit 0 ;;
+            *) set -- "$@" "$arg" ;;
+        esac
+    done
+    mkdir -p "$out"
+    # A missing default tools.env is normal when tools are already on PATH.
+    temporary_config=
+    if [ ! -f "$grub_config" ]; then
+        temporary_config=$(mktemp "${out}.grub-tools.XXXXXX")
+        grub_config=$temporary_config
+        trap 'rm -f "$temporary_config"' EXIT
+    fi
+    (
+        unset KCONFIG_CONFIG
+        MAKE="$make_tool" SEABIOS_AUTO_PULL=0 "$root/build.sh" grub-payload "$@" "OUT=$grub_out"
+    )
+    # Always package the matching VGA ROM from this build, even if a
+    # reusable tools.env contains an older managed QEMU build path.
+    SEABIOS_VGABIOS="${grub_out}vgabios.bin" SEABIOS_AUTO_PULL=0 \
+        "$root/build.sh" grub-iso "$grub_config" "${grub_out}bios.bin.elf" "$iso"
+    exit 0
 fi
 
 if [ "$mode" = grub-payload ]; then
