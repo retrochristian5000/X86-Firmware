@@ -87,9 +87,11 @@ jobs:
           export HOSTCC=cc WHP_TEST_PDCURSES=1
           make CC=false PKG_CONFIG=false OUT=out-pdc/ KCONFIG_CONFIG=.config-pdc olddefconfig
           make CC=false PKG_CONFIG=false OUT=out-pdc/ KCONFIG_CONFIG=.config-pdc menuconfig-build
-          python3 scripts/test-menuconfig-terminal.py out-pdc/scripts/kconfig/mconf .config-pdc
+          # Collect the independent rendering evidence before the stricter
+          # terminal-disconnect test. All failures remain visible.
           python3 scripts/test-menuconfig-render.py out-pdc/scripts/kconfig/.whp-curses.mk
           WHP_RENDER_CFLAGS="-O2 -fsanitize=undefined -fno-sanitize-recover=undefined" python3 scripts/test-menuconfig-render.py out-pdc/scripts/kconfig/.whp-curses.mk
+          python3 scripts/test-menuconfig-terminal.py out-pdc/scripts/kconfig/mconf .config-pdc
           python3 scripts/test-menuconfig-entry.py --interactive --launcher
 
   darwin-legacy:
