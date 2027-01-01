@@ -419,6 +419,14 @@ jobs:
       - name: Assemble DOS COM real-mode BIOS compatibility probe
         run: python3 scripts/test-com-bios.py --assemble-only
 
+      - name: Verify ATI Radeon RV100 and Rage 128 VRAM and VBE bounds
+        run: |
+          python3 scripts/test-ati-vram.py
+          printf 'CONFIG_QEMU=y\nCONFIG_VGA_ATI=y\nCONFIG_VGA_PCI=y\nCONFIG_VGA_VBE=y\n' > .config-ati
+          make OUT=out-ati/ KCONFIG_CONFIG="$PWD/.config-ati" olddefconfig
+          make -j2 OUT=out-ati/ KCONFIG_CONFIG="$PWD/.config-ati" out-ati/vgabios.bin
+          python3 -c 'import struct; d=open("out-ati/vgabios.bin","rb").read(); p=struct.unpack_from("<H",d,0x18)[0]; assert d[p:p+4]==b"PCIR" and struct.unpack_from("<HH",d,p+4)==(0x1002,0x5159) and sum(d)%256==0'
+
       - name: Test laptop APM record validator
         run: |
           test_bin="$(mktemp)"

@@ -29,12 +29,13 @@ menu "VGA ROM"
 
         config VGA_ATI
             depends on QEMU
-            bool "QEMU ATI SVGA"
+            bool "QEMU ATI Rage 128 Pro / Radeon RV100 SVGA"
             select VGA_STDVGA_PORTS
             help
-                Build support for ATI VGA emulation found on QEMU
-                and emulators.  This is for emulators; it is not
-                intended for use on real ATI hardware.
+                Build support for QEMU's emulated ATI Rage 128 Pro (1002:5046)
+                and Radeon RV100 VE (1002:5159). Shared legacy VGA and
+                VBE routines are used; actual Radeon hardware and newer
+                GPU families are not supported by this ROM.
 
         config VGA_BOCHS
             depends on QEMU

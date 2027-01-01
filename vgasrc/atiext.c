@@ -25,6 +25,7 @@
 #define GPIO_VGA_DDC                            0x0060
 #define GPIO_DVI_DDC                            0x0064
 #define GPIO_MONID                              0x0068
+#define CNFG_MEMSIZE                             0x00f8
 #define CRTC_H_TOTAL_DISP                       0x0200
 #define CRTC_V_TOTAL_DISP                       0x0208
 #define CRTC_OFFSET                             0x0224
@@ -46,6 +47,25 @@
 #define CRT_CRTC_DISPLAY_DIS                    0x00000400
 #define CRT_CRTC_ON                             0x00008000
 
+#define ATI_VENDOR_ID    0x1002
+#define ATI_RAGE128_PF   0x5046
+#define ATI_RADEON_QY    0x5159
+
+/* The PCI aperture is an address window, not installed VRAM.
+ * Rage 128 has two aliases of the same VRAM; RV100 has one window. */
+static u32
+ati_vram_limit(u16 device, u32 aperture, u32 installed)
+{
+    if (device == ATI_RAGE128_PF)
+        aperture /= 2;
+    else if (device != ATI_RADEON_QY)
+        return 0;
+    if (aperture < 0x40000 || (aperture & (aperture - 1))
+        || installed < 0x40000 || (installed & 0xffff))
+        return 0;
+    return aperture < installed ? aperture : installed;
+}
+
 static u32 ati_io_addr VAR16 = 0;
 static u32 ati_i2c_reg VAR16;
 static u32 ati_i2c_bit_scl_out VAR16;
@@ -57,10 +77,30 @@ static u32 ati_i2c_bit_enable VAR16 = -1;
 int
 is_ati_mode(struct vgamode_s *vmode_g)
 {
-    unsigned int mcount = GET_GLOBAL(svga_mcount);
+    unsigned int i, mcount = GET_GLOBAL(svga_mcount);
 
-    return (vmode_g >= &svga_modes[0].info &&
-            vmode_g <= &svga_modes[mcount-1].info);
+    for (i = 0; i < mcount; i++)
+        if (vmode_g == &svga_modes[i].info)
+            return 1;
+    return 0;
+}
+
+static int
+ati_mode_fits(struct vgamode_s *mode)
+{
+    u8 memmodel = GET_GLOBAL(mode->memmodel);
+    u16 width = GET_GLOBAL(mode->width);
+    u16 height = GET_GLOBAL(mode->height);
+    u8 depth = GET_GLOBAL(mode->depth);
+
+    if (!GET_GLOBAL(ati_io_addr) || !width || !height
+        || width % 8 || width > 0x7ff * 8 || height > 0xfff
+        || memmodel != MM_DIRECT
+        || (depth != 15 && depth != 16 && depth != 24 && depth != 32))
+        return 0;
+    u32 bytes = (u32)height * DIV_ROUND_UP((u32)width * vga_bpp(mode), 8)
+        * stdvga_vram_ratio(mode);
+    return bytes <= GET_GLOBAL(VBE_total_memory);
 }
 
 struct vgamode_s *
@@ -72,7 +112,8 @@ ati_find_mode(int mode)
 
     if (io_addr) {
         while (table_g < &svga_modes[mcount]) {
-            if (GET_GLOBAL(table_g->mode) == mode)
+            if (GET_GLOBAL(table_g->mode) == mode && mode != 0xffff
+                && ati_mode_fits(&table_g->info))
                 return &table_g->info;
             table_g++;
         }
@@ -89,10 +130,10 @@ ati_list_modes(u16 seg, u16 *dest, u16 *last)
 
     dprintf(1, "%s: ati ext %s\n", __func__, io_addr ? "yes" : "no");
     if (io_addr) {
-        int i;
+        unsigned int i;
         for (i=0; i<mcount && dest<last; i++) {
             u16 mode = GET_GLOBAL(svga_modes[i].mode);
-            if (mode == 0xffff)
+            if (mode == 0xffff || !ati_mode_fits(&svga_modes[i].info))
                 continue;
             SET_FARVAR(seg, *dest, mode);
             dest++;
@@ -195,14 +236,15 @@ ati_ext_mode(struct generic_svga_mode *table, int flags)
 int
 ati_set_mode(struct vgamode_s *vmode_g, int flags)
 {
-    struct generic_svga_mode *table_g =
-        container_of(vmode_g, struct generic_svga_mode, info);
-
     if (is_ati_mode(vmode_g)) {
-        return ati_ext_mode(table_g, flags);
+        if (!ati_mode_fits(vmode_g))
+            return -1;
+        return ati_ext_mode(container_of(vmode_g, struct generic_svga_mode, info),
+                            flags);
     }
 
-    ati_write(CRTC_GEN_CNTL, 0);
+    if (GET_GLOBAL(ati_io_addr))
+        ati_write(CRTC_GEN_CNTL, 0);
     return stdvga_set_mode(vmode_g, flags);
 }
 
@@ -424,15 +466,33 @@ ati_setup(void)
     if (!CONFIG_VGA_PCI || bdf == 0)
         return 0;
 
+    u16 vendor = pci_config_readw(bdf, PCI_VENDOR_ID);
+    u16 device = pci_config_readw(bdf, PCI_DEVICE_ID);
+    if (vendor != ATI_VENDOR_ID
+        || (device != ATI_RAGE128_PF && device != ATI_RADEON_QY))
+        return 0;
+
     u32 bar = pci_config_readl(bdf, PCI_BASE_ADDRESS_0);
     u32 lfb_addr = bar & PCI_BASE_ADDRESS_MEM_MASK;
+    if (!lfb_addr || (bar & (PCI_BASE_ADDRESS_SPACE
+                            | PCI_BASE_ADDRESS_MEM_TYPE_MASK)))
+        return 0;
     pci_config_writel(bdf, PCI_BASE_ADDRESS_0, ~0);
     u32 barmask = pci_config_readl(bdf, PCI_BASE_ADDRESS_0);
-    u32 totalmem = ~(barmask & PCI_BASE_ADDRESS_MEM_MASK) + 1;
+    u32 aperture = ~(barmask & PCI_BASE_ADDRESS_MEM_MASK) + 1;
     pci_config_writel(bdf, PCI_BASE_ADDRESS_0, bar);
 
     bar = pci_config_readl(bdf, PCI_BASE_ADDRESS_1);
     u32 io_addr = bar & PCI_BASE_ADDRESS_IO_MASK;
+    if (!(bar & PCI_BASE_ADDRESS_SPACE_IO) || !io_addr || io_addr > 0xff00)
+        return 0;
+
+    SET_VGA(ati_io_addr, io_addr);
+    u32 totalmem = ati_vram_limit(device, aperture, ati_read(CNFG_MEMSIZE));
+    if (!totalmem) {
+        SET_VGA(ati_io_addr, 0);
+        return 0;
+    }
 
     bar = pci_config_readl(bdf, PCI_BASE_ADDRESS_2);
     u32 mmio_addr = bar & PCI_BASE_ADDRESS_MEM_MASK;
@@ -443,36 +503,14 @@ ati_setup(void)
 
     SET_VGA(VBE_framebuffer, lfb_addr);
     SET_VGA(VBE_total_memory, totalmem);
-    SET_VGA(ati_io_addr, io_addr);
 
     ati_table_setup();
 
-    // Validate modes
-    struct generic_svga_mode *m = svga_modes;
-    unsigned int mcount = GET_GLOBAL(svga_mcount);
-    for (; m < &svga_modes[mcount]; m++) {
-        u8 memmodel = GET_GLOBAL(m->info.memmodel);
-        u16 width = GET_GLOBAL(m->info.width);
-        u16 height = GET_GLOBAL(m->info.height);
-        u32 mem = (height * DIV_ROUND_UP(width * vga_bpp(&m->info), 8)
-                   * stdvga_vram_ratio(&m->info));
-
-        if (width % 8 != 0 ||
-            width > 0x7ff * 8 ||
-            height > 0xfff ||
-            mem > totalmem ||
-            memmodel != MM_DIRECT) {
-            dprintf(3, "ati: removing mode 0x%x\n", GET_GLOBAL(m->mode));
-            SET_VGA(m->mode, 0xffff);
-        }
-    }
-
-    u16 device = pci_config_readw(bdf, PCI_DEVICE_ID);
     switch (device) {
-    case 0x5046:
+    case ATI_RAGE128_PF:
         ati_i2c_edid_rage128();
         break;
-    case 0x5159:
+    case ATI_RADEON_QY:
         ati_i2c_edid_radeon();
         break;
     }
