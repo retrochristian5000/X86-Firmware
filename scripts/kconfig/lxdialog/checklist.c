@@ -33,7 +33,7 @@ static void print_item(WINDOW * win, int choice, int selected)
 	const char *label = item_str();
 	int len = list_width - item_x - 1;
 	size_t bytes = strlen(label);
-	size_t first = dialog_text_next(label, bytes);
+	size_t first = dialog_text_cluster(label, bytes);
 	int used = 0;
 
 	/* Clear 'residue' of last item */

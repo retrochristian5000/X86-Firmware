@@ -165,9 +165,8 @@ void *item_data(void);
 char item_tag(void);
 
 /* item list manipulation for lxdialog use */
-#define MAXITEMSTR 200
 struct dialog_item {
-	char str[MAXITEMSTR];	/* promtp displayed */
+	char *str;		/* Full prompt; clipped only when displayed. */
 	char tag;
 	void *data;	/* pointer to menu item - used by menubox+checklist */
 	int selected;	/* Set to 1 by dialog_*() function if selected. */
@@ -224,6 +223,7 @@ void print_autowrap(WINDOW * win, const char *prompt, int width, int y, int x, i
 void print_button(WINDOW * win, const char *label, int y, int x, int selected);
 void print_title(WINDOW *dialog, const char *title, int width);
 size_t dialog_text_next(const char *s, size_t n);
+size_t dialog_text_cluster(const char *s, size_t n);
 int dialog_text_width(const char *s, size_t n);
 int dialog_text_put(WINDOW *win, const char *s, size_t n, int skip, int cols);
 void draw_box(WINDOW * win, int y, int x, int height, int width, chtype box,

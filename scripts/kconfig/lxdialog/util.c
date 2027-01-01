@@ -182,6 +182,24 @@ size_t dialog_text_next(const char *s, size_t n)
 	return n ? text_cell(s, n, &cells, &replace) : 0;
 }
 
+/* Keep zero-cell combining marks attached to the base when switching
+ * attributes for the first character of a button or checklist label. */
+size_t dialog_text_cluster(const char *s, size_t n)
+{
+	size_t len = dialog_text_next(s, n);
+
+	while (len < n && s[len]) {
+		int cells;
+		bool replace;
+		size_t bytes = text_cell(s + len, n - len, &cells, &replace);
+
+		if (cells)
+			break;
+		len += bytes;
+	}
+	return len;
+}
+
 int dialog_text_width(const char *s, size_t n)
 {
 	int total = 0, cells;
@@ -784,22 +802,46 @@ void print_autowrap(WINDOW * win, const char *prompt, int width, int y, int x, i
 	while (*word && cur_y <= bottom && right > x) {
 		size_t n = strcspn(word, " \n");
 		int cells = dialog_text_width(word, n);
-		int skip = 0;
+		size_t consumed = 0;
 
 		if (cells > right - cur_x && cur_x > x) {
 			cur_y++;
 			cur_x = x;
 		}
-		while (skip < cells && cur_y <= bottom) {
-			int drawn;
+		/* Wrap at byte boundaries of complete characters, not a cell
+		 * offset. A horizontal viewport may clip a wide glyph, but a
+		 * wrapped prompt must carry it intact onto the next row. */
+		while (consumed < n && cur_y <= bottom) {
+			size_t chunk = 0;
+			int remaining = right - cur_x, used = 0;
 
-			wmove(win, cur_y, cur_x);
-			drawn = dialog_text_put(win, word, n, skip, right - cur_x);
-			if (!drawn)
-				break;
-			cur_x += drawn;
-			skip += drawn;
-			if (skip < cells) {
+			while (chunk < n - consumed) {
+				int glyph_cells;
+				bool replace;
+				size_t bytes = text_cell(word + consumed + chunk,
+					n - consumed - chunk, &glyph_cells, &replace);
+
+				if (glyph_cells > remaining - used)
+					break;
+				used += glyph_cells;
+				chunk += bytes;
+			}
+			if (!chunk && cur_x == x) {
+				/* A one-cell viewport cannot hold a wide glyph. */
+				int glyph_cells;
+				bool replace;
+
+				chunk = text_cell(word + consumed, n - consumed,
+						  &glyph_cells, &replace);
+				mvwaddch(win, cur_y, cur_x, '?');
+				used = 1;
+			} else if (chunk) {
+				wmove(win, cur_y, cur_x);
+				dialog_text_put(win, word + consumed, chunk, 0, used);
+			}
+			cur_x += used;
+			consumed += chunk;
+			if (consumed < n) {
 				cur_y++;
 				cur_x = x;
 			}
@@ -842,7 +884,7 @@ void print_button(WINDOW * win, const char *label, int y, int x, int selected)
 		used++;
 	}
 	label += temp;
-	first = dialog_text_next(label, strlen(label));
+	first = dialog_text_cluster(label, strlen(label));
 	wattrset(win, selected ? dlg.button_key_active.atr
 		 : dlg.button_key_inactive.atr);
 	if (first && dialog_text_width(label, first) <= max_label - used) {
@@ -947,7 +989,7 @@ int first_alpha(const char *string, const char *exempt)
 {
 	int i, in_paren = 0, c;
 
-	for (i = 0; i < strlen(string); i++) {
+	for (i = 0; string[i]; i++) {
 		if ((unsigned char)string[i] >= 128)
 			continue;
 		c = tolower((unsigned char)string[i]);
@@ -961,7 +1003,7 @@ int first_alpha(const char *string, const char *exempt)
 			return i;
 	}
 
-	return 0;
+	return i;
 }
 
 static bool terminal_available(int timeout)
@@ -1072,40 +1114,60 @@ void item_reset(void)
 
 	for (p = item_head; p; p = next) {
 		next = p->next;
+		free(p->node.str);
 		free(p);
 	}
 	item_head = NULL;
 	item_cur = &item_nil;
 }
 
+/* Do not truncate labels at a byte limit: that can split UTF-8 and
+ * discard the prompt following a long string value. Clip only at paint time. */
+static void item_vappend(const char *fmt, va_list ap)
+{
+	va_list copy;
+	char *str = item_cur->node.str;
+	size_t len = str ? strlen(str) : 0;
+	int n;
+
+	va_copy(copy, ap);
+	n = vsnprintf(NULL, 0, fmt, copy);
+	va_end(copy);
+	if (n < 0)
+		return;
+	if ((size_t)n > (size_t)-1 - len - 1)
+		abort();
+	str = realloc(str, len + (size_t)n + 1);
+	if (!str)
+		abort();
+	item_cur->node.str = str;
+	vsnprintf(str + len, (size_t)n + 1, fmt, ap);
+}
+
 void item_make(const char *fmt, ...)
 {
 	va_list ap;
-	struct dialog_list *p = malloc(sizeof(*p));
+	struct dialog_list *p = calloc(1, sizeof(*p));
 
+	if (!p)
+		abort();
 	if (item_head)
 		item_cur->next = p;
 	else
 		item_head = p;
 	item_cur = p;
-	memset(p, 0, sizeof(*p));
 
 	va_start(ap, fmt);
-	vsnprintf(item_cur->node.str, sizeof(item_cur->node.str), fmt, ap);
+	item_vappend(fmt, ap);
 	va_end(ap);
 }
 
 void item_add_str(const char *fmt, ...)
 {
 	va_list ap;
-	size_t avail;
-
-	avail = sizeof(item_cur->node.str) - strlen(item_cur->node.str);
 
 	va_start(ap, fmt);
-	vsnprintf(item_cur->node.str + strlen(item_cur->node.str),
-		  avail, fmt, ap);
-	item_cur->node.str[sizeof(item_cur->node.str) - 1] = '\0';
+	item_vappend(fmt, ap);
 	va_end(ap);
 }
 
@@ -1174,7 +1236,7 @@ int item_n(void)
 
 const char *item_str(void)
 {
-	return item_cur->node.str;
+	return item_cur->node.str ? item_cur->node.str : "";
 }
 
 int item_is_selected(void)

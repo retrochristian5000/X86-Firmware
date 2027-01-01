@@ -25,10 +25,10 @@ static void back_lines(int n);
 static void print_page(WINDOW *win, int height, int width, update_text_fn
 		       update_text, void *data);
 static void print_line(WINDOW *win, int row, int width);
-static char *get_line(void);
+static const char *get_line(size_t *len);
 static void print_position(WINDOW * win);
 
-static int hscroll;
+static int hscroll, max_hscroll;
 static int begin_reached, end_reached, page_length;
 static char *buf;
 static char *page;
@@ -66,6 +66,21 @@ int dialog_textbox(const char *title, char *tbuf, int initial_height,
 	end_reached = 0;
 	page_length = 0;
 	hscroll = 0;
+	max_hscroll = 0;
+	/* Keep the original lines, including bytes beyond the old MAX_LEN
+	 * buffer. Bound scrolling by actual text cells rather than bytes. */
+	{
+		const char *line = tbuf;
+		while (*line) {
+			size_t len = strcspn(line, "\n");
+			int cells = dialog_text_width(line, len);
+			if (cells > max_hscroll)
+				max_hscroll = cells;
+			line += len;
+			if (*line)
+				line++;
+		}
+	}
 	buf = tbuf;
 	page = buf;	/* page is pointer to start of page to be displayed */
 
@@ -73,10 +88,10 @@ int dialog_textbox(const char *title, char *tbuf, int initial_height,
 		begin_reached = 0;
 
 		for (i = 0; i < *_vscroll; i++)
-			get_line();
+			get_line(NULL);
 	}
 	if (_hscroll)
-		hscroll = *_hscroll;
+		hscroll = MAX(0, MIN(*_hscroll, max_hscroll));
 
 do_resize:
 	getmaxyx(stdscr, height, width);
@@ -237,7 +252,7 @@ do_resize:
 		case 'L':	/* Scroll right */
 		case 'l':
 		case KEY_RIGHT:
-			if (hscroll >= MAX_LEN)
+			if (hscroll >= max_hscroll)
 				break;
 			hscroll++;
 			/* Reprint current page to scroll horizontally */
@@ -327,7 +342,7 @@ static void print_page(WINDOW *win, int height, int width, update_text_fn
 		char *end;
 
 		for (i = 0; i < height; i++)
-			get_line();
+			get_line(NULL);
 		end = page;
 		back_lines(height);
 		update_text(buf, page - buf, end - buf, data);
@@ -348,12 +363,13 @@ static void print_page(WINDOW *win, int height, int width, update_text_fn
  */
 static void print_line(WINDOW * win, int row, int width)
 {
-	char *line;
+	const char *line;
+	size_t len;
 
-	line = get_line();
+	line = get_line(&len);
 	wmove(win, row, 0);	/* move cursor to correct line */
 	waddch(win, ' ');
-	dialog_text_put(win, line, strlen(line), hscroll, width - 2);
+	dialog_text_put(win, line, len, hscroll, width - 2);
 
 	/* Clear 'residue' of previous line */
 	wclrtoeol(win);
@@ -364,30 +380,17 @@ static void print_line(WINDOW * win, int row, int width)
  * 'page' should point to start of current line before calling, and will be
  * updated to point to start of next line.
  */
-static char *get_line(void)
+static const char *get_line(size_t *len)
 {
-	int i = 0;
-	static char line[MAX_LEN + 1];
+	const char *line = page;
+	size_t bytes = strcspn(page, "\n");
 
-	end_reached = 0;
-	while (*page != '\n') {
-		if (*page == '\0') {
-			end_reached = 1;
-			break;
-		} else if (i < MAX_LEN)
-			line[i++] = *(page++);
-		else {
-			/* Truncate lines longer than MAX_LEN characters */
-			if (i == MAX_LEN)
-				line[i++] = '\0';
-			page++;
-		}
-	}
-	if (i <= MAX_LEN)
-		line[i] = '\0';
+	page += bytes;
+	end_reached = !*page;
 	if (!end_reached)
-		page++;		/* move past '\n' */
-
+		page++;
+	if (len)
+		*len = bytes;
 	return line;
 }
 

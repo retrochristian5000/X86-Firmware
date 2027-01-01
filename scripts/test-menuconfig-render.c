@@ -149,6 +149,8 @@ int main(int argc, char **argv)
 		if (getenv("MENUCONFIG_TEXT") && !strcmp(getenv("MENUCONFIG_TEXT"), "ascii"))
 			assert(wide_cells == 1 && accent_cells == 2);
 		assert(dialog_text_next(wide, strlen(wide)) == 3);
+		assert(dialog_text_cluster(accent, strlen(accent)) ==
+		       (accent_cells == 1 ? 3 : 1));
 		assert(dialog_text_width(mixed, strlen(mixed)) == wide_cells + 2);
 		assert(dialog_text_width("\t", 1) == 1);
 		assert(dialog_text_width("\xff", 1) == 1);
@@ -171,6 +173,25 @@ int main(int argc, char **argv)
 		wmove(win, 3, 0);
 		assert(dialog_text_put(win, "A\tB", 3, 0, 4) == 3);
 		assert(getcurx(win) == 3);
+		/* A one-column prompt cannot render a wide character intact.
+		 * It must still advance to the next byte and keep later text. */
+		if (wide_cells == 2) {
+			assert(werase(win) == OK);
+			print_autowrap(win, "\xe7\x95\x8c" "Z", 3, 0, 1, 2);
+			assert((mvwinch(win, 0, 1) & A_CHARTEXT) == '?');
+			assert((mvwinch(win, 1, 1) & A_CHARTEXT) == 'Z');
+		}
+		/* A long label must not cut a UTF-8 sequence at byte 199. */
+		item_reset();
+		item_make("%0198d%s", 0, wide);
+		item_add_str(" Tail");
+		assert(strlen(item_str()) == 206);
+		assert(!strcmp(item_str() + 198, "\xe7\x95\x8c" " Tail"));
+		assert(first_alpha(wide, "") == strlen(wide));
+		assert(first_alpha("[]", "") == 2);
+		assert(first_alpha("\xe7\x95\x8c" "Z", "") == 3);
+		item_reset();
+
 		delwin(win);
 		assert(ungetch('\n') == OK);
 		assert(ungetch(8) == OK);
@@ -243,6 +264,22 @@ int main(int argc, char **argv)
 		assert(dialog_textbox("Help", help, 8, 40, keys, &vscroll, &hscroll,
 				      NULL, NULL) == '\n');
 		assert(vscroll == 5);
+	}
+
+	/* Scrolling past the old 2048-byte line buffer must reveal the
+	 * actual text, not a truncated line or a partial UTF-8 character. */
+	{
+		char help[MAX_LEN + 24];
+		int vscroll = 0, hscroll = MAX_LEN + 2;
+
+		memset(help, 'x', MAX_LEN + 2);
+		strcpy(help + MAX_LEN + 2, "TAIL\n");
+		assert(ungetch('\n') == OK);
+		assert(dialog_textbox("Help", help, 8, 40, keys, &vscroll, &hscroll,
+				      NULL, NULL) == '\n');
+		assert(hscroll == MAX_LEN + 2);
+		/* 30x100 screen, dialog at (11,30), text at (12,32). */
+		assert((mvwinch(curscr, 12, 32) & A_CHARTEXT) == 'T');
 	}
 
 	/* Page down, resize notification and Return must preserve the

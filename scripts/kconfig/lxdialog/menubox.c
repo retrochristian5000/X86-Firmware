@@ -84,7 +84,10 @@ static void do_print_item(WINDOW * win, const char *item, int line_y,
 	    offset < len) {
 		wattrset(win, selected ? dlg.tag_key_selected.atr
 			 : dlg.tag_key.atr);
-		mvwaddch(win, line_y, item_x + offset, item[j]);
+		wmove(win, line_y, item_x + offset);
+		dialog_text_put(win, item + j,
+				dialog_text_cluster(item + j, bytes - j),
+				0, len - offset);
 	}
 	if (selected) {
 		wmove(win, line_y, item_x + 1);

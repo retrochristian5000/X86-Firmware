@@ -613,7 +613,8 @@ static void build_conf(struct menu *menu)
 				item_set_data(menu);
 				break;
 			default:
-				tmp = 2 + strlen(sym_get_string_value(sym)); /* () = 2 */
+				tmp = 2 + dialog_text_width(sym_get_string_value(sym),
+						strlen(sym_get_string_value(sym))); /* () = 2 */
 				item_make("(%s)", sym_get_string_value(sym));
 				tmp = indent - tmp + 4;
 				if (tmp < 0)
