@@ -103,7 +103,9 @@ do_resize:
 			break;
 		case KEY_RESIZE:
 			delwin(dialog);
-			on_key_resize();
+			if (!dialog_resize_wait(height + YESNO_HEIGTH_MIN,
+						width + YESNO_WIDTH_MIN))
+				return KEY_ESC;
 			goto do_resize;
 		}
 	}

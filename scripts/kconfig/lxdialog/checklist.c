@@ -271,7 +271,9 @@ do_resize:
 		case KEY_RESIZE:
 			delwin(list);
 			delwin(dialog);
-			on_key_resize();
+			if (!dialog_resize_wait(height + CHECKLIST_HEIGTH_MIN,
+						width + CHECKLIST_WIDTH_MIN))
+				return KEY_ESC;
 			goto do_resize;
 		}
 

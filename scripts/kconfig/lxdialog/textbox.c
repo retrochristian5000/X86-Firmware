@@ -264,7 +264,10 @@ do_resize:
 			back_lines(page_length);
 			delwin(box);
 			delwin(dialog);
-			on_key_resize();
+			if (!dialog_resize_wait(
+				    MAX(TEXTBOX_HEIGTH_MIN, initial_height ? initial_height : 5 + 4),
+				    MAX(TEXTBOX_WIDTH_MIN, initial_width ? initial_width : 12 + 5)))
+				return KEY_ESC;
 			goto do_resize;
 		default:
 			for (i = 0; keys[i]; i++) {

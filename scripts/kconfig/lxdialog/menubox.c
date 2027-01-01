@@ -361,7 +361,8 @@ do_resize:
 			*s_scroll = scroll;
 			delwin(menu);
 			delwin(dialog);
-			on_key_resize();
+			if (!dialog_resize_wait(MENUBOX_HEIGTH_MIN, MENUBOX_WIDTH_MIN))
+				return KEY_ESC;
 			goto do_resize;
 		}
 	}

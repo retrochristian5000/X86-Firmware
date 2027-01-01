@@ -1257,11 +1257,31 @@ int dialog_getch(WINDOW *win)
 	return KEY_ESC;
 }
 
-/* redraw screen in new size */
-int on_key_resize(void)
+/* A live resize may briefly leave too little room for a dialog. The
+ * caller has already deleted its child windows; keep its logical state
+ * and wait for enough space rather than treating a resize as Exit.
+ * wgetch handles SIGWINCH in normal execution, never in our signal handler. */
+bool dialog_resize_wait(int min_rows, int min_cols)
 {
-	dialog_clear();
-	return KEY_RESIZE;
+	static const char message[] = "Resize terminal to continue";
+	int rows, cols;
+
+	while (!dialog_interrupted && !dialog_input_lost) {
+		getmaxyx(stdscr, rows, cols);
+		clearok(stdscr, TRUE);
+		if (rows >= min_rows && cols >= min_cols) {
+			dialog_clear();
+			return true;
+		}
+
+		attr_clear(stdscr, A_NORMAL);
+		if (rows > 0 && cols > 1)
+			mvwaddnstr(stdscr, 0, 0, message, cols - 1);
+		dialog_refresh(stdscr, NULL, stdscr);
+		/* Do not interpret incidental keystrokes on an invisible menu. */
+		dialog_getch(stdscr);
+	}
+	return false;
 }
 
 struct dialog_list *item_cur;

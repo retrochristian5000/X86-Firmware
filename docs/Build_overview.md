@@ -121,6 +121,10 @@ host output directory and compares screen cells at `-O0` and `-O2`
 using the same curses provider. A compiler name is not a reason to
 change the layout. The diagnostic uses the same locale as menuconfig.
 
+During a live terminal resize, menuconfig pauses if a dialog no longer
+fits. Enlarge the window to resume the same menu, dialog, or input without
+implicitly exiting or saving. A resize forces a clean repaint.
+
 Terminal fonts are selected by the terminal emulator, not ncurses or the
 firmware. Menuconfig checks the terminal's advertised alternate graphics
 characters and uses a complete printable ASCII frame if connected line shapes

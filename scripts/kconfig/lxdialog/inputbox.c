@@ -219,7 +219,9 @@ buttons:
 			break;
 		case KEY_RESIZE:
 			delwin(dialog);
-			on_key_resize();
+			if (!dialog_resize_wait(height + INPUTBOX_HEIGTH_MIN,
+						width + INPUTBOX_WIDTH_MIN))
+				return KEY_ESC;
 			goto do_resize;
 		}
 	}

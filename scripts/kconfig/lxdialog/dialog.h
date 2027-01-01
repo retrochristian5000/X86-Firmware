@@ -194,7 +194,7 @@ int item_is_tag(char tag);
 
 /* generic key handlers */
 int on_key_esc(WINDOW *win);
-int on_key_resize(void);
+bool dialog_resize_wait(int min_rows, int min_cols);
 int dialog_getch(WINDOW *win);
 
 /* minimum (re)size values */

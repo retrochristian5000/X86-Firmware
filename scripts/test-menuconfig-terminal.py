@@ -126,8 +126,33 @@ with tempfile.TemporaryDirectory() as tmp:
 
     try:
         until(b"Arrow keys")
+        if not os.environ.get("WHP_TEST_PDCURSES"):
+            # Change the PTY dimensions while mconf is blocked in wgetch.
+            # Popen has no controlling terminal on these runners: signal
+            # the child explicitly after TIOCSWINSZ.
+            def resize(rows, cols):
+                fcntl.ioctl(master, termios.TIOCSWINSZ,
+                            struct.pack("HHHH", rows, cols, 0, 0))
+                p.send_signal(signal.SIGWINCH)
+
+            resize(10, 40)
+            until(b"Resize terminal to continue")
+            assert p.poll() is None
+            # A key typed while the menu is invisible must not select Exit.
+            os.write(master, b"\t")
+            until(b"Resize terminal to continue")
+            resize(97, 166)
+            until(b"Arrow keys")
+            resize(30, 100)
+            until(b"Arrow keys")
         p.send_signal(signal.SIGINT)
         until(b"Do you wish to save")
+        if not os.environ.get("WHP_TEST_PDCURSES"):
+            resize(8, 40)
+            until(b"Resize terminal to continue")
+            assert p.poll() is None
+            resize(30, 100)
+            until(b"Do you wish to save")
         os.write(master, b"\x1b\x1b")
         until(b"Arrow keys")
         p.send_signal(signal.SIGINT)
