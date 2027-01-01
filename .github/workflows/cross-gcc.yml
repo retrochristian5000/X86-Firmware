@@ -4,6 +4,9 @@ on:
     paths:
       - 'toolchains/llvm-project'
       - 'scripts/build-host-llvm.bash'
+      - 'scripts/host-sdk.bash'
+      - 'scripts/resolve-host-sdk.py'
+      - 'scripts/test-host-sdk.py'
       - 'toolchains/gcc'
       - 'toolchains/binutils-gdb'
       - 'toolchains/grub'
@@ -45,6 +48,13 @@ jobs:
           for tool in flex bison texinfo make; do
             echo "$(brew --prefix "$tool")/bin" >> "$GITHUB_PATH"
           done
+      - name: Test native SDK discovery
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then
+            python3 scripts/test-host-sdk.py --real
+          else
+            python3 scripts/test-host-sdk.py
+          fi
       - name: Verify launcher, pin and ELF-link fixtures
         if: runner.os == 'Linux'
         run: |

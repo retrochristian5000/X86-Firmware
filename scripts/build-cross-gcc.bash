@@ -57,7 +57,8 @@ export CC="$host_cc" CXX="$host_cxx"
 export CFLAGS="${CROSS_GCC_HOST_CFLAGS:--O2}" CXXFLAGS="${CROSS_GCC_HOST_CXXFLAGS:--O2}"
 export CPPFLAGS="${CROSS_GCC_HOST_CPPFLAGS-}" LDFLAGS="${CROSS_GCC_HOST_LDFLAGS-}"
 unset AS LD AR NM RANLIB STRIP OBJCOPY OBJDUMP CFLAGS_FOR_TARGET CXXFLAGS_FOR_TARGET LDFLAGS_FOR_TARGET CC_FOR_TARGET CXX_FOR_TARGET
-identity="$(printf '%s\n' schema=2 "$target" "${pins[@]}" "$CC" "$CXX" "$CFLAGS" "$CXXFLAGS" "$CPPFLAGS" "$LDFLAGS" "${SDKROOT-}" "${MACOSX_DEPLOYMENT_TARGET-}" ${math[@]+"${math[@]}"}; "$CC" --version; "$CXX" --version; "$make_cmd" --version)"
+source "$root/scripts/host-sdk.bash"
+identity="$(printf '%s\n' schema=3 "$target" "${pins[@]}" "$CC" "$CXX" "$CFLAGS" "$CXXFLAGS" "$CPPFLAGS" "$LDFLAGS" "${SDKROOT-}" "$host_sdk_identity" "${MACOSX_DEPLOYMENT_TARGET-}" ${math[@]+"${math[@]}"}; "$CC" --version; "$CXX" --version; "$make_cmd" --version)"
 key="$(printf '%s\n' "$identity" | python3 -c 'import hashlib,sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())')"
 work="$(mktemp -d "$out/.cross-build.XXXXXX")"
 prefix=

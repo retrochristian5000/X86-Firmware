@@ -8,6 +8,7 @@ fixture="$tmp/firmware"
 mkdir -p "$fixture"/{scripts,seeds,src,toolchains/llvm-project/llvm}
 cp "$root/scripts/build-host-llvm.bash" "$fixture/scripts/"
 cp "$root/seeds/git.sh" "$fixture/seeds/"
+cp "$root/scripts/host-sdk.bash" "$root/scripts/resolve-host-sdk.py" "$fixture/scripts/"
 cp "$root/build.sh" "$fixture/"
 chmod +x "$fixture/build.sh"
 touch "$fixture/Makefile" "$fixture/src/Kconfig" "$fixture/toolchains/llvm-project/llvm/CMakeLists.txt"
@@ -47,6 +48,26 @@ test -x "$bin/clang"
 test "$bin" = "$(cd "$fixture" && ./build.sh host-llvm "$tmp/output")"
 test "$(wc -l < "$TEST_LOG")" = 2
 grep -q -- '-DLLVM_ENABLE_PROJECTS=clang' "$TEST_LOG"
+# Exercise the Darwin route without introducing a fake target sysroot.
+mkdir -p "$tmp/sdk with spaces/usr/include" "$tmp/sdk with spaces/usr/lib" "$tmp/darwin"
+touch "$tmp/sdk with spaces/usr/include/stdio.h" "$tmp/sdk with spaces/usr/lib/libSystem.tbd"
+printf '{"CanonicalName":"macosx26.2"}\n' > "$tmp/sdk with spaces/SDKSettings.json"
+cat > "$tmp/darwin/uname" <<'MOCK_UNAME'
+#!/bin/sh
+case "$1" in -s) echo Darwin;; -m) echo arm64;; *) exit 2;; esac
+MOCK_UNAME
+cat > "$tmp/darwin/lipo" <<'MOCK_LIPO'
+#!/bin/sh
+echo arm64e
+MOCK_LIPO
+chmod +x "$tmp/darwin/"*
+darwin_bin="$(cd "$fixture" && PATH="$tmp/darwin:$PATH" GRUB_HOST_ARCH=arm64e WHP_HOST_SYSROOT="$tmp/sdk with spaces" ./build.sh host-llvm "$tmp/output")"
+test "$darwin_bin" != "$bin"
+grep -F -- "-DCMAKE_OSX_SYSROOT=$tmp/sdk with spaces" "$TEST_LOG"
+grep -F -- '-DCMAKE_OSX_ARCHITECTURES=arm64e' "$TEST_LOG"
+printf '{"CanonicalName":"macosx26.3"}\n' > "$tmp/sdk with spaces/SDKSettings.json"
+updated_bin="$(cd "$fixture" && PATH="$tmp/darwin:$PATH" GRUB_HOST_ARCH=arm64e WHP_HOST_SYSROOT="$tmp/sdk with spaces" ./build.sh host-llvm "$tmp/output")"
+test "$updated_bin" != "$darwin_bin"
 git -C "$src" -c user.name=Test -c user.email=test@example.invalid commit --allow-empty -qm newer
 if (cd "$fixture" && ./build.sh host-llvm "$tmp/output") > "$tmp/error" 2>&1; then
     echo 'wrong LLVM source pin accepted' >&2; exit 1

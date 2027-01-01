@@ -7,6 +7,7 @@ trap 'rm -rf "$scratch"' EXIT
 fixture="$scratch/firmware"
 src="$fixture/toolchains/grub"
 mkdir -p "$src/build-aux" "$src/grub-core" "$fixture/scripts" "$fixture/src" "$scratch/bin"
+cp "$root/scripts/host-sdk.bash" "$root/scripts/resolve-host-sdk.py" "$fixture/scripts/"
 cp "$root/build.sh" "$fixture/"
 mkdir -p "$fixture/seeds"
 cp "$root/seeds/git.sh" "$fixture/seeds/"
@@ -31,6 +32,7 @@ cat > "$src/build-aux/whp-configure-toolchain" <<'MOCK'
 #!/bin/sh
 set -eu
 echo "configure $*" >> "$TEST_LOG"
+if [ -n "${TEST_EXPECT_SDK:-}" ]; then test "$SDKROOT" = "$TEST_EXPECT_SDK"; fi
 case "$1" in
     --with-target-toolchain=llvm) test -z "${TARGET_CC-}";;
     --with-target-toolchain=gnu)
@@ -58,7 +60,7 @@ pin="$(git -C "$src" rev-parse HEAD)"
 git -C "$fixture" init -q
 git -C "$fixture" config user.email test@example.invalid
 git -C "$fixture" config user.name Test
-git -C "$fixture" add build.sh seeds/git.sh scripts/build-grub-efi.bash Makefile src/Kconfig config.grub
+git -C "$fixture" add build.sh seeds/git.sh scripts/build-grub-efi.bash scripts/host-sdk.bash scripts/resolve-host-sdk.py Makefile src/Kconfig config.grub
 git -C "$fixture" update-index --add --cacheinfo "160000,$pin,toolchains/grub"
 git -C "$fixture" commit -qm firmware
 cat > "$scratch/bin/mkimage" <<'MOCK'
@@ -97,6 +99,7 @@ if [ -f prefix ]; then
     esac
 else
     echo "payload $*" >> "$TEST_LOG"
+    if [ -n "${TEST_EXPECT_SDK:-}" ]; then test "$SDKROOT" = "$TEST_EXPECT_SDK"; fi
     for arg; do case "$arg" in OUT=*) out="${arg#*=}";; esac; done
     mkdir -p "$out"
     touch "$out/bios.bin.elf" "$out/vgabios.bin"
@@ -140,6 +143,7 @@ set -eu
 dir="$1/$2/bin"
 mkdir -p "$dir"
 test -x "$CROSS_GCC_HOST_CC" && test -x "$CROSS_GCC_HOST_CXX"
+if [ -n "${TEST_EXPECT_SDK:-}" ]; then test "$SDKROOT" = "$TEST_EXPECT_SDK"; fi
 for tool in gcc as ld objcopy objdump strip nm ranlib cpp; do
     printf '#!/bin/sh\nif [ "$1" = --dumpmachine ] || [ "$1" = -dumpmachine ]; then echo "%s"; else echo "GNU fixture version"; fi\n' "$2" > "$dir/$2-$tool"
     chmod +x "$dir/$2-$tool"
@@ -173,6 +177,24 @@ MOCK_HOST
         grep -F 'payload ' "$TEST_LOG" | grep -F 'HOSTCC=' | grep -F 'CROSS_PREFIX=' | grep -F '/split/grub-tools/'
     )
     test "$(grep -c '^configure ' "$TEST_LOG")" = 6
+    mkdir -p "$scratch/darwin" "$scratch/sdk path/usr/include" "$scratch/sdk path/usr/lib"
+    touch "$scratch/sdk path/usr/include/stdio.h" "$scratch/sdk path/usr/lib/libSystem.tbd"
+    printf '{"CanonicalName":"macosx26.2"}\n' > "$scratch/sdk path/SDKSettings.json"
+    cat > "$scratch/darwin/uname" <<'MOCK_UNAME'
+#!/bin/sh
+case "$1" in -s) echo Darwin;; -m) echo arm64;; *) exit 2;; esac
+MOCK_UNAME
+    printf '#!/bin/sh\necho arm64e\n' > "$scratch/darwin/lipo"
+    chmod +x "$scratch/darwin/"*
+    (
+        unset GRUB_TARGET_TOOLCHAIN GRUB_HOST_CC GRUB_HOST_CXX SDKROOT
+        export PATH="$scratch/darwin:$PATH" GRUB_HOST_ARCH=arm64e
+        export WHP_HOST_SYSROOT="$scratch/sdk path" TEST_EXPECT_SDK="$scratch/sdk path"
+        ./build.sh OUT=darwin-split/
+        test -s darwin-split/whp-seabios-hybrid.iso
+        test "$(cat darwin-split/grub-tools/host-sdk.path)" = "$TEST_EXPECT_SDK"
+    )
+    test "$(grep -c '^configure ' "$TEST_LOG")" = 8
     # Changing the revision, without moving the parent pin, fails closed.
     git -C toolchains/grub commit --allow-empty -qm newer
     if ./build.sh grub-tools out/grub-tools > "$scratch/bad" 2>&1; then
@@ -190,7 +212,7 @@ MOCK_HOST
     ./build.sh OUT=out/
     test "$(git -C toolchains/grub rev-parse HEAD)" = "$next_pin"
     grep -Fxq "GRUB_SOURCE_REVISION=$next_pin" out/grub-tools/tools.env
-    test "$(grep -c '^configure ' "$TEST_LOG")" = 8
+    test "$(grep -c '^configure ' "$TEST_LOG")" = 10
     # A newer detached checkout and a staged-only gitlink are protected.
     git -C toolchains/grub commit --allow-empty -qm unpinned
     newer="$(git -C toolchains/grub rev-parse HEAD)"

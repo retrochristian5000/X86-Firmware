@@ -52,7 +52,11 @@ else
     [[ -z "${GRUB_HOST_ARCH:-}" || "${GRUB_HOST_ARCH}" == "$host_arch" ]] || die "requested host arch is not native"
     requested="$host_arch"
 fi
-identity="$(printf '%s\n' schema=1 "$pin" "$host_os" "$requested" "$target" "$cmake_cmd" "$ninja_cmd" "$seed_cc" "$seed_cxx" "${SDKROOT-}" "${MACOSX_DEPLOYMENT_TARGET-}"; "$seed_cc" --version; "$seed_cxx" --version; "$cmake_cmd" --version; "$ninja_cmd" --version)"
+source "$root/scripts/host-sdk.bash"
+if [[ "$host_os" == Darwin ]]; then
+    arch_args+=("-DCMAKE_OSX_SYSROOT=$SDKROOT")
+fi
+identity="$(printf '%s\n' schema=2 "$pin" "$host_os" "$requested" "$target" "$cmake_cmd" "$ninja_cmd" "$seed_cc" "$seed_cxx" "${SDKROOT-}" "$host_sdk_identity" "${MACOSX_DEPLOYMENT_TARGET-}"; "$seed_cc" --version; "$seed_cxx" --version; "$cmake_cmd" --version; "$ninja_cmd" --version)"
 key="$(printf '%s\n' "$identity" | python3 -c 'import hashlib,sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())')"
 build="$out/$pin-$key"
 bin="$build/bin"
@@ -61,14 +65,14 @@ trap 'rm -rf -- "$probe"' EXIT
 validate() {
     [[ -x "$bin/clang" && -x "$bin/clang++" ]] || return 1
     "$bin/clang" --version | grep -qi clang || return 1
-    printf 'int main(void) { return 0; }\n' > "$probe/host.c"
+    printf '#include <stdio.h>\nint main(void) { return puts("host SDK probe") < 0; }\n' > "$probe/host.c"
     printf '#include <vector>\nint main() { std::vector<int> v{1}; return v[0]-1; }\n' > "$probe/host.cc"
     if [[ "$host_os" == Darwin ]]; then
         [[ "$(lipo -archs "$bin/clang")" == "$requested" ]] || return 1
     fi
     "$bin/clang" "$probe/host.c" -o "$probe/c" &&
     "$bin/clang++" "$probe/host.cc" -o "$probe/cxx" &&
-    "$probe/c" && "$probe/cxx" || return 1
+    "$probe/c" >&2 && "$probe/cxx" || return 1
     if [[ "$host_os" == Darwin ]]; then
         [[ "$(lipo -archs "$probe/c")" == "$requested" && "$(lipo -archs "$probe/cxx")" == "$requested" ]] || return 1
     fi

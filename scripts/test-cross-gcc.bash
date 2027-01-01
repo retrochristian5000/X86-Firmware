@@ -7,6 +7,7 @@ trap 'rm -rf "$tmp"' EXIT
 fixture="$tmp/firmware"
 mkdir -p "$fixture"/{scripts,seeds,src,toolchains}
 cp "$root/scripts/build-cross-gcc.bash" "$fixture/scripts/"
+cp "$root/scripts/host-sdk.bash" "$root/scripts/resolve-host-sdk.py" "$fixture/scripts/"
 cp "$root/build.sh" "$fixture/"
 cp "$root/seeds/git.sh" "$fixture/seeds/"
 touch "$fixture/Makefile" "$fixture/src/Kconfig"

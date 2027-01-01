@@ -43,7 +43,9 @@ Git upstream. Dirty, detached, no-upstream and submodule checkouts are
 not changed. Initialized clean detached dependencies fast-forward to their
 committed gitlinks; unused toolchains remain lazy. Set SEABIOS_AUTO_PULL=0
 for offline or exact-source builds. SEABIOS_GIT_SEED selects one Git
-executable for source operations; ./seeds/git.sh --check reports the
+executable for source operations. On macOS, WHP_HOST_SYSROOT or SDKROOT
+selects the native SDK; otherwise the active macOS SDK is discovered.
+./seeds/git.sh --check reports the
 validated provider. GIT or WHP_GIT_SEED may supply an existing provider.
 USAGE
 }
@@ -377,6 +379,10 @@ if [ "$mode" != grub-payload ] && [ -f "$selected_config" ] &&
     (
         unset KCONFIG_CONFIG
         if [ "$generated_source" = 1 ]; then
+            if [ -s "${out}grub-tools/host-sdk.path" ]; then
+                SDKROOT=$(cat "${out}grub-tools/host-sdk.path")
+                export SDKROOT
+            fi
             if [ "${GRUB_TARGET_TOOLCHAIN-gnu}" = gnu ] &&
                [ "$cross_set" != x ] &&
                [ -z "$cc_set$as_set$ld_set$objcopy_set$objdump_set$nm_set$strip_set$cpp_set" ]; then
@@ -422,6 +428,10 @@ else
 fi
 
 if [ "$mode" = grub-payload ]; then
+    if [ "$(uname -s)" = Darwin ]; then
+        SDKROOT=$(python3 "$root/scripts/resolve-host-sdk.py") || die "cannot resolve native macOS SDK"
+        export SDKROOT
+    fi
     mkdir -p "$out"
     config="$out.config"
     source_stamp="$out.config.source"

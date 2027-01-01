@@ -74,6 +74,7 @@ make_cmd="$(cd -- "$(dirname -- "$make_cmd")" && pwd -P)/$(basename -- "$make_cm
 # Native host C/C++ and firmware target compilers are separate roles.
 provider="${GRUB_TARGET_TOOLCHAIN:-gnu}"
 case "$provider" in llvm|gnu) ;; *) die "GRUB_TARGET_TOOLCHAIN must be llvm or gnu";; esac
+source "$root/scripts/host-sdk.bash"
 host_flags="${GRUB_HOST_CFLAGS-}"
 host_ldflags="${GRUB_HOST_LDFLAGS-}"
 host_arch="${GRUB_HOST_ARCH-}"
@@ -142,7 +143,7 @@ for tool in "${tool_names[@]}" python3; do
 done
 # Resolve and fingerprint the real programs, not an old PATH-only cache.
 identity="$(
-    printf 'schema=3\nrevision=%s\nprovider=%s\nhost_arch=%s\nhost_flags=%s\nhost_ldflags=%s\nSDKROOT=%s\nMACOSX_DEPLOYMENT_TARGET=%s\n' "$revision" "$provider" "$host_arch" "$host_flags" "$host_ldflags" "${SDKROOT-}" "${MACOSX_DEPLOYMENT_TARGET-}"
+    printf 'schema=4\nrevision=%s\nprovider=%s\nhost_arch=%s\nhost_flags=%s\nhost_ldflags=%s\nSDKROOT=%s\nhost_sdk_identity=%s\nMACOSX_DEPLOYMENT_TARGET=%s\n' "$revision" "$provider" "$host_arch" "$host_flags" "$host_ldflags" "${SDKROOT-}" "$host_sdk_identity" "${MACOSX_DEPLOYMENT_TARGET-}"
     for tool in "$host_cc" "$host_cxx" "$make_cmd" "${tool_names[@]}"; do
         executable="$(command -v "$tool")"
         printf '%s\n' "$executable"
@@ -256,6 +257,12 @@ build_platform x86_64-efi x86_64-none-elf
 } > "$work/tools.env"
 printf '%s\n' "$host_cc" > "$work/host-cc.path"
 mv -- "$work/host-cc.path" "$out/host-cc.path"
+if [[ "$(uname -s)" == Darwin ]]; then
+    printf '%s\n' "$SDKROOT" > "$work/host-sdk.path"
+else
+    : > "$work/host-sdk.path"
+fi
+mv -- "$work/host-sdk.path" "$out/host-sdk.path"
 if [[ "$provider" == gnu ]]; then
     printf '%s\n' "$gcc32" > "$work/firmware-cross-prefix.path"
     mv -- "$work/firmware-cross-prefix.path" "$out/firmware-cross-prefix.path"
