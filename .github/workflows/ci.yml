@@ -17,6 +17,24 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  grub-firmware-media:
+    name: Standalone GRUB payload and hybrid EFI ISO
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Install standalone build and media tools
+        run: sudo apt-get update && sudo apt-get install -y gcc binutils make python3 xorriso mtools
+      - name: Build the canonical Multiboot payload and VGA ROM
+        run: |
+          SEABIOS_AUTO_PULL=0 ./build.sh grub-payload -j2
+          test -s out/grub-payload/bios.bin.elf
+          test -s out/grub-payload/vgabios.bin
+          python3 scripts/test-multiboot-video.py
+          python3 scripts/test-multiboot-keyboard.py
+      - name: Verify mock handoffs and real FAT/ISO media generation
+        run: WHP_ISO_TEST_REAL_TOOLS=1 bash scripts/test-grub-iso.bash
+
   menuconfig-darwin:
     name: Native macOS SDK menuconfig and terminal
     runs-on: macos-15

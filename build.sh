@@ -10,12 +10,14 @@ die() {
 
 usage() {
     cat <<'USAGE'
-Usage: ./build.sh [build|menuconfig|menuconfig-diagnose|configure-build|olddefconfig|update|help] [make options or VAR=value ...]
+Usage: ./build.sh [build|menuconfig|menuconfig-diagnose|configure-build|olddefconfig|grub-payload|grub-iso|update|help] [make options or VAR=value ...]
   build            Build the configured x86 firmware (default).
   menuconfig       Open the native host configuration menu only.
   menuconfig-diagnose  Report terminal/curses capabilities without reading or saving configuration.
   configure-build  Open menuconfig, then build after it exits successfully.
   olddefconfig     Apply Kconfig defaults without a terminal.
+  grub-payload     Build Multiboot ELF and framebuffer VGA ROM in out/grub-payload/.
+  grub-iso         Assemble a dual-UEFI ISO from TOOL_CONFIG PAYLOAD OUTPUT_ISO.
   update           Fast-forward the standalone checkout without building.
   help             Show this help without needing any build tools.
 
@@ -24,6 +26,8 @@ Examples:
   ./build.sh configure-build -j2 CROSS_PREFIX=i686-elf-
   ./build.sh build OUT=out-custom/ KCONFIG_CONFIG=.config-custom
   MAKE=gmake HOSTCC=clang ./build.sh menuconfig
+  ./build.sh grub-payload
+  ./build.sh grub-iso tools.env out/grub-payload/bios.bin.elf out/hybrid.iso
 
 MAKE may name a GNU Make executable. HOSTCC and HOST_CURSES_* select host
 tools. CROSS_PREFIX selects firmware tools; on non-x86-ELF hosts the
@@ -38,7 +42,7 @@ USAGE
 
 mode=build
 case "${1-}" in
-    build|menuconfig|menuconfig-diagnose|configure-build|olddefconfig|update) mode=$1; shift ;;
+    build|menuconfig|menuconfig-diagnose|configure-build|olddefconfig|grub-payload|grub-iso|update) mode=$1; shift ;;
     help|-h|--help) usage; exit 0 ;;
     ''|-*|*=*) ;;
     *) die "unknown action '$1' (see ./build.sh help)" ;;
@@ -117,6 +121,14 @@ auto_pull() {
 auto_pull "$@"
 [ "$mode" != update ] || exit 0
 
+# ISO assembly is independent of Make, compiler, and QEMU sources.
+if [ "$mode" = grub-iso ]; then
+    [ "$#" -eq 3 ] || die "grub-iso needs TOOL_CONFIG PAYLOAD OUTPUT_ISO"
+    command -v bash >/dev/null 2>&1 || die "Bash is required for GRUB ISO assembly"
+    unset BASH_ENV ENV
+    exec bash "$root/scripts/build-seabios-hybrid-iso.bash" "$@"
+fi
+
 is_gnu_make() {
     command -v "$1" >/dev/null 2>&1 || return 1
     version=$("$1" --version 2>/dev/null) || return 1
@@ -141,7 +153,13 @@ fi
 # assignment wins, and command-line choices outrank environment defaults.
 cross=${CROSS_PREFIX-}
 cross_set=${CROSS_PREFIX+x}
-out=${OUT-out/}
+if [ "$mode" = grub-payload ]; then
+    out=${OUT-out/grub-payload/}
+    [ "${KCONFIG_CONFIG+x}" != x ] ||
+        die "grub-payload uses its own OUT/.config; use OUT to choose its directory"
+else
+    out=${OUT-out/}
+fi
 cc_set=${CC+x}
 as_set=${AS+x}
 ld_set=${LD+x}
@@ -154,6 +172,9 @@ for arg do
     case "$arg" in
         CROSS_PREFIX=*) cross=${arg#*=}; cross_set=x ;;
         OUT=*) out=${arg#*=} ;;
+        KCONFIG_CONFIG=*)
+            [ "$mode" != grub-payload ] ||
+                die "grub-payload uses its own OUT/.config; set OUT instead" ;;
         CC=*) cc_set=x ;;
         AS=*) as_set=x ;;
         LD=*) ld_set=x ;;
@@ -223,6 +244,20 @@ else
             set -- "$@" "CROSS_PREFIX=$cross"
             ;;
     esac
+fi
+
+if [ "$mode" = grub-payload ]; then
+    mkdir -p "$out"
+    config="$out.config"
+    source_stamp="$out.config.source"
+    # Never overwrite the ordinary source .config or other ROM products.
+    # Keep a deliberately separate canonical firmware profile.
+    if [ ! -f "$config" ] || ! cmp -s config.grub "$source_stamp"; then
+        cp config.grub "$config"
+        "$make_tool" "$@" "KCONFIG_CONFIG=$config" olddefconfig
+        cp config.grub "$source_stamp"
+    fi
+    exec "$make_tool" "$@" "KCONFIG_CONFIG=$config" all
 fi
 
 exec "$make_tool" "$@" all

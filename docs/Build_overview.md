@@ -278,3 +278,41 @@ Run the host regression:
 cc -std=c11 -Wall -Wextra -Werror tests/sumo2fb-test.c -o /tmp/sumo2fb-test
 /tmp/sumo2fb-test
 ```
+
+
+### GRUB-loadable SeaBIOS and hybrid EFI media
+
+X86-Firmware owns the canonical `config.grub` Multiboot profile, ELF
+payload, framebuffer VGA ROM and hybrid media assembler. No QEMU checkout
+is necessary if the appropriate i386 ELF compiler and GRUB EFI tools
+are already installed.
+
+```sh
+./build.sh grub-payload -j2
+./build.sh grub-iso tools.env out/grub-payload/bios.bin.elf out/hybrid.iso
+```
+
+The first command uses a dedicated `out/grub-payload/` directory; `OUT=`
+can choose another one. It does not alter the ordinary .config. The
+second command accepts a trusted shell configuration specifying the
+installed GRUB tools and module directories, for example:
+
+```sh
+GRUB_I386_MKIMAGE=/path/to/i386-efi-grub-mkimage
+GRUB_I386_MODULE_DIR=/path/to/grub/i386-efi
+GRUB_X86_64_MKIMAGE=/path/to/x86_64-efi-grub-mkimage
+GRUB_X86_64_MODULE_DIR=/path/to/grub/x86_64-efi
+XORRISO=xorriso
+MFORMAT=mformat
+MMD=mmd
+MCOPY=mcopy
+```
+
+The VGA ROM defaults to `vgabios.bin` beside the ELF payload; set
+`SEABIOS_VGABIOS` for an explicit file. QEMU's existing managed
+`SEABIOS_BUILD_ROOT` and tool selection remain compatible. QEMU owns
+its pinned toolchain bootstrap and consumes the firmware builder through
+the pinned X86-Firmware submodule; it no longer carries a second ISO
+implementation or configuration profile. Both EFI images and the optical
+and USB media layout are validated before publishing the ISO. The media
+test uses synthetic EFI images and does not prove a real machine boots.
