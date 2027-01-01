@@ -76,6 +76,12 @@ the terminal's global settings:
 MENUCONFIG_GLYPHS=ascii ./build.sh menuconfig
 ```
 
+Menu text is measured and clipped in terminal cells, not encoded bytes.
+A host curses implementation that cannot render multibyte text correctly
+uses printable replacements, while the configuration value keeps its
+original bytes. Terminal font metrics and complex grapheme shaping remain
+the terminal emulator's responsibility.
+
 SeaBIOS stages overlapping menu windows before one terminal update, rather
 than relying on a particular curses implementation's subwindow dirty-line
 or scrolling behavior. Host compiler and linker

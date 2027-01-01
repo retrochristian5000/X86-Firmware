@@ -19,7 +19,12 @@
  *  Foundation, Inc., 675 Mass Ave, Cambridge, MA 02139, USA.
  */
 
+#ifndef _XOPEN_SOURCE
+#define _XOPEN_SOURCE 700
+#endif
 #include <stdarg.h>
+#include <limits.h>
+#include <wchar.h>
 
 #include "dialog.h"
 
@@ -77,6 +82,119 @@ static void glyph_setup(void)
 	GLYPH(darrow, DARROW, '.', 'v');
 	GLYPH(rarrow, RARROW, '+', '>');
 #undef GLYPH
+}
+
+/* Work in terminal cells, never in UTF-8 bytes. Probe the actual curses
+ * implementation since older narrow libraries may split multibyte text
+ * even when the host locale supports it. Keep a readable single-cell
+ * replacement on those libraries instead of spilling over the border. */
+static bool unicode_display;
+
+static void text_setup(void)
+{
+	char sample[MB_LEN_MAX];
+	mbstate_t state = { 0 };
+	size_t n = wcrtomb(sample, L'\u754c', &state);
+	WINDOW *probe;
+
+	unicode_display = false;
+	if (n == (size_t)-1 || wcwidth(L'\u754c') != 2)
+		return;
+	probe = newwin(1, 8, 0, 0);
+	if (!probe)
+		return;
+	unicode_display = waddnstr(probe, sample, n) == OK &&
+			  getcurx(probe) == 2;
+	delwin(probe);
+}
+
+/* Return a complete character's byte length and rendered cell width.
+ * Invalid bytes and control characters never reach curses as commands. */
+static size_t text_cell(const char *s, size_t n, int *cells, bool *replace)
+{
+	mbstate_t state = { 0 };
+	wchar_t wc;
+	size_t bytes = mbrtowc(&wc, s, n, &state);
+	int width;
+
+	*replace = false;
+	if (bytes == (size_t)-1 || bytes == (size_t)-2 || !bytes) {
+		*replace = true;
+		*cells = 1;
+		return 1;
+	}
+	width = wcwidth(wc);
+	if (width < 0 || (!unicode_display && wc > 127)) {
+		*replace = true;
+		width = 1;
+	}
+	*cells = width;
+	return bytes;
+}
+
+size_t dialog_text_next(const char *s, size_t n)
+{
+	int cells;
+	bool replace;
+
+	return n ? text_cell(s, n, &cells, &replace) : 0;
+}
+
+int dialog_text_width(const char *s, size_t n)
+{
+	int total = 0, cells;
+	bool replace;
+
+	while (n && *s) {
+		size_t bytes = text_cell(s, n, &cells, &replace);
+
+		if (total > INT_MAX - cells)
+			return INT_MAX;
+		total += cells;
+		s += bytes;
+		n -= bytes;
+	}
+	return total;
+}
+
+/* Render a bounded horizontal slice. When a viewport starts in the second
+ * cell of a double-width glyph, leave that cell blank, not a torn glyph. */
+int dialog_text_put(WINDOW *win, const char *s, size_t n, int skip, int cols)
+{
+	int written = 0, cells;
+	bool replace, base = false;
+
+	while (n && *s && (cols > 0 || base)) {
+		size_t bytes = text_cell(s, n, &cells, &replace);
+
+		if (skip > 0) {
+			if (cells > skip) {
+				int gap = MIN(cols, cells - skip);
+
+				while (gap-- > 0) {
+					waddch(win, ' ');
+					written++;
+					cols--;
+				}
+			}
+			skip -= MIN(skip, cells);
+		} else if (cells <= cols) {
+			if (cells || base) {
+				if (replace)
+					waddch(win, *s == '\t' ? ' ' : '?');
+				else
+					waddnstr(win, s, bytes);
+			}
+			if (cells)
+				base = true;
+			written += cells;
+			cols -= cells;
+		} else
+			break;
+		s += bytes;
+		n -= bytes;
+	}
+	return written;
 }
 
 static bool color_enabled;
@@ -311,11 +429,12 @@ void dialog_clear(void)
 		struct subtitle_list *pos;
 
 		wattrset(stdscr, dlg.screen.atr);
-		mvwaddnstr(stdscr, 0, 1, dlg.backtitle, columns - 2);
+		wmove(stdscr, 0, 1);
+		dialog_text_put(stdscr, dlg.backtitle, strlen(dlg.backtitle), 0, columns - 2);
 
 		for (pos = dlg.subtitles; pos != NULL; pos = pos->next) {
 			/* 3 is for the arrow and spaces */
-			len += strlen(pos->text) + 3;
+			len += dialog_text_width(pos->text, strlen(pos->text)) + 3;
 		}
 
 		wmove(stdscr, 1, 1);
@@ -325,30 +444,33 @@ void dialog_clear(void)
 			skip = len - (columns - 2 - strlen(ellipsis));
 		}
 
-		for (pos = dlg.subtitles; pos != NULL; pos = pos->next) {
-			if (skip == 0)
+		i = skip ? 7 : 1;
+		for (pos = dlg.subtitles; pos && i < columns - 1; pos = pos->next) {
+			int cells = dialog_text_width(pos->text, strlen(pos->text));
+
+			if (!skip && i < columns - 1) {
 				waddch(stdscr, glyphs.rarrow);
-			else
+				i++;
+			} else if (skip)
 				skip--;
-
-			if (skip == 0)
+			if (!skip && i < columns - 1) {
 				waddch(stdscr, ' ');
-			else
+				i++;
+			} else if (skip)
 				skip--;
-
-			if (skip < strlen(pos->text)) {
-				waddstr(stdscr, pos->text + skip);
+			if (skip < cells) {
+				i += dialog_text_put(stdscr, pos->text, strlen(pos->text),
+						     skip, columns - 1 - i);
 				skip = 0;
 			} else
-				skip -= strlen(pos->text);
-
-			if (skip == 0)
+				skip -= cells;
+			if (!skip && i < columns - 1) {
 				waddch(stdscr, ' ');
-			else
+				i++;
+			} else if (skip)
 				skip--;
 		}
-
-		for (i = len + 1; i < columns - 1; i++)
+		while (i++ < columns - 1)
 			waddch(stdscr, glyphs.hline);
 	}
 	wnoutrefresh(stdscr);
@@ -401,6 +523,7 @@ int init_dialog(const char *backtitle)
 
 	dlg.backtitle = backtitle;
 	glyph_setup();
+	text_setup();
 	color_setup(getenv("MENUCONFIG_COLOR"));
 
 	keypad(stdscr, TRUE);
@@ -437,11 +560,14 @@ void end_dialog(int x, int y)
  **/
 void print_title(WINDOW *dialog, const char *title, int width)
 {
-	if (title) {
-		int tlen = MIN(width - 2, strlen(title));
+	if (title && width >= 5) {
+		int tlen = MIN(width - 4, dialog_text_width(title, strlen(title)));
+		int x = (width - tlen) / 2;
+
 		wattrset(dialog, dlg.title.atr);
-		mvwaddch(dialog, 0, (width - tlen) / 2 - 1, ' ');
-		mvwaddnstr(dialog, 0, (width - tlen)/2, title, tlen);
+		mvwaddch(dialog, 0, x - 1, ' ');
+		wmove(dialog, 0, x);
+		dialog_text_put(dialog, title, strlen(title), 0, tlen);
 		waddch(dialog, ' ');
 	}
 }
@@ -449,69 +575,59 @@ void print_title(WINDOW *dialog, const char *title, int width)
 /*
  * Print a string of text in a window, automatically wrap around to the
  * next line if the string is too long to fit on one line. Newline
- * characters '\n' are properly processed.  We start on a new line
- * if there is no room for at least 4 nonblanks following a double-space.
+ * characters '\n' are properly processed. Long words are split only
+ * at complete characters, and the prompt never writes through the frame.
  */
 void print_autowrap(WINDOW * win, const char *prompt, int width, int y, int x)
 {
-	int newl, cur_x, cur_y;
-	int prompt_len, room, wlen;
-	char tempstr[MAX_LEN + 1], *word, *sp, *sp2, *newline_separator = 0;
+	int cur_x = x, cur_y = y;
+	int right = width - x;
+	int bottom = getmaxy(win) - 5;
+	const char *word = prompt;
 
-	snprintf(tempstr, sizeof(tempstr), "%s", prompt);
+	if (!strchr(prompt, '\n') &&
+	    dialog_text_width(prompt, strlen(prompt)) <= right - x) {
+		int cells = dialog_text_width(prompt, strlen(prompt));
 
-	prompt_len = strlen(tempstr);
+		wmove(win, y, (width - cells) / 2);
+		dialog_text_put(win, prompt, strlen(prompt), 0, cells);
+		return;
+	}
+	while (*word && cur_y <= bottom && right > x) {
+		size_t n = strcspn(word, " \n");
+		int cells = dialog_text_width(word, n);
+		int skip = 0;
 
-	if (prompt_len <= width - x * 2) {	/* If prompt is short */
-		wmove(win, y, (width - prompt_len) / 2);
-		waddstr(win, tempstr);
-	} else {
-		cur_x = x;
-		cur_y = y;
-		newl = 1;
-		word = tempstr;
-		while (word && *word) {
-			sp = strpbrk(word, "\n ");
-			if (sp && *sp == '\n')
-				newline_separator = sp;
+		if (cells > right - cur_x && cur_x > x) {
+			cur_y++;
+			cur_x = x;
+		}
+		while (skip < cells && cur_y <= bottom) {
+			int drawn;
 
-			if (sp)
-				*sp++ = 0;
-
-			/* Wrap to next line if either the word does not fit,
-			   or it is the first word of a new sentence, and it is
-			   short, and the next word does not fit. */
-			room = width - cur_x;
-			wlen = strlen(word);
-			if (wlen > room ||
-			    (newl && wlen < 4 && sp
-			     && wlen + 1 + strlen(sp) > room
-			     && (!(sp2 = strpbrk(sp, "\n "))
-				 || wlen + 1 + (sp2 - sp) > room))) {
+			wmove(win, cur_y, cur_x);
+			drawn = dialog_text_put(win, word, n, skip, right - cur_x);
+			if (!drawn)
+				break;
+			cur_x += drawn;
+			skip += drawn;
+			if (skip < cells) {
 				cur_y++;
 				cur_x = x;
 			}
-			wmove(win, cur_y, cur_x);
-			waddstr(win, word);
-			getyx(win, cur_y, cur_x);
-
-			/* Move to the next line if the word separator was a newline */
-			if (newline_separator) {
-				cur_y++;
-				cur_x = x;
-				newline_separator = 0;
-			} else
+		}
+		word += n;
+		if (*word == '\n') {
+			cur_y++;
+			cur_x = x;
+			word++;
+		} else if (*word == ' ') {
+			if (cur_x < right)
 				cur_x++;
-
-			if (sp && *sp == ' ') {
-				cur_x++;	/* double space */
-				while (*++sp == ' ') ;
-				newl = 1;
-			} else
-				newl = 0;
-			word = sp;
+			word++;
 		}
 	}
+	wmove(win, MIN(cur_y, bottom), MIN(cur_x, right));
 }
 
 /*
@@ -519,27 +635,34 @@ void print_autowrap(WINDOW * win, const char *prompt, int width, int y, int x)
  */
 void print_button(WINDOW * win, const char *label, int y, int x, int selected)
 {
-	int i, temp;
+	int temp = MIN(8, strspn(label, " "));
+	int used = 0;
+	size_t first;
 
 	wmove(win, y, x);
 	wattrset(win, selected ? dlg.button_active.atr
 		 : dlg.button_inactive.atr);
-	waddstr(win, "<");
-	temp = strspn(label, " ");
-	label += temp;
+	waddch(win, '<');
 	wattrset(win, selected ? dlg.button_label_active.atr
 		 : dlg.button_label_inactive.atr);
-	for (i = 0; i < temp; i++)
+	while (used < temp) {
 		waddch(win, ' ');
+		used++;
+	}
+	label += temp;
+	first = dialog_text_next(label, strlen(label));
 	wattrset(win, selected ? dlg.button_key_active.atr
 		 : dlg.button_key_inactive.atr);
-	waddch(win, label[0]);
+	if (first && dialog_text_width(label, first) <= 8 - used) {
+		used += dialog_text_put(win, label, first, 0, 8 - used);
+		label += first;
+	}
 	wattrset(win, selected ? dlg.button_label_active.atr
 		 : dlg.button_label_inactive.atr);
-	waddstr(win, (char *)label + 1);
+	dialog_text_put(win, label, strlen(label), 0, 8 - used);
 	wattrset(win, selected ? dlg.button_active.atr
 		 : dlg.button_inactive.atr);
-	waddstr(win, ">");
+	waddch(win, '>');
 	wmove(win, y, x + temp + 1);
 }
 
@@ -628,6 +751,8 @@ int first_alpha(const char *string, const char *exempt)
 	int i, in_paren = 0, c;
 
 	for (i = 0; i < strlen(string); i++) {
+		if ((unsigned char)string[i] >= 128)
+			continue;
 		c = tolower((unsigned char)string[i]);
 
 		if (strchr("<[(", c))

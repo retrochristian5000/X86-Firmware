@@ -30,11 +30,11 @@ static int list_width, check_x, item_x;
  */
 static void print_item(WINDOW * win, int choice, int selected)
 {
-	int len = MIN(list_width - item_x - 1, MAXITEMSTR - 1);
-	char list_item[MAXITEMSTR];
-
-	strncpy(list_item, item_str(), len);
-	list_item[len] = '\0';
+	const char *label = item_str();
+	int len = list_width - item_x - 1;
+	size_t bytes = strlen(label);
+	size_t first = dialog_text_next(label, bytes);
+	int used = 0;
 
 	/* Clear 'residue' of last item */
 	wattrset(win, dlg.menubox.atr);
@@ -48,11 +48,14 @@ static void print_item(WINDOW * win, int choice, int selected)
 		wprintw(win, "(%c)", item_is_tag('X') ? 'X' : ' ');
 
 	wattrset(win, selected ? dlg.tag_selected.atr : dlg.tag.atr);
-	if (list_item[0])
-		mvwaddch(win, choice, item_x, list_item[0]);
+	wmove(win, choice, item_x);
+	if (first && dialog_text_width(label, first) <= len) {
+		used = dialog_text_put(win, label, first, 0, len);
+		label += first;
+		bytes -= first;
+	}
 	wattrset(win, selected ? dlg.item_selected.atr : dlg.item.atr);
-	if (list_item[0])
-		waddstr(win, list_item + 1);
+	dialog_text_put(win, label, bytes, 0, len - used);
 	if (selected) {
 		wmove(win, choice, check_x + 1);
 	}
@@ -187,7 +190,7 @@ do_resize:
 	/* Find length of longest item in order to center checklist */
 	check_x = 0;
 	item_foreach()
-		check_x = MAX(check_x, strlen(item_str()) + 4);
+		check_x = MAX(check_x, dialog_text_width(item_str(), strlen(item_str())) + 4);
 	check_x = MIN(check_x, list_width);
 
 	check_x = (list_width - check_x) / 2;

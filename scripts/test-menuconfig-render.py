@@ -2,6 +2,7 @@
 """Build and run a native curses rendering test with the selected library."""
 import errno
 import fcntl
+import locale
 import os
 from pathlib import Path
 import pty
@@ -50,12 +51,27 @@ with tempfile.TemporaryDirectory() as tmp:
         ("unknown-theme", "whp-partialacs", "auto", "partial"),
         ("unknown-theme", "whp-nosmacs", "auto", "ascii"),
     ]
-    for mode, terminal, glyph_mode, expected in cases:
+    # Pick an actually available UTF-8 locale, not an OS-specific spelling.
+    for utf8 in ("C.UTF-8", "en_US.UTF-8", "UTF-8"):
+        try:
+            locale.setlocale(locale.LC_CTYPE, utf8)
+            break
+        except locale.Error:
+            continue
+    else:
+        raise RuntimeError("No UTF-8 locale for mixed-width rendering test")
+    cases = [(*case, "C") for case in cases] + [
+        ("unknown-theme", "xterm-256color", "auto", "native", utf8),
+        ("unknown-theme", "xterm-256color", "ascii", "ascii", utf8),
+    ]
+    for mode, terminal, glyph_mode, expected, loc in cases:
         master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
         env = dict(os.environ, TERM=terminal, MENUCONFIG_COLOR=mode,
                    MENUCONFIG_GLYPHS=glyph_mode,
-                   LINES="30", COLUMNS="100", LC_ALL="C")
+                   LINES="30", COLUMNS="100", LC_ALL=loc)
+        if loc != "C" and "-lncursesw" in shlex.split(flags["WHP_CURSES_LIBS"]):
+            env["WHP_TEST_REQUIRE_WIDE"] = "1"
         if terminal.startswith("whp-"):
             env["TERMINFO"] = str(database)
         p = subprocess.Popen([str(binary), mode, expected], stdin=slave, stdout=slave,
@@ -79,10 +95,10 @@ with tempfile.TemporaryDirectory() as tmp:
                     break
                 data.extend(chunk)
             assert p.wait(timeout=2) == 0 and b"rendering checks passed" in data, (
-                mode, terminal, glyph_mode, bytes(data[-1500:]))
+                mode, terminal, glyph_mode, loc, bytes(data[-1500:]))
         finally:
             if p.poll() is None:
                 p.kill()
                 p.wait()
             os.close(master)
-        print("SeaBIOS menuconfig rendering:", mode, terminal, glyph_mode, "passed")
+        print("SeaBIOS menuconfig rendering:", mode, terminal, glyph_mode, loc, "passed")

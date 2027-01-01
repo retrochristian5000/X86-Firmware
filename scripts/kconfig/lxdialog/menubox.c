@@ -66,12 +66,10 @@ static int menu_width, item_x;
 static void do_print_item(WINDOW * win, const char *item, int line_y,
 			  int selected, int hotkey)
 {
-	int j, len = MIN(menu_width - item_x - 1, MAXITEMSTR - 1);
-	char menu_item[MAXITEMSTR];
-
-	strncpy(menu_item, item, len);
-	menu_item[len] = '\0';
-	j = first_alpha(menu_item, "YyNnMmHh");
+	int len = menu_width - item_x - 1;
+	int j = first_alpha(item, "YyNnMmHh");
+	int offset = dialog_text_width(item, j);
+	size_t bytes = strlen(item);
 
 	/* Clear 'residue' of last item */
 	wattrset(win, dlg.menubox.atr);
@@ -79,11 +77,14 @@ static void do_print_item(WINDOW * win, const char *item, int line_y,
 	wclrtoeol(win);
 
 	wattrset(win, selected ? dlg.item_selected.atr : dlg.item.atr);
-	mvwaddstr(win, line_y, item_x, menu_item);
-	if (hotkey && menu_item[0]) {
+	wmove(win, line_y, item_x);
+	dialog_text_put(win, item, bytes, 0, len);
+	/* Hotkeys are ASCII; use a cell offset, not a byte index. */
+	if (hotkey && j < bytes && (unsigned char)item[j] < 128 &&
+	    offset < len) {
 		wattrset(win, selected ? dlg.tag_key_selected.atr
 			 : dlg.tag_key.atr);
-		mvwaddch(win, line_y, item_x + j, menu_item[j]);
+		mvwaddch(win, line_y, item_x + offset, item[j]);
 	}
 	if (selected) {
 		wmove(win, line_y, item_x + 1);

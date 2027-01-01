@@ -220,6 +220,9 @@ int dialog_refresh(WINDOW *frame, WINDOW *content, WINDOW *focus);
 void print_autowrap(WINDOW * win, const char *prompt, int width, int y, int x);
 void print_button(WINDOW * win, const char *label, int y, int x, int selected);
 void print_title(WINDOW *dialog, const char *title, int width);
+size_t dialog_text_next(const char *s, size_t n);
+int dialog_text_width(const char *s, size_t n);
+int dialog_text_put(WINDOW *win, const char *s, size_t n, int skip, int cols);
 void draw_box(WINDOW * win, int y, int x, int height, int width, chtype box,
 	      chtype border);
 void draw_shadow(WINDOW * win, int y, int x, int height, int width);

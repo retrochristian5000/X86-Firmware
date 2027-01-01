@@ -38,6 +38,35 @@ static void print_buttons(WINDOW * dialog, int height, int width, int selected)
 	wrefresh(dialog);
 }
 
+/* Byte offsets belong to the configuration value, cell offsets to the UI. */
+static int previous_char(const char *s, int pos)
+{
+	int prev = 0, i = 0;
+
+	while (i < pos) {
+		prev = i;
+		i += dialog_text_next(s + i, pos - i);
+	}
+	return prev;
+}
+
+static int paint_input(WINDOW *win, const char *s, int len, int pos,
+		       int y, int x, int width)
+{
+	int cursor = dialog_text_width(s, pos);
+	int skip = MAX(0, cursor - width + 1);
+	int drawn;
+
+	wattrset(win, dlg.inputbox.atr);
+	wmove(win, y, x);
+	drawn = dialog_text_put(win, s, len, skip, width);
+	while (drawn++ < width)
+		waddch(win, ' ');
+	wmove(win, y, x + cursor - skip);
+	wrefresh(win);
+	return cursor - skip;
+}
+
 /*
  * Display a dialog box for inputing a string
  */
@@ -46,7 +75,7 @@ int dialog_inputbox(const char *title, const char *prompt, int height, int width
 {
 	int i, x, y, box_y, box_x, box_width;
 	int input_x = 0, key = 0, button = -1;
-	int show_x, len, pos;
+	int len, pos;
 	char *instr = dialog_input_result;
 	WINDOW *dialog;
 
@@ -89,9 +118,9 @@ do_resize:
 	/* Draw the input field box */
 	box_width = width - 6;
 	getyx(dialog, y, x);
-	box_y = y + 2;
+	box_y = MIN(y + 2, height - 5);
 	box_x = (width - box_width) / 2;
-	draw_box(dialog, y + 1, box_x - 1, 3, box_width + 2,
+	draw_box(dialog, box_y - 1, box_x - 1, 3, box_width + 2,
 		 dlg.dialog.atr, dlg.border.atr);
 
 	print_buttons(dialog, height, width, 0);
@@ -103,20 +132,7 @@ do_resize:
 	len = strlen(instr);
 	pos = len;
 
-	if (len >= box_width) {
-		show_x = len - box_width + 1;
-		input_x = box_width - 1;
-		for (i = 0; i < box_width - 1; i++)
-			waddch(dialog, instr[show_x + i]);
-	} else {
-		show_x = 0;
-		input_x = len;
-		waddstr(dialog, instr);
-	}
-
-	wmove(dialog, box_y, box_x + input_x);
-
-	wrefresh(dialog);
+	input_x = paint_input(dialog, instr, len, pos, box_y, box_x, box_width);
 
 	while (key != KEY_ESC) {
 		key = dialog_getch(dialog);
@@ -131,102 +147,37 @@ do_resize:
 			case 8:
 			case 127:
 				if (pos) {
-					wattrset(dialog, dlg.inputbox.atr);
-					if (input_x == 0) {
-						show_x--;
-					} else
-						input_x--;
+					int prev = previous_char(instr, pos);
 
-					if (pos < len) {
-						for (i = pos - 1; i < len; i++) {
-							instr[i] = instr[i+1];
-						}
-					}
-
-					pos--;
-					len--;
-					instr[len] = '\0';
-					wmove(dialog, box_y, box_x);
-					for (i = 0; i < box_width; i++) {
-						if (!instr[show_x + i]) {
-							waddch(dialog, ' ');
-							break;
-						}
-						waddch(dialog, instr[show_x + i]);
-					}
-					wmove(dialog, box_y, input_x + box_x);
-					wrefresh(dialog);
+					memmove(instr + prev, instr + pos, len - pos + 1);
+					len -= pos - prev;
+					pos = prev;
+					input_x = paint_input(dialog, instr, len, pos,
+							      box_y, box_x, box_width);
 				}
 				continue;
 			case KEY_LEFT:
 				if (pos > 0) {
-					if (input_x > 0) {
-						wmove(dialog, box_y, --input_x + box_x);
-					} else if (input_x == 0) {
-						show_x--;
-						wmove(dialog, box_y, box_x);
-						for (i = 0; i < box_width; i++) {
-							if (!instr[show_x + i]) {
-								waddch(dialog, ' ');
-								break;
-							}
-							waddch(dialog, instr[show_x + i]);
-						}
-						wmove(dialog, box_y, box_x);
-					}
-					pos--;
+					pos = previous_char(instr, pos);
+					input_x = paint_input(dialog, instr, len, pos,
+							      box_y, box_x, box_width);
 				}
 				continue;
 			case KEY_RIGHT:
 				if (pos < len) {
-					if (input_x < box_width - 1) {
-						wmove(dialog, box_y, ++input_x + box_x);
-					} else if (input_x == box_width - 1) {
-						show_x++;
-						wmove(dialog, box_y, box_x);
-						for (i = 0; i < box_width; i++) {
-							if (!instr[show_x + i]) {
-								waddch(dialog, ' ');
-								break;
-							}
-							waddch(dialog, instr[show_x + i]);
-						}
-						wmove(dialog, box_y, input_x + box_x);
-					}
-					pos++;
+					pos += dialog_text_next(instr + pos, len - pos);
+					input_x = paint_input(dialog, instr, len, pos,
+							      box_y, box_x, box_width);
 				}
 				continue;
 			default:
 				if (key >= 0 && key < 0x100 && isprint(key)) {
 					if (len < MAX_LEN) {
-						wattrset(dialog, dlg.inputbox.atr);
-						if (pos < len) {
-							for (i = len; i > pos; i--)
-								instr[i] = instr[i-1];
-							instr[pos] = key;
-						} else {
-							instr[len] = key;
-						}
-						pos++;
+						memmove(instr + pos + 1, instr + pos, len - pos + 1);
+						instr[pos++] = key;
 						len++;
-						instr[len] = '\0';
-
-						if (input_x == box_width - 1) {
-							show_x++;
-						} else {
-							input_x++;
-						}
-
-						wmove(dialog, box_y, box_x);
-						for (i = 0; i < box_width; i++) {
-							if (!instr[show_x + i]) {
-								waddch(dialog, ' ');
-								break;
-							}
-							waddch(dialog, instr[show_x + i]);
-						}
-						wmove(dialog, box_y, input_x + box_x);
-						wrefresh(dialog);
+						input_x = paint_input(dialog, instr, len, pos,
+								      box_y, box_x, box_width);
 					} else
 						flash();	/* Alarm user about overflow */
 					continue;

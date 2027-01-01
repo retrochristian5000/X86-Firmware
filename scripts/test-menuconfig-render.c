@@ -2,6 +2,7 @@
 #include "dialog.h"
 #include <assert.h>
 #include <stdio.h>
+#include <locale.h>
 
 int main(int argc, char **argv)
 {
@@ -16,6 +17,7 @@ int main(int argc, char **argv)
 	bool ascii = !strcmp(mode, "ascii");
 	bool partial = !strcmp(mode, "partial");
 
+	assert(setlocale(LC_ALL, "") != NULL);
 	assert(init_dialog("SeaBIOS menuconfig regression") == 0);
 	assert(dlg.title.hl || mono);
 	if (!mono) {
@@ -71,6 +73,50 @@ int main(int argc, char **argv)
 	else
 		assert(PAIR_NUMBER(after) == PAIR_NUMBER(dlg.shadow.atr));
 	delwin(win);
+
+	/* Exercise mixed-width text with both wide and legacy narrow curses.
+	 * The provider probe determines whether non-ASCII uses native cells
+	 * or the safe single-cell replacement. */
+	if (MB_CUR_MAX > 1) {
+		const char *wide = "\xe7\x95\x8c"; /* U+754C */
+		const char *mixed = "A\xe7\x95\x8c" "B";
+		const char *accent = "e\xcc\x81";
+		int wide_cells = dialog_text_width(wide, strlen(wide));
+		int accent_cells = dialog_text_width(accent, strlen(accent));
+
+		assert(wide_cells == 1 || wide_cells == 2);
+		if (getenv("WHP_TEST_REQUIRE_WIDE"))
+			assert(wide_cells == 2 && accent_cells == 1);
+		assert(dialog_text_next(wide, strlen(wide)) == 3);
+		assert(dialog_text_width(mixed, strlen(mixed)) == wide_cells + 2);
+		assert(dialog_text_width("\t", 1) == 1);
+		assert(dialog_text_width("\xff", 1) == 1);
+		win = newwin(4, 12, 0, 0);
+		assert(win);
+		assert(mvwaddch(win, 0, 4, '|') == OK);
+		wmove(win, 0, 0);
+		assert(dialog_text_put(win, mixed, strlen(mixed), 0, 2) ==
+		       (wide_cells == 2 ? 1 : 2));
+		assert(getcurx(win) == (wide_cells == 2 ? 1 : 2));
+		assert((mvwinch(win, 0, 4) & A_CHARTEXT) == '|');
+		wmove(win, 1, 0);
+		assert(dialog_text_put(win, mixed, strlen(mixed), 2, 4) ==
+		       wide_cells);
+		if (wide_cells == 2)
+			assert((mvwinch(win, 1, 0) & A_CHARTEXT) == ' ');
+		wmove(win, 2, 0);
+		assert(dialog_text_put(win, accent, strlen(accent), 0, 2) == accent_cells);
+		assert(getcurx(win) == accent_cells);
+		wmove(win, 3, 0);
+		assert(dialog_text_put(win, "A\tB", 3, 0, 4) == 3);
+		assert(getcurx(win) == 3);
+		delwin(win);
+		assert(ungetch('\n') == OK);
+		assert(ungetch(8) == OK);
+		assert(ungetch(KEY_LEFT) == OK);
+		assert(dialog_inputbox("Input", "Example", 10, 50, mixed) == 0);
+		assert(!strcmp(dialog_input_result, "AB"));
+	}
 
 	/* Compare the composed physical screen, not just the shared window
 	 * buffers: child-only writes must survive a simultaneous frame update. */
