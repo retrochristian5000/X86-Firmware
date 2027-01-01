@@ -30,8 +30,6 @@
 
 #include "dialog.h"
 
-/* Needed in signal handler in mconf.c */
-int saved_x, saved_y;
 volatile sig_atomic_t dialog_interrupted;
 bool dialog_input_lost;
 static SCREEN *dialog_screen;
@@ -554,8 +552,6 @@ int init_dialog(const char *backtitle)
 	dialog_input_lost = false;
 	dialog_interrupted = 0;
 
-	/* Get current cursor position for signal handler in mconf.c */
-	getyx(stdscr, saved_y, saved_x);
 
 	getmaxyx(stdscr, height, width);
 	if (height < WINDOW_HEIGTH_MIN || width < WINDOW_WIDTH_MIN) {
@@ -594,18 +590,13 @@ void set_dialog_subtitles(struct subtitle_list *subtitles)
 /*
  * End using dialog functions.
  */
-void end_dialog(int x, int y)
+void end_dialog(void)
 {
 	if (!dialog_screen)
 		return;
-	/* Do not redraw to a disconnected terminal. End curses once, then
-	 * release the SCREEN allocated by newterm(), including its windows. */
-	if (!dialog_input_lost && y >= 0 && y < getmaxy(stdscr) &&
-	    x >= 0 && x < getmaxx(stdscr)) {
-		wmove(stdscr, y, x);
-		wnoutrefresh(stdscr);
-		doupdate();
-	}
+	/* endwin restores the terminal mode and cursor itself. Refreshing
+	 * the discarded menu first can block on terminal output or repaint
+	 * a screen the user is trying to leave. */
 	endwin();
 	delscreen(dialog_screen);
 	dialog_screen = NULL;

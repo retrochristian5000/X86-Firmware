@@ -116,7 +116,19 @@ with tempfile.TemporaryDirectory() as tmp:
         p.send_signal(signal.SIGINT)
         until(b"Do you wish to save")
         os.write(master, b"n")
-        assert p.wait(timeout=10) == 0
+        # Drain the terminal while curses restores the screen/modes.
+        # A PTY has a finite output buffer, especially on macOS.
+        data = bytearray()
+        deadline = time.monotonic() + 10
+        while p.poll() is None and time.monotonic() < deadline:
+            if select.select([master], [], [], 0.1)[0]:
+                try:
+                    data.extend(os.read(master, 4096))
+                except OSError as exc:
+                    if exc.errno != errno.EIO:
+                        raise
+                    break
+        assert p.wait(timeout=2) == 0, bytes(data[-3000:])
         assert config.read_bytes() == b"", "cancel/discard wrote configuration"
     finally:
         if p.poll() is None:

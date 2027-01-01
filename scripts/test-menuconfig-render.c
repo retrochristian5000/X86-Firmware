@@ -246,8 +246,8 @@ int main(int argc, char **argv)
 	/* A fixed-width dialog no longer attempts newwin at negative x. */
 	assert(dialog_inputbox("Input", "Example", 10, 1000, "") ==
 	       -ERRDISPLAYTOOSMALL);
-	end_dialog(saved_x, saved_y);
-	end_dialog(saved_x, saved_y); /* idempotent final teardown */
+	end_dialog();
+	end_dialog(); /* idempotent final teardown */
 	puts("menuconfig rendering checks passed");
 	return 0;
 }

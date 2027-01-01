@@ -148,7 +148,6 @@ extern struct dialog_info dlg;
 extern char dialog_input_result[];
 extern volatile sig_atomic_t dialog_interrupted;
 extern bool dialog_input_lost;
-extern int saved_x, saved_y;		/* Needed in signal handler in mconf.c */
 
 /*
  * Function prototypes
@@ -216,7 +215,7 @@ int dialog_getch(WINDOW *win);
 int init_dialog(const char *backtitle);
 void set_dialog_backtitle(const char *backtitle);
 void set_dialog_subtitles(struct subtitle_list *subtitles);
-void end_dialog(int x, int y);
+void end_dialog(void);
 void attr_clear(WINDOW *win, chtype attr);
 void dialog_clear(void);
 int dialog_refresh(WINDOW *frame, WINDOW *content, WINDOW *focus);

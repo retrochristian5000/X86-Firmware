@@ -957,7 +957,7 @@ static int handle_exit(void)
 	int res;
 
 	if (dialog_input_lost) {
-		end_dialog(saved_x, saved_y);
+		end_dialog();
 		fputs(_("Terminal disconnected; configuration changes were NOT saved.\n"), stderr);
 		return 1;
 	}
@@ -979,7 +979,7 @@ static int handle_exit(void)
 		save_and_exit = 0;
 		return KEY_ESC;
 	}
-	end_dialog(saved_x, saved_y);
+	end_dialog();
 	if (dialog_input_lost) {
 		fputs(_("Terminal disconnected; configuration changes were NOT saved.\n"), stderr);
 		return 1;
@@ -1078,7 +1078,7 @@ int main(int ac, char **av)
 	action.sa_handler = sig_handler;
 	sigemptyset(&action.sa_mask);
 	if (sigaction(SIGINT, &action, NULL) < 0) {
-		end_dialog(saved_x, saved_y);
+		end_dialog();
 		perror("sigaction");
 		return 1;
 	}
