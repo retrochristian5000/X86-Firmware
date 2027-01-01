@@ -22,7 +22,8 @@
 #include "x86.h" // inb
 
 #define AHCI_REQUEST_TIMEOUT 32000 // 32 seconds max for IDE ops
-#define AHCI_RESET_TIMEOUT     500 // 500 miliseconds
+#define AHCI_RESET_TIMEOUT     500 // 500 milliseconds (port engine stop)
+#define AHCI_HOST_RESET_TIMEOUT 1000 // AHCI 1.3.1 section 10.4.3
 #define AHCI_LINK_TIMEOUT       10 // 10 miliseconds
 
 // prepare sata command fis
@@ -133,9 +134,15 @@ static int ahci_command(struct ahci_port_s *port_gf, int iswrite, int isatapi,
     u32 val, status, success, intbits, error;
     struct ahci_ctrl_s *ctrl = port_gf->ctrl;
     struct ahci_cmd_s  *cmd  = port_gf->cmd;
-    struct ahci_fis_s  *fis  = port_gf->fis;
     struct ahci_list_s *list = port_gf->list;
     u32 pnr                  = port_gf->pnr;
+
+    // Do not modify the command list or issue to a dead register window
+    // or a DMA slot that has not yet been retired.
+    intbits = ahci_port_readl(ctrl, pnr, PORT_IRQ_STAT);
+    u32 ci = ahci_port_readl(ctrl, pnr, PORT_CMD_ISSUE);
+    if (intbits == 0xffffffff || ci == 0xffffffff || (ci & 1))
+        return -1;
 
     cmd->fis.reg       = 0x27;
     cmd->fis.pmp_type  = 1 << 7; /* cmd fis */
@@ -145,59 +152,51 @@ static int ahci_command(struct ahci_port_s *port_gf, int iswrite, int isatapi,
     list[0].baseu  = 0;
 
     dprintf(8, "AHCI/%d: send cmd ...\n", pnr);
-    intbits = ahci_port_readl(ctrl, pnr, PORT_IRQ_STAT);
     if (intbits)
         ahci_port_writel(ctrl, pnr, PORT_IRQ_STAT, intbits);
     ahci_port_writel(ctrl, pnr, PORT_CMD_ISSUE, 1);
 
     u32 end = timer_calc(AHCI_REQUEST_TIMEOUT);
-    do {
-        for (;;) {
-            intbits = ahci_port_readl(ctrl, pnr, PORT_IRQ_STAT);
-            // PxIS bits 8-21 are reserved and read as zero.  All ones means
-            // the HBA no longer decodes its ABAR (reset by an S3 wake,
-            // disabled or removed): its task file would read BSY forever.
-            if (intbits == 0xffffffff) {
-                dprintf(1, "AHCI/%d: controller not responding\n", pnr);
-                return -1;
-            }
-            if (intbits) {
-                ahci_port_writel(ctrl, pnr, PORT_IRQ_STAT, intbits);
-                if (intbits & 0x40000000) {
-                    u32 tf = ahci_port_readl(ctrl, pnr, PORT_TFDATA);
-                    status = tf & 0xff;
-                    error = (tf & 0xff00) >> 8;
-                    break;
-                }
-                if (intbits & 0x02) {
-                    status = GET_LOWFLAT(fis->psfis[2]);
-                    error  = GET_LOWFLAT(fis->psfis[3]);
-                    break;
-                }
-                if (intbits & 0x01) {
-                    status = GET_LOWFLAT(fis->rfis[2]);
-                    error  = GET_LOWFLAT(fis->rfis[3]);
-                    break;
-                }
-            }
-            if (timer_check(end)) {
-                warn_timeout();
-                return -1;
-            }
-            yield();
-        }
-        dprintf(8, "AHCI/%d: ... intbits 0x%x, status 0x%x ...\n",
-                pnr, intbits, status);
-        // A completion that still reports BSY must not outlive the request.
-        if ((status & ATA_CB_STAT_BSY) && timer_check(end)) {
-            warn_timeout();
+    int task_error = 0, timed_out = 0;
+    for (;;) {
+        intbits = ahci_port_readl(ctrl, pnr, PORT_IRQ_STAT);
+        ci = ahci_port_readl(ctrl, pnr, PORT_CMD_ISSUE);
+        u32 tf = ahci_port_readl(ctrl, pnr, PORT_TFDATA);
+        // Master abort after reset/removal must not look like a command.
+        if (intbits == 0xffffffff || ci == 0xffffffff || tf == 0xffffffff) {
+            dprintf(1, "AHCI/%d: controller not responding\n", pnr);
             return -1;
         }
-    } while (status & ATA_CB_STAT_BSY);
+        if (intbits) {
+            ahci_port_writel(ctrl, pnr, PORT_IRQ_STAT, intbits);
+            task_error |= !!(intbits & PORT_IRQ_TF_ERR);
+        }
+        status = tf & 0xff;
+        error = (tf >> 8) & 0xff;
+        // Our non-NCQ driver owns only slot zero and one SATA device.
+        // PxCI, not a PIO Setup FIS or descriptor interrupt, establishes
+        // command retirement. FCH erratum 41 can suppress PxIS.DPS.
+        // PxTFD contains the final status (including PIO ending status);
+        // a task-file error can leave PxCI set until error recovery.
+        if (!(status & ATA_CB_STAT_BSY)
+            && (task_error || (!(ci & 1)
+                && (!(status & ATA_CB_STAT_DRQ)
+                    || (status & (ATA_CB_STAT_DF | ATA_CB_STAT_ERR))))))
+            break;
+        if (timer_check(end)) {
+            warn_timeout();
+            // Stop the active engine through the same recovery path as
+            // a task-file error before releasing the caller's DMA buffer.
+            timed_out = 1;
+            break;
+        }
+        yield();
+    }
 
-    success = (0x00 == (status & (ATA_CB_STAT_BSY | ATA_CB_STAT_DF |
-                                  ATA_CB_STAT_ERR)) &&
-               ATA_CB_STAT_RDY == (status & (ATA_CB_STAT_RDY)));
+    success = (!timed_out && !task_error
+               && !(status & (ATA_CB_STAT_BSY | ATA_CB_STAT_DF |
+                              ATA_CB_STAT_DRQ | ATA_CB_STAT_ERR))
+               && (status & ATA_CB_STAT_RDY));
     if (success) {
         dprintf(8, "AHCI/%d: ... finished, status 0x%x, OK\n", pnr,
                 status);
@@ -673,6 +672,61 @@ ahci_port_detect(void *data)
     }
 }
 
+// Wait for GHC.HR to clear, including a reset inherited from a loader.
+static int
+ahci_wait_host_reset(struct ahci_ctrl_s *ctrl)
+{
+    u32 end = timer_calc(AHCI_HOST_RESET_TIMEOUT);
+    for (;;) {
+        u32 val = ahci_ctrl_readl(ctrl, HOST_CTL);
+        if (val == 0xffffffff)
+            return -1;
+        if (!(val & HOST_CTL_RESET))
+            return 0;
+        if (timer_check(end)) {
+            warn_timeout();
+            return -1;
+        }
+        yield();
+    }
+}
+
+// Some real controllers require repeated AE writes before the bit sticks.
+// SeaBIOS polls completions, so do not inherit the previous driver's IE.
+static int
+ahci_enable_host(struct ahci_ctrl_s *ctrl)
+{
+    for (int attempt = 0; attempt < 5; attempt++) {
+        u32 val = ahci_ctrl_readl(ctrl, HOST_CTL);
+        if (val == 0xffffffff || (val & HOST_CTL_RESET))
+            return -1;
+        if ((val & (HOST_CTL_AHCI_EN | HOST_CTL_IRQ_EN)) == HOST_CTL_AHCI_EN)
+            return 0;
+        ahci_ctrl_writel(ctrl, HOST_CTL, HOST_CTL_AHCI_EN);
+        val = ahci_ctrl_readl(ctrl, HOST_CTL); // flush and verify
+        if (val == 0xffffffff || (val & HOST_CTL_RESET))
+            return -1;
+        if ((val & (HOST_CTL_AHCI_EN | HOST_CTL_IRQ_EN)) == HOST_CTL_AHCI_EN)
+            return 0;
+        if (attempt != 4)
+            mdelay(10);
+    }
+    return -1;
+}
+
+static int
+ahci_host_reset(struct ahci_ctrl_s *ctrl)
+{
+    // AHCI 10.1.2: AE must be set before HR, and reset may clear AE
+    // on dual-mode controllers such as those used on AMD FCH platforms.
+    if (ahci_wait_host_reset(ctrl) || ahci_enable_host(ctrl))
+        return -1;
+    ahci_ctrl_writel(ctrl, HOST_CTL, HOST_CTL_AHCI_EN | HOST_CTL_RESET);
+    if (ahci_wait_host_reset(ctrl) || ahci_enable_host(ctrl))
+        return -1;
+    return 0;
+}
+
 // Initialize an ata controller and detect its drives.
 static void
 ahci_controller_setup(struct pci_device *pci)
@@ -699,34 +753,26 @@ ahci_controller_setup(struct pci_device *pci)
     dprintf(1, "AHCI controller at %pP, iobase %p, irq %d\n"
             , pci, ctrl->iobase, ctrl->irq);
 
-    pci_enable_busmaster(pci);
-
-    u32 val = ahci_ctrl_readl(ctrl, HOST_CTL);
-    ahci_ctrl_writel(ctrl, HOST_CTL, val | HOST_CTL_RESET);
-    u32 end = timer_calc(AHCI_RESET_TIMEOUT);
-    for (;;) {
-        val = ahci_ctrl_readl(ctrl, HOST_CTL);
-        if (!(val & HOST_CTL_RESET))
-            break;
-        if (timer_check(end)) {
-            warn_timeout();
-            dprintf(1, "AHCI: controller reset failed\n");
-            free(ctrl);
-            return;
-        }
-        yield();
+    if (ahci_host_reset(ctrl)) {
+        dprintf(1, "AHCI: controller reset/enable failed\n");
+        free(ctrl);
+        return;
     }
-    ahci_ctrl_writel(ctrl, HOST_CTL, val | HOST_CTL_AHCI_EN);
-    (void)ahci_ctrl_readl(ctrl, HOST_CTL); /* Flush */
 
     ctrl->caps = ahci_ctrl_readl(ctrl, HOST_CAP);
+    if (ctrl->caps == 0xffffffff) {
+        dprintf(1, "AHCI: controller capabilities not responding\n");
+        free(ctrl);
+        return;
+    }
     ctrl->ports = ahci_ctrl_readl(ctrl, HOST_PORTS_IMPL);
+    pci_enable_busmaster(pci);
     dprintf(2, "AHCI: cap 0x%x, ports_impl 0x%x\n",
             ctrl->caps, ctrl->ports);
 
     max = 0x1f;
     for (pnr = 0; pnr <= max; pnr++) {
-        if (!(ctrl->ports & (1 << pnr)))
+        if (!(ctrl->ports & (1u << pnr)))
             continue;
         port = ahci_port_alloc(ctrl, pnr);
         if (port == NULL)

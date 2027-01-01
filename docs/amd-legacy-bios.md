@@ -36,3 +36,47 @@ References:
   https://manualzz.com/doc/48743978/amd-k86-family-bios-and-software-tools-developers-guide
 - AMD 23913A, pp. 11-12:
   https://www.amd.com/content/dam/amd/en/documents/archived-tech-docs/application-notes/23913a.pdf#page=23
+
+## AMD APU and Fusion Controller Hub storage
+
+On an APU mainboard, SeaBIOS needs to work with the separate Fusion Controller
+Hub (FCH). AMD document 48671 identifies A55 as Hudson-D2. Its SATA controller
+can be configured in IDE, AHCI or RAID mode; the BIOS must not infer that
+an AMD vendor ID alone is authorization to change the mode or expose RAID
+members as independent disks.
+
+The standard AHCI path now:
+
+- checks and enables GHC.AE before asserting GHC.HR, including controllers
+  that need more than one enable write; waits up to the specified one second
+  for host reset and verifies AE again after reset;
+- clears inherited global interrupt enable because the BIOS driver polls;
+  does not enable PCI bus mastering or allocate port devices until the HBA
+  has responded to initialization;
+- waits for slot-zero retirement in PxCI and the final hardware task-file
+  status, not a possibly early PIO Setup FIS or a descriptor interrupt.
+  This also avoids dependence on PxIS.DPS, which may be absent on Hudson
+  FCH even after a successful transfer (AMD erratum 41).
+- rejects an all-ones register window or a slot already active before
+  issuing a command.
+
+AMD erratum 43 also describes a spurious interrupt-vector 7Fh during A20M
+port accesses. The existing IVT initialization already gives 7Fh a valid
+default IRET handler; no extra chipset-specific vector rewrite is needed.
+Erratum 39, concerning PM timer reads during concurrent DMA, still needs
+separate platform/processor-revision work; this patch does not write
+AMD-specific MSRs, change the SATA class, or implement a chipset cold POST.
+
+The host-register fixture models a dual-mode FCH with delayed AE acceptance,
+a reset that clears AE, an 800ms reset, sparse ports, and a dead controller.
+The command fixture also covers missing interrupt status, early PIO Setup,
+error and timeout cases. Physical A55/Hudson hardware and a complete
+EFI-to-SeaBIOS boot have not been verified.
+
+References:
+- AMD 48671 Rev. 3.00, errata 39, 41, 43:
+  https://www.amd.com/content/dam/amd/en/documents/archived-tech-docs/errata/48671.pdf
+- AHCI 1.3.1, sections 10.1.2 and 10.4.3:
+  https://www.intel.com/content/dam/www/public/us/en/documents/technical-specifications/serial-ata-ahci-spec-rev1-3-1.pdf
+- Linux libahci enable-bit retry control:
+  https://github.com/torvalds/linux/blob/master/drivers/ata/libahci.c

@@ -30,7 +30,7 @@ CONSTANTS = "\n".join([
     defines("src/hw/ahci.c", ["AHCI_REQUEST_TIMEOUT", "AHCI_RESET_TIMEOUT"]),
     defines("src/hw/ahci.h", ["PORT_IRQ_STAT", "PORT_CMD", "PORT_CMD_ISSUE",
                               "PORT_TFDATA", "PORT_SCR_ERR", "PORT_SCR_CTL",
-                              "PORT_CMD_START", "PORT_CMD_LIST_ON"]),
+                              "PORT_CMD_START", "PORT_CMD_LIST_ON", "PORT_IRQ_TF_ERR"]),
     defines("src/hw/ata.h", ["ATA_CB_STAT_BSY", "ATA_CB_STAT_RDY",
                              "ATA_CB_STAT_DF", "ATA_CB_STAT_ERR",
                              "ATA_CB_STAT_DRQ"]),
@@ -78,7 +78,7 @@ static void mdelay(u32 ms) { now += ms; }
 static void warn_timeout(void) { timeouts++; }
 
 /* Scripted registers. */
-static u32 irq_stat, tfdata, cmd_reg, all_ones;
+static u32 irq_stat, tfdata, cmd_reg, all_ones, ci_clear_at, issued, writes, active_before, stops;
 static u8 d2h_status;
 static u32 ahci_port_readl(struct ahci_ctrl_s *c, u32 pnr, u32 reg)
 {
@@ -88,15 +88,18 @@ static u32 ahci_port_readl(struct ahci_ctrl_s *c, u32 pnr, u32 reg)
         return 0xffffffff;
     switch (reg) {
     case PORT_IRQ_STAT: return irq_stat;
-    case PORT_TFDATA: return tfdata;
+    case PORT_TFDATA: return issued && ci_clear_at && now>=ci_clear_at ? 0x50 : tfdata;
+    case PORT_CMD_ISSUE: return active_before || (issued && now<ci_clear_at) ? 1 : 0;
     case PORT_CMD: return cmd_reg;
     default: return 0;
     }
 }
 static void ahci_port_writel(struct ahci_ctrl_s *c, u32 pnr, u32 reg, u32 v)
 {
-    (void)c; (void)pnr; (void)reg; (void)v;
-    tick();
+    (void)c; (void)pnr;
+    tick(); writes++;
+    if(reg==PORT_CMD_ISSUE && v==1) issued=1;
+    if(reg==PORT_CMD && !(v&PORT_CMD_START)) stops++;
 }
 static int ahci_prepare_transfer(struct ahci_cmd_s *cmd, struct ahci_list_s *l,
                                  int w, int a, void *b, u32 s)
@@ -115,7 +118,7 @@ static struct ahci_port_s port = { &ctrl, list, &fis, &cmd, 0 };
 
 static int run(const char *name, int want_rc, int want_timeouts, u32 max_ms)
 {
-    now = accesses = timeouts = 0;
+    now = accesses = timeouts = issued = writes = stops = 0;
     if (setjmp(spin)) {
         printf("FAIL %%s: still waiting after %%u register accesses\n",
                name, accesses);
@@ -133,16 +136,35 @@ int main(void)
 {
     int bad = 0;
     /* Completed D2H FIS, drive ready: success without waiting. */
-    all_ones = 0; irq_stat = 0x01; d2h_status = 0x50; cmd_reg = 0;
-    bad |= run("normal completion", 0, 0, 100);
+    all_ones = 0; irq_stat = 0x01; d2h_status = tfdata = 0x50; cmd_reg = 0;
+    bad |= run("normal completion without DPS (FCH erratum 41)", 0, 0, 100);
+    /* An early PIO Setup interrupt must not mean that data DMA completed. */
+    irq_stat=0x02; tfdata=0x58; fis.psfis[2]=0x50; ci_clear_at=100;
+    bad |= run("early PIO Setup, delayed slot retirement", 0, 0, 120);
+    if (now<100) { puts("FAIL returned before CI cleared"); bad=1; }
+    /* Successful completion need not produce the descriptor-processed bit. */
+    irq_stat=0; tfdata=0x80; ci_clear_at=100;
+    bad |= run("no interrupt, slot and task file complete", 0, 0, 120);
+    ci_clear_at=0;
+    irq_stat=0x01; tfdata=0x50;
+
     /* Registers read all ones: fail at once, no timeout needed. */
     all_ones = 1;
     bad |= run("controller not decoding (all ones)", -1, 0, 100);
+    if(writes) { puts("FAIL wrote to dead controller"); bad=1; }
+    all_ones=0; active_before=1;
+    cmd.fis.reg=0xa5; list[0].base=0x12345678;
+    bad |= run("inherited active slot", -1, 0, 100);
+    if (writes || cmd.fis.reg!=0xa5 || list[0].base!=0x12345678) {
+        puts("FAIL active DMA slot was modified"); bad=1;
+    }
+    active_before=0;
     /* Task-file error interrupts keep arriving with BSY set. */
     all_ones = 0; irq_stat = 0x40000000; tfdata = 0x80;
     bad |= run("completion stuck at BSY", -1, 1, AHCI_REQUEST_TIMEOUT + 100);
+    if (!stops) { puts("FAIL timeout did not stop engine"); bad=1; }
     /* Error completion, then PxCMD.CR never clears in recovery. */
-    irq_stat = 0x01; d2h_status = 0x41; cmd_reg = PORT_CMD_LIST_ON;
+    irq_stat = 0x01; d2h_status = tfdata = 0x41; cmd_reg = PORT_CMD_LIST_ON;
     bad |= run("error recovery, CR stuck", -1, 1, AHCI_RESET_TIMEOUT + 100);
     /* Error completion, CR clears: recovery finishes, command fails. */
     cmd_reg = 0;
