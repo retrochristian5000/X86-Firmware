@@ -108,11 +108,11 @@ cc-option=$(shell if output=$$($(1) -m32 $(BIOS_CPU_CFLAGS) -ffreestanding $(2) 
 
 EXTRAVERSION=
 
-CPPFLAGS = -P -MD -MT $@
+CPPFLAGS = -P -MD -MP -MT $@
 
 # Kconfig uses HOSTCC, not the firmware compiler.
 ifneq ($(config-only),y)
-COMMONCFLAGS := -I$(OUT) -Isrc -Os -MD $(BIOS_DEBUG_CFLAGS) $(BIOS_UNWIND_CFLAGS) \
+COMMONCFLAGS := -I$(OUT) -Isrc -Os -MD $(BIOS_DEBUG_CFLAGS) $(BIOS_UNWIND_CFLAGS) -MP \
     -Wall -Wno-strict-aliasing -Wold-style-definition \
     $(call cc-option,$(CC),-Wtype-limits,) \
     -m32 $(BIOS_CPU_CFLAGS) -mregparm=3 -mpreferred-stack-boundary=2 \
@@ -257,7 +257,7 @@ all: $(target-y)
 # Verify the build environment works for firmware builds only.
 CFLAGSWHOLE ?=
 ifneq ($(config-only),y)
-TESTGCC:=$(shell OUT="$(OUT)" CC="$(CC)" LD="$(LD)" OBJCOPY="$(OBJCOPY)" PYTHON="$(PYTHON)" TEST_CFLAGS="$(filter-out -MD,$(COMMONCFLAGS))" scripts/test-build.sh)
+TESTGCC:=$(shell OUT="$(OUT)" CC="$(CC)" LD="$(LD)" OBJCOPY="$(OBJCOPY)" PYTHON="$(PYTHON)" TEST_CFLAGS="$(filter-out -MD -MP,$(COMMONCFLAGS))" scripts/test-build.sh)
 ifeq ($(filter 0 2,$(TESTGCC)),)
 $(error "Please upgrade the build environment")
 endif
@@ -298,6 +298,13 @@ $(OUT)bios-cpu.profile: FORCE
 			$(call profile-quote,BIOS_TUNE=$(BIOS_TUNE)) \
 			$(call profile-quote,BIOS_CPU_CFLAGS=$(BIOS_CPU_CFLAGS)) \
 			$(call profile-quote,CC=$(CC)) \
+			$(call profile-quote,PATH=$(PATH)) \
+			$(call profile-quote,COMPILER_VERSION=$(shell $(CC) --version 2>/dev/null)) \
+			$(call profile-quote,LINKER_VERSION=$(shell $(LD) --version 2>/dev/null)) \
+			$(call profile-quote,COMPILER_PATH=$(value COMPILER_PATH)) \
+			$(call profile-quote,GCC_EXEC_PREFIX=$(value GCC_EXEC_PREFIX)) \
+			$(call profile-quote,CPATH=$(value CPATH)) \
+			$(call profile-quote,C_INCLUDE_PATH=$(value C_INCLUDE_PATH)) \
 			$(call profile-quote,CPP=$(CPP)) \
 			$(call profile-quote,OBJCOPY=$(OBJCOPY)) \
 			$(call profile-quote,OBJDUMP=$(OBJDUMP)) \
@@ -320,14 +327,15 @@ $(OUT)bios-cpu.profile: FORCE
 			$(call profile-quote,CFLAGS16=$(CFLAGS16)) \
 			$(call profile-quote,CFLAGS32SEG=$(CFLAGS32SEG)) \
 			$(call profile-quote,CFLAGS32FLAT=$(CFLAGS32FLAT)) \
+			$(foreach list,SRC16 SRC32SEG SRC32FLAT SRCVGA,$(call profile-quote,$(list)=$(if $(filter undefined,$(origin $(list))),,$($(list))))) \
 			$(call profile-quote,CFLAGSWHOLE=$(CFLAGSWHOLE)) > "$$tmp"; \
 		if ! cmp -s "$$tmp" "$@"; then mv "$$tmp" "$@"; fi
 
-$(OUT)%.s: %.c $(OUT)bios-cpu.profile
+$(OUT)%.s: %.c $(OUT)autoconf.h $(OUT)bios-cpu.profile Makefile
 	@echo "  Compiling to assembler $@"
 	$(Q)$(CC) $(CFLAGS16) -S -c $< -o $@
 
-$(OUT)%.o: %.c $(OUT)autoconf.h $(OUT)bios-cpu.profile
+$(OUT)%.o: %.c $(OUT)autoconf.h $(OUT)bios-cpu.profile Makefile
 	@echo "  Compile checking $@"
 	$(Q)$(CC) $(CFLAGS32FLAT) -c $< -o $@
 
@@ -338,22 +346,20 @@ $(OUT)%.o: %.asm $(OUT)bios-cpu.profile
 	$(Q)mkdir -p $(dir $@)
 	$(Q)$(NASM) -f elf32 $(NASMFLAGS) -o $@ $<
 
-$(OUT)%.lds: %.lds.S $(OUT)bios-cpu.profile
+$(OUT)%.lds: %.lds.S $(OUT)autoconf.h $(OUT)bios-cpu.profile Makefile
 	@echo "  Precompiling $@"
 	$(Q)$(CPP) $(CPPFLAGS) -D__ASSEMBLY__ $< -o $@
 
 
 ################ Main BIOS build rules
 
-$(OUT)asm-offsets.s: $(OUT)autoconf.h
-
-$(OUT)asm-offsets.h: $(OUT)src/asm-offsets.s
+$(OUT)asm-offsets.h: $(OUT)src/asm-offsets.s scripts/gen-offsets.sh
 	@echo "  Generating offset file $@"
 	$(Q)./scripts/gen-offsets.sh $< $@
 
-$(OUT)ccode16.o: $(OUT)autoconf.h $(OUT)bios-cpu.profile $(patsubst %.c, $(OUT)src/%.o,$(SRC16)) ; $(call whole-compile, $(CFLAGS16), $(addprefix src/, $(SRC16)),$@)
+$(OUT)ccode16.o: $(OUT)autoconf.h Makefile $(OUT)bios-cpu.profile $(patsubst %.c, $(OUT)src/%.o,$(SRC16)) ; $(call whole-compile, $(CFLAGS16), $(addprefix src/, $(SRC16)),$@)
 
-$(OUT)code32seg.o: $(OUT)autoconf.h $(OUT)bios-cpu.profile $(patsubst %.c, $(OUT)src/%.o,$(SRC32SEG)) ; $(call whole-compile, $(CFLAGS32SEG), $(addprefix src/, $(SRC32SEG)),$@)
+$(OUT)code32seg.o: $(OUT)autoconf.h Makefile $(OUT)bios-cpu.profile $(patsubst %.c, $(OUT)src/%.o,$(SRC32SEG)) ; $(call whole-compile, $(CFLAGS32SEG), $(addprefix src/, $(SRC32SEG)),$@)
 
 $(OUT)ccode16.s: $(OUT)ccode16.o ; $(call whole-compile-asm, $(CFLAGS16), $(addprefix src/, $(SRC16)),$@)
 
@@ -372,7 +378,7 @@ $(OUT)rom-flat-cflags.profile: FORCE
 		printf '%s\n' "$(ROM_FLAT_SIZE_PROFILE)" "$(ROM_FLAT_SIZE_CFLAGS)" > "$$tmp"; \
 		if ! cmp -s "$$tmp" "$@"; then mv "$$tmp" "$@"; fi
 
-$(OUT)ccode32flat.o: $(OUT)autoconf.h $(OUT)bios-cpu.profile $(OUT)rom-flat-cflags.profile $(patsubst %.c, $(OUT)src/%.o,$(SRC32FLAT)) ; $(call whole-compile, $(CFLAGS32FLAT) $(ROM_FLAT_SIZE_CFLAGS), $(addprefix src/, $(SRC32FLAT)),$@)
+$(OUT)ccode32flat.o: $(OUT)autoconf.h Makefile $(OUT)bios-cpu.profile $(OUT)rom-flat-cflags.profile $(patsubst %.c, $(OUT)src/%.o,$(SRC32FLAT)) ; $(call whole-compile, $(CFLAGS32FLAT) $(ROM_FLAT_SIZE_CFLAGS), $(addprefix src/, $(SRC32FLAT)),$@)
 
 # Reassemble on tool/flag changes, including switches back to GAS.
 $(OUT)src/irq-trampolines.o: $(OUT)bios-cpu.profile
@@ -513,7 +519,7 @@ SRCVGA=$(SRCVGA_SUPPORT) $(SRCVGA_INTERFACE) $(SRCVGA_STANDARD) \
     $(SRCVGA_SVGA) $(SRCVGA_FRAMEBUFFER)
 
 ifeq "$(CONFIG_VGA_FIXUP_ASM)" "y"
-$(OUT)vgaccode16.raw.s: $(OUT)autoconf.h $(OUT)bios-cpu.profile $(patsubst %.c, $(OUT)%.o,$(SRCVGA)) ; $(call whole-compile, $(filter-out -fomit-frame-pointer,$(CFLAGS16)) -fno-omit-frame-pointer -S -Isrc, $(SRCVGA),$@)
+$(OUT)vgaccode16.raw.s: $(OUT)autoconf.h Makefile $(OUT)bios-cpu.profile $(patsubst %.c, $(OUT)%.o,$(SRCVGA)) ; $(call whole-compile, $(filter-out -fomit-frame-pointer,$(CFLAGS16)) -fno-omit-frame-pointer -S -Isrc, $(SRCVGA),$@)
 
 $(OUT)vgaccode16.o: $(OUT)vgaccode16.raw.s scripts/vgafixup.py src/code16gcc.s scripts/test-gas.sh $(OUT)bios-cpu.profile
 	@echo "  Fixup VGA rom assembler"
@@ -521,7 +527,7 @@ $(OUT)vgaccode16.o: $(OUT)vgaccode16.raw.s scripts/vgafixup.py src/code16gcc.s s
 	$(Q)$(PYTHON) ./scripts/vgafixup.py $< $(OUT)vgaccode16.s
 	$(Q)$(AS) --32 $(VGA_SECTION_ASFLAGS) src/code16gcc.s $(OUT)vgaccode16.s -o $@
 else
-$(OUT)vgaccode16.o: $(OUT)autoconf.h $(OUT)bios-cpu.profile $(patsubst %.c, $(OUT)%.o,$(SRCVGA)) ; $(call whole-compile, $(CFLAGS16) -Isrc, $(SRCVGA),$@)
+$(OUT)vgaccode16.o: $(OUT)autoconf.h Makefile $(OUT)bios-cpu.profile $(patsubst %.c, $(OUT)%.o,$(SRCVGA)) ; $(call whole-compile, $(CFLAGS16) -Isrc, $(SRCVGA),$@)
 endif
 
 $(OUT)vgaentry.o: vgasrc/vgaentry.S $(OUT)autoconf.h $(OUT)bios-cpu.profile $(OUT)asm-offsets.h
@@ -552,10 +558,29 @@ $(Q)mkdir -p $(addprefix $(OUT), $(DIRS))
 $(Q)$(MAKE) -C "$(OUT)" -f "$(CURDIR)/scripts/kconfig/Makefile" srctree="$(CURDIR)" src=scripts/kconfig obj=scripts/kconfig Q=$(Q) Kconfig="$(CURDIR)/src/Kconfig" KCONFIG_CONFIG="$(KCONFIG_CONFIG)" $1
 endef
 
-$(OUT)autoconf.h : $(KCONFIG_CONFIG) ; $(call do-kconfig, silentoldconfig)
+# A different saved configuration can be older than the generated header.
+# Record the bytes that actually produced it, not just a path or timestamp.
+# Check before Make schedules the graph; keep no-op builds unchanged.
+ifneq ($(config-only),y)
+config-snapshot := $(OUT)autoconf.h.config
+config-stale := $(shell cmp -s "$(KCONFIG_CONFIG)" "$(config-snapshot)" || printf yes)
+ifeq ($(config-stale),yes)
+$(OUT)autoconf.h: FORCE
+endif
+endif
+define write-kconfig-header
+$(Q)rm -f "$(OUT)autoconf.h.config"
+$(call do-kconfig, silentoldconfig)
+$(Q)set -eu; tmp=$$(mktemp "$(OUT)autoconf.h.config.XXXXXX"); \
+	trap 'rm -f "$$tmp"' 0; trap 'exit 1' HUP INT TERM; \
+	cp "$(KCONFIG_CONFIG)" "$$tmp"; mv -f "$$tmp" "$(OUT)autoconf.h.config"
+endef
+$(OUT)autoconf.h: $(KCONFIG_CONFIG) ; $(call write-kconfig-header)
+.PHONY: silentoldconfig
+silentoldconfig: ; $(call write-kconfig-header)
 $(KCONFIG_CONFIG): src/Kconfig vgasrc/Kconfig ; $(call do-kconfig, olddefconfig)
 KCONFIG_TARGETS := menuconfig menuconfig-build menuconfig-diagnose config oldconfig olddefconfig \
-    oldnoconfig silentoldconfig defconfig savedefconfig listnewconfig \
+    oldnoconfig defconfig savedefconfig listnewconfig \
     allnoconfig allyesconfig allmodconfig alldefconfig randconfig \
     nconfig xconfig gconfig localmodconfig localyesconfig help
 .PHONY: $(KCONFIG_TARGETS)

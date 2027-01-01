@@ -351,6 +351,9 @@ jobs:
           make CC=false HOSTCC=cc KCONFIG_CONFIG="$config" olddefconfig
           cmp "$config" "$config.expected"
 
+      - name: Verify incremental firmware configuration and generated offsets
+        run: python3 scripts/test-incremental-build.py
+
       - name: Run PCX decoder tests
         run: sh scripts/test-pcx.sh
 
