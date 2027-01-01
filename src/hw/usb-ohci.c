@@ -171,6 +171,38 @@ ohci_free_pipes(struct usb_ohci_s *cntl)
     cntl->usb.freelist = NULL;
 }
 
+// OpenHCI 1.0a: IR routes events to SMM until the previous firmware
+// accepts OwnershipChangeRequest. Do not reset a still-owned controller.
+static int
+ohci_legacy_handoff(struct ohci_regs *regs)
+{
+    u32 control = readl(&regs->control);
+    if (control == 0xffffffff)
+        return -1;
+    if (!(control & OHCI_CTRL_IR))
+        return 0;
+    u32 enabled = readl(&regs->intrenable);
+    if (enabled == 0xffffffff)
+        return -1;
+    writel(&regs->intrenable, OHCI_INTR_OC);
+    writel(&regs->cmdstatus, OHCI_OCR);
+    u32 end = timer_calc(USB_LEGACY_HANDOFF_TIMEOUT);
+    for (;;) {
+        control = readl(&regs->control);
+        if (control == 0xffffffff)
+            return -1;
+        if (!(control & OHCI_CTRL_IR))
+            return 0;
+        if (timer_check(end)) {
+            if (!(enabled & OHCI_INTR_OC))
+                writel(&regs->intrdisable, OHCI_INTR_OC);
+            warn_timeout();
+            return -1;
+        }
+        yield();
+    }
+}
+
 static int
 start_ohci(struct usb_ohci_s *cntl, struct ohci_hcca *hcca)
 {
@@ -271,6 +303,10 @@ ohci_controller_setup(struct pci_device *pci)
     struct ohci_regs *regs = pci_enable_membar(pci, PCI_BASE_ADDRESS_0);
     if (!regs)
         return;
+    if (ohci_legacy_handoff(regs)) {
+        dprintf(1, "OHCI: firmware ownership unavailable; skipping controller\n");
+        return;
+    }
 
     struct usb_ohci_s *cntl = malloc_tmphigh(sizeof(*cntl));
     if (!cntl) {
@@ -285,8 +321,6 @@ ohci_controller_setup(struct pci_device *pci)
     dprintf(1, "OHCI init on dev %pP (regs=%p)\n", pci, cntl->regs);
 
     pci_enable_busmaster(pci);
-
-    // XXX - check for and disable SMM control?
 
     // Disable interrupts
     writel(&cntl->regs->intrdisable, ~0);

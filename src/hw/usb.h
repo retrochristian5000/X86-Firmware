@@ -230,6 +230,9 @@ struct usb_endpoint_descriptor {
  * function defs
  ****************************************************************/
 
+// Maximum wait for inherited firmware USB ownership to be released.
+#define USB_LEGACY_HANDOFF_TIMEOUT 1000
+
 // usb.c
 int usb_send_bulk(struct usb_pipe *pipe, int dir, void *data, int datasize);
 int usb_poll_intr(struct usb_pipe *pipe, void *data);

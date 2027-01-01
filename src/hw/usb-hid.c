@@ -51,26 +51,26 @@ add_pipe_node(struct pipe_node **list
 
 // Send USB HID protocol message.
 static int
-set_protocol(struct usb_pipe *pipe, u16 val, u16 inferface)
+set_protocol(struct usb_pipe *pipe, u16 val, u16 interface)
 {
     struct usb_ctrlrequest req;
     req.bRequestType = USB_DIR_OUT | USB_TYPE_CLASS | USB_RECIP_INTERFACE;
     req.bRequest = HID_REQ_SET_PROTOCOL;
     req.wValue = val;
-    req.wIndex = inferface;
+    req.wIndex = interface;
     req.wLength = 0;
     return usb_send_default_control(pipe, &req, NULL);
 }
 
 // Send USB HID SetIdle request.
 static int
-set_idle(struct usb_pipe *pipe, int ms)
+set_idle(struct usb_pipe *pipe, int ms, u16 interface)
 {
     struct usb_ctrlrequest req;
     req.bRequestType = USB_DIR_OUT | USB_TYPE_CLASS | USB_RECIP_INTERFACE;
     req.bRequest = HID_REQ_SET_IDLE;
     req.wValue = (ms/4)<<8;
-    req.wIndex = 0;
+    req.wIndex = interface;
     req.wLength = 0;
     return usb_send_default_control(pipe, &req, NULL);
 }
@@ -111,7 +111,7 @@ usb_kbd_setup(struct usbdevice_s *usbdev
     }
 
     // Periodically send reports to enable key repeat.
-    if (set_idle(usbdev->defpipe, KEYREPEATMS))
+    if (set_idle(usbdev->defpipe, KEYREPEATMS, usbdev->iface->bInterfaceNumber))
         dprintf(3, "Warning: Failed to set key repeat rate\n");
 
     if (add_pipe_node(&keyboards, usbdev, epdesc))

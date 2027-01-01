@@ -9,6 +9,7 @@
 #include "output.h" // dprintf
 #include "malloc.h" // free
 #include "memmap.h" // PAGE_SIZE
+#include "pci.h" // pci_config_readl
 #include "pcidevice.h" // foreachpci
 #include "pci_ids.h" // PCI_CLASS_SERIAL_USB_UHCI
 #include "pci_regs.h" // PCI_BASE_ADDRESS_0
@@ -218,6 +219,66 @@ ehci_free_pipes(struct usb_ehci_s *cntl)
     }
 }
 
+// EHCI 1.0 sections 2.1.7/2.1.8: legacy capabilities are in PCI config.
+#define EHCI_LEGACY_BIOS_OWNED (1u << 16)
+#define EHCI_LEGACY_OS_OWNED   (1u << 24)
+#define EHCI_LEGACY_SMI_ENABLE 0xe03f
+#define EHCI_LEGACY_SMI_STATUS (7u << 29)
+
+static int
+ehci_legacy_handoff(struct pci_device *pci, u32 hcc_params)
+{
+    if (hcc_params == 0xffffffff)
+        return -1;
+    u32 offset = (hcc_params >> 8) & 0xff;
+    u64 visited = 0;
+    while (offset) {
+        // EECP is a byte offset in standard PCI configuration space.
+        if (offset < 0x40 || offset > 0xfc || (offset & 3)
+            || (visited & (1ULL << (offset >> 2))))
+            return -1;
+        visited |= 1ULL << (offset >> 2);
+        u32 cap = pci_config_readl(pci->bdf, offset);
+        if (cap == 0xffffffff || !(cap & 0xff))
+            return -1;
+        u32 next = (cap >> 8) & 0xff;
+        if ((cap & 0xff) == 1) {
+            if (offset > 0xf8)
+                return -1;
+            if (cap & EHCI_LEGACY_BIOS_OWNED) {
+                // Request ownership without changing the BIOS semaphore.
+                pci_config_writeb(pci->bdf, offset + 3, (cap >> 24) | 1);
+                u32 end = timer_calc(USB_LEGACY_HANDOFF_TIMEOUT);
+                for (;;) {
+                    cap = pci_config_readl(pci->bdf, offset);
+                    if (cap == 0xffffffff)
+                        return -1;
+                    if ((cap & (EHCI_LEGACY_BIOS_OWNED | EHCI_LEGACY_OS_OWNED))
+                        == EHCI_LEGACY_OS_OWNED)
+                        break;
+                    if (timer_check(end)) {
+                        warn_timeout();
+                        return -1;
+                    }
+                    yield();
+                }
+            }
+
+            // Disable inherited SMI enables; acknowledge only defined
+            // write-one-to-clear status bits after ownership is released.
+            u32 ctl = pci_config_readl(pci->bdf, offset + 4);
+            if (ctl == 0xffffffff)
+                return -1;
+            pci_config_writel(pci->bdf, offset + 4, ctl & EHCI_LEGACY_SMI_STATUS);
+            ctl = pci_config_readl(pci->bdf, offset + 4);
+            if (ctl == 0xffffffff || (ctl & EHCI_LEGACY_SMI_ENABLE))
+                return -1;
+        }
+        offset = next;
+    }
+    return 0;
+}
+
 // Stop schedule execution before reset or releasing schedule memory.
 // EHCI requires halt within 16 microframes (2 ms); allow a 4 ms
 // firmware polling deadline, not an unconditional delay.
@@ -225,14 +286,16 @@ static int
 ehci_halt(struct usb_ehci_s *cntl)
 {
     u32 cmd = readl(&cntl->regs->usbcmd);
+    if (cmd == 0xffffffff)
+        return -1;
     if (cmd & CMD_RUN)
         writel(&cntl->regs->usbcmd, cmd & ~CMD_RUN);
-    if (readl(&cntl->regs->usbsts) & STS_HALT)
-        return 0;
-
     u32 end = timer_calc(4);
     for (;;) {
-        if (readl(&cntl->regs->usbsts) & STS_HALT)
+        u32 status = readl(&cntl->regs->usbsts);
+        if (status == 0xffffffff)
+            return -1;
+        if (status & STS_HALT)
             return 0;
         if (timer_check(end)) {
             warn_timeout();
@@ -279,6 +342,10 @@ configure_ehci(void *data)
         yield();
     }
 
+    // The previous firmware may have used a nonzero high DMA segment.
+    // Change it only after ownership, halt and reset, not while DMA runs.
+    if (readl(&cntl->caps->hccparams) & HCC_64BIT_ADDR)
+        writel(&cntl->regs->ctrldssegment, 0);
     // Disable interrupts (just to be safe).
     writel(&cntl->regs->usbintr, 0);
 
@@ -334,7 +401,14 @@ ehci_controller_setup(struct pci_device *pci)
     struct ehci_caps *caps = pci_enable_membar(pci, PCI_BASE_ADDRESS_0);
     if (!caps)
         return;
+    u8 caplength = readb(&caps->caplength);
     u32 hcc_params = readl(&caps->hccparams);
+    if (caplength < 0x10 || caplength == 0xff)
+        return;
+    if (ehci_legacy_handoff(pci, hcc_params)) {
+        dprintf(1, "EHCI: firmware ownership unavailable; skipping controller\n");
+        return;
+    }
 
     struct usb_ehci_s *cntl = malloc_tmphigh(sizeof(*cntl));
     if (!cntl) {
@@ -346,16 +420,12 @@ ehci_controller_setup(struct pci_device *pci)
     cntl->usb.type = USB_TYPE_EHCI;
     cntl->caps = caps;
     cntl->checkports = readl(&cntl->caps->hcsparams) & HCS_N_PORTS_MASK;
-    cntl->regs = (void*)caps + readb(&caps->caplength);
-    if (hcc_params & HCC_64BIT_ADDR)
-        cntl->regs->ctrldssegment = 0;
+    cntl->regs = (void*)caps + caplength;
     PendingEHCI++;
 
     dprintf(1, "EHCI init on dev %pP (regs=%p)\n", pci, cntl->regs);
 
     pci_enable_busmaster(pci);
-
-    // XXX - check for and disable SMM control?
 
     run_thread(configure_ehci, cntl);
 }

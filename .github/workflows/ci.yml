@@ -42,6 +42,7 @@ jobs:
           python3 scripts/test-grub-pci-handoff.py
           python3 scripts/test-multiboot-video.py
           python3 scripts/test-multiboot-keyboard.py
+          python3 scripts/test-usb-legacy-handoff.py
       - name: Verify mock handoffs and real FAT/ISO media generation
         run: WHP_ISO_TEST_AUTO_BUILD=1 WHP_ISO_TEST_REAL_TOOLS=1 bash scripts/test-grub-iso.bash
 

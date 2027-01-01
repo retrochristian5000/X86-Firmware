@@ -457,13 +457,20 @@ configure_xhci(void *data)
     memset(xhci->evts, 0, sizeof(*xhci->evts));
     memset(xhci->eseg, 0, sizeof(*xhci->eseg));
 
+    // A loader can leave the controller busy restoring state. Do not
+    // write operational registers until CNR is clear.
+    if (wait_bit(&xhci->op->usbsts, XHCI_STS_CNR, 0, 1000) != 0)
+        goto fail;
     reg = readl(&xhci->op->usbcmd);
-    if (reg & XHCI_CMD_RS) {
-        reg &= ~XHCI_CMD_RS;
+    if (reg == 0xffffffff)
+        goto fail;
+    if (reg & (XHCI_CMD_RS | XHCI_CMD_INTE | XHCI_CMD_HSEE)) {
+        reg &= ~(XHCI_CMD_RS | XHCI_CMD_INTE | XHCI_CMD_HSEE);
         writel(&xhci->op->usbcmd, reg);
-        if (wait_bit(&xhci->op->usbsts, XHCI_STS_HCH, XHCI_STS_HCH, 32) != 0)
-            goto fail;
     }
+    if (wait_bit(&xhci->op->usbsts, XHCI_STS_HCH, XHCI_STS_HCH, 32) != 0
+        || readl(&xhci->op->usbsts) == 0xffffffff)
+        goto fail;
 
     dprintf(3, "%s: resetting\n", __func__);
     writel(&xhci->op->usbcmd, XHCI_CMD_HCRST);
@@ -534,6 +541,46 @@ fail:
     free(xhci);
 }
 
+// xHCI 7.1: preserve reserved fields, disable only defined SMI
+// enables, and acknowledge the three write-one-to-clear status bits.
+#define XHCI_LEGACY_BIOS_OWNED (1u << 16)
+#define XHCI_LEGACY_OS_OWNED   (1u << 24)
+#define XHCI_LEGACY_SMI_ENABLE 0xe011
+#define XHCI_LEGACY_PRESERVE   0x000e1fee
+#define XHCI_LEGACY_SMI_STATUS (7u << 29)
+
+static int
+xhci_legacy_handoff(struct xhci_xcap *xcap)
+{
+    u32 cap = readl(&xcap->cap);
+    if (cap == 0xffffffff)
+        return -1;
+    if (cap & XHCI_LEGACY_BIOS_OWNED) {
+        // Byte write keeps the BIOS-owned byte and capability header intact.
+        writeb((u8*)xcap + 3, (cap >> 24) | 1);
+        u32 end = timer_calc(USB_LEGACY_HANDOFF_TIMEOUT);
+        for (;;) {
+            cap = readl(&xcap->cap);
+            if (cap == 0xffffffff)
+                return -1;
+            if ((cap & (XHCI_LEGACY_BIOS_OWNED | XHCI_LEGACY_OS_OWNED))
+                == XHCI_LEGACY_OS_OWNED)
+                break;
+            if (timer_check(end)) {
+                warn_timeout();
+                return -1;
+            }
+            yield();
+        }
+    }
+    u32 ctl = readl(&xcap->data[0]);
+    if (ctl == 0xffffffff)
+        return -1;
+    writel(&xcap->data[0], ctl & (XHCI_LEGACY_PRESERVE | XHCI_LEGACY_SMI_STATUS));
+    ctl = readl(&xcap->data[0]);
+    return (ctl == 0xffffffff || (ctl & XHCI_LEGACY_SMI_ENABLE)) ? -1 : 0;
+}
+
 static struct usb_xhci_s*
 xhci_controller_setup(void *baseaddr)
 {
@@ -543,14 +590,18 @@ xhci_controller_setup(void *baseaddr)
         return NULL;
     }
     memset(xhci, 0, sizeof(*xhci));
-    xhci->caps  = baseaddr;
-    xhci->op    = baseaddr + readb(&xhci->caps->caplength);
-    xhci->pr    = baseaddr + readb(&xhci->caps->caplength) + 0x400;
-    xhci->db    = baseaddr + readl(&xhci->caps->dboff);
-    xhci->ir    = baseaddr + readl(&xhci->caps->rtsoff) + 0x20;
-
+    xhci->caps = baseaddr;
+    u8 caplength = readb(&xhci->caps->caplength);
     u32 hcs1 = readl(&xhci->caps->hcsparams1);
     u32 hcc  = readl(&xhci->caps->hccparams);
+    if (caplength < 0x20 || caplength == 0xff
+        || hcs1 == 0xffffffff || hcc == 0xffffffff)
+        goto invalid_caps;
+    xhci->op = baseaddr + caplength;
+    xhci->pr = baseaddr + caplength + 0x400;
+    xhci->db = baseaddr + readl(&xhci->caps->dboff);
+    xhci->ir = baseaddr + readl(&xhci->caps->rtsoff) + 0x20;
+
     xhci->ports = (hcs1 >> 24) & 0xff;
     xhci->slots = hcs1         & 0xff;
     xhci->xcap  = ((hcc >> 16) & 0xffff) << 2;
@@ -563,13 +614,27 @@ xhci_controller_setup(void *baseaddr)
             , xhci->context64 ? 64 : 32);
 
     if (xhci->xcap) {
-        u32 off;
-        void *addr = baseaddr + xhci->xcap;
-        do {
+        u32 offset = xhci->xcap;
+        for (int depth = 0; depth < 64; depth++) {
+            // The first offset is a 16-bit dword pointer, and each next
+            // offset advances in dwords. Bound the walk and reject wrap.
+            if (offset < 0x20 || offset > 0xffffffffu - (u32)baseaddr
+                || (u32)baseaddr + offset > 0xfffffff0u)
+                goto invalid_caps;
+            void *addr = baseaddr + offset;
             struct xhci_xcap *xcap = addr;
             u32 ports, name, cap = readl(&xcap->cap);
+            if (cap == 0xffffffff || !(cap & 0xff))
+                goto invalid_caps;
+            u32 off = (cap >> 8) & 0xff;
             switch (cap & 0xff) {
+            case 0x01:
+                if ((off && off < 2) || xhci_legacy_handoff(xcap))
+                    goto invalid_caps;
+                break;
             case 0x02:
+                if (off && off < 3)
+                    goto invalid_caps;
                 name  = readl(&xcap->data[0]);
                 ports = readl(&xcap->data[1]);
                 u8 major = (cap >> 24) & 0xff;
@@ -600,9 +665,12 @@ xhci_controller_setup(void *baseaddr)
                 dprintf(1, "XHCI    extcap 0x%x @ %p\n", cap & 0xff, addr);
                 break;
             }
-            off = (cap >> 8) & 0xff;
-            addr += off << 2;
-        } while (off > 0);
+            if (!off)
+                break;
+            if (depth == 63)
+                goto invalid_caps;
+            offset += off << 2;
+        }
     }
 
     u32 pagesize = readl(&xhci->op->pagesize);
@@ -614,6 +682,11 @@ xhci_controller_setup(void *baseaddr)
     }
 
     return xhci;
+
+invalid_caps:
+    dprintf(1, "XHCI: firmware ownership or extended capabilities unavailable\n");
+    free(xhci);
+    return NULL;
 }
 
 static void
@@ -627,12 +700,12 @@ xhci_controller_setup_pci(struct pci_device *pci)
         return;
 
     dprintf(1, "PCI: XHCI at %pP (mmio %p)\n", pci, baseaddr);
-    pci_enable_busmaster(pci);
 
     xhci = xhci_controller_setup(baseaddr);
     if (!xhci)
         return;
 
+    pci_enable_busmaster(pci);
     xhci->usb.pci = pci;
     run_thread(configure_xhci, xhci);
 }
