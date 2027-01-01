@@ -16,6 +16,7 @@ import time
 
 root = Path(__file__).resolve().parents[1]
 native = "--interactive" in sys.argv[1:]
+launcher = "--launcher" in sys.argv[1:]
 make = shlex.split(os.environ.get("MAKE", "make"))
 with tempfile.TemporaryDirectory(prefix="seabios-config-") as directory:
     work = Path(directory)
@@ -30,15 +31,20 @@ with tempfile.TemporaryDirectory(prefix="seabios-config-") as directory:
     shell.write_text('printf "%s\\n" "$LC_ALL" >> "$SHELL_LOG"\nexec sh "$@"\n')
     env = dict(os.environ, CONFIG_SHELL=f"sh {shell}", SHELL_LOG=str(log),
                LC_ALL="POSIX", TERM="xterm-256color", PKG_CONFIG="false")
-    command = [*make, f"OUT={out}/", "CC=false", "LD=false",
+    options = [f"OUT={out}/", "CC=false", "LD=false",
                "HOST_EXTRACFLAGS=-DWHP_HOST_CONFIG_TEST=1"]
+
+    def command(mode, *extra):
+        if launcher:
+            return [str(root / "build.sh"), mode, *options, *extra]
+        return [*make, *options, *extra, mode]
     config = work / "test.config"
     relative = os.path.relpath(config, root)
-    subprocess.run([*command, f"KCONFIG_CONFIG={relative}", "olddefconfig"],
+    subprocess.run(command("olddefconfig", f"KCONFIG_CONFIG={relative}"),
                    cwd=root, env=env, check=True)
     assert config.is_file() and "CONFIG_" in config.read_text()
     env_config = work / "env.config"
-    subprocess.run([*command, "olddefconfig"], cwd=root,
+    subprocess.run(command("olddefconfig"), cwd=root,
                    env=dict(env, KCONFIG_CONFIG=os.path.relpath(env_config, root)),
                    check=True)
     assert env_config.read_bytes() == config.read_bytes()
@@ -48,18 +54,18 @@ with tempfile.TemporaryDirectory(prefix="seabios-config-") as directory:
     stamp = obj.parent / ".whp-host.mkstamp"
     assert dep.is_file() and "lkc.h" in dep.read_text()
     first = obj.stat().st_mtime_ns
-    subprocess.run([*command, f"KCONFIG_CONFIG={relative}", "olddefconfig"],
+    subprocess.run(command("olddefconfig", f"KCONFIG_CONFIG={relative}"),
                    cwd=root, env=env, check=True)
     assert obj.stat().st_mtime_ns == first, "unchanged host object rebuilt"
-    subprocess.run([*command, "HOST_EXTRACFLAGS=-DWHP_HOST_CONFIG_TEST=2",
-                    f"KCONFIG_CONFIG={relative}", "olddefconfig"],
+    subprocess.run(command("olddefconfig", "HOST_EXTRACFLAGS=-DWHP_HOST_CONFIG_TEST=2",
+                            f"KCONFIG_CONFIG={relative}"),
                    cwd=root, env=env, check=True)
     assert "WHP_HOST_CONFIG_TEST=2" in stamp.read_text()
     assert obj.stat().st_mtime_ns != first, "changed host flags not rebuilt"
     if native:
         master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
-        p = subprocess.Popen([*command, f"KCONFIG_CONFIG={relative}", "menuconfig"],
+        p = subprocess.Popen(command("menuconfig", f"KCONFIG_CONFIG={relative}"),
                              cwd=root, env=env, stdin=slave, stdout=slave, stderr=slave)
         os.close(slave)
         data = bytearray()

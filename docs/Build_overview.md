@@ -9,6 +9,23 @@ First, [obtain the code](Download.md). SeaBIOS can be compiled for
 several different build targets. It is also possible to configure
 additional compile time options - run **make menuconfig** to do this.
 
+The standalone launcher is also available from the SeaBIOS checkout:
+
+```sh
+./build.sh menuconfig                        # host UI only
+./build.sh build                             # build current configuration
+./build.sh configure-build -j2               # configure, then build
+./build.sh olddefconfig                       # noninteractive configuration
+./build.sh help
+```
+
+It uses GNU Make and keeps host tools separate from firmware tools.
+On macOS or a non-x86 host, install or build an x86 ELF cross-toolchain
+separately and put it on PATH, or specify its prefix, for example
+`./build.sh build CROSS_PREFIX=i686-elf-`. Explicit tool selections are
+respected, and the Makefile still checks the actual firmware ABI.
+The launcher never installs packages or downloads prebuilt ROMs.
+
 The configuration menu is a native host program, not x86 firmware.
 On macOS it can use the active Apple SDK curses library even when no
 Homebrew ncurses or pkg-config entry exists. Curses packages are

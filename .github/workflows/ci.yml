@@ -21,7 +21,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Check matching curses selection with SDK fallback
-        run: python3 scripts/test-menuconfig-curses.py
+        run: |
+          python3 scripts/test-menuconfig-curses.py
+          python3 scripts/test-build-launcher.py
       - name: Build native menuconfig without Homebrew curses or firmware compiler
         run: |
           make CC=false HOSTCC=clang PKG_CONFIG=false OUT=out-menu/ KCONFIG_CONFIG="$PWD/.config-menu" olddefconfig
@@ -29,7 +31,7 @@ jobs:
           file out-menu/scripts/kconfig/mconf
           python3 scripts/test-menuconfig-terminal.py out-menu/scripts/kconfig/mconf .config-menu
           HOSTCC=clang python3 scripts/test-menuconfig-render.py out-menu/scripts/kconfig/.whp-curses.mk
-          HOSTCC=clang python3 scripts/test-menuconfig-entry.py --interactive
+          HOSTCC=clang python3 scripts/test-menuconfig-entry.py --interactive --launcher
 
   menuconfig-darwin-wide:
     name: macOS Homebrew wide ncurses rendering
@@ -53,7 +55,7 @@ jobs:
           grep -E '/(opt|Cellar)/ncurses/.+libncursesw' out-wide/linked-libraries.txt
           python3 scripts/test-menuconfig-terminal.py out-wide/scripts/kconfig/mconf .config-wide
           python3 scripts/test-menuconfig-render.py out-wide/scripts/kconfig/.whp-curses.mk
-          python3 scripts/test-menuconfig-entry.py --interactive
+          python3 scripts/test-menuconfig-entry.py --interactive --launcher
 
   darwin-legacy:
     runs-on: ubuntu-24.04
@@ -74,7 +76,7 @@ jobs:
           make olddefconfig
           sed -i 's/^CONFIG_ROM_SIZE=.*/CONFIG_ROM_SIZE=256/' .config
           make olddefconfig
-          make -j2
+          ./build.sh build -j2
           python3 scripts/test-darwin-eltorito.py --bios out/bios.bin
 
   build:
@@ -98,7 +100,9 @@ jobs:
             qemu-system-x86
 
       - name: Check paired host curses selection
-        run: python3 scripts/test-menuconfig-curses.py
+        run: |
+          python3 scripts/test-menuconfig-curses.py
+          python3 scripts/test-build-launcher.py
 
       - name: Build native menuconfig without a firmware compiler
         run: |
@@ -106,7 +110,7 @@ jobs:
           make CC=false HOSTCC=cc KCONFIG_CONFIG="$PWD/.config-menu" menuconfig-build
           python3 scripts/test-menuconfig-terminal.py out/scripts/kconfig/mconf .config-menu
           HOSTCC=cc python3 scripts/test-menuconfig-render.py out/scripts/kconfig/.whp-curses.mk
-          HOSTCC=cc python3 scripts/test-menuconfig-entry.py --interactive
+          HOSTCC=cc python3 scripts/test-menuconfig-entry.py --interactive --launcher
 
       - name: Verify Kconfig defaults and round trip
         run: |
