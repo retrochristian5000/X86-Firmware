@@ -80,3 +80,21 @@ References:
   https://www.intel.com/content/dam/www/public/us/en/documents/technical-specifications/serial-ata-ahci-spec-rev1-3-1.pdf
 - Linux libahci enable-bit retry control:
   https://github.com/torvalds/linux/blob/master/drivers/ata/libahci.c
+
+### Storage ownership after GRUB/UEFI
+
+AHCI 1.2 and later may advertise CAP2.BOH. The SeaBIOS payload requests
+BOHC.OOS before resetting the HBA, preserves the previous firmware's SMI
+enable during the request, and allows up to 25 ms for normal release or
+two seconds once BIOS busy is observed. If ownership remains asserted,
+the controller is skipped instead of forcibly resetting firmware-owned
+I/O. Older controllers and controllers without BOH retain the original
+reset path. The command engine is stopped and acknowledged before the
+FIS receive engine is stopped; DMA addresses are only installed after
+both acknowledge. Probe and registered drive share the same reserved
+buffers. On a failed stop their allocations are retained. Physical
+link negotiation has a bounded one-second window and uses the full DET
+field. See AHCI 1.3.1 sections 3.1.10, 3.1.11, 10.1.2 and 10.6.
+
+The simulated ownership and engine tests are not proof that any specific
+HP board advertises BOH, or that EFI has relinquished all other devices.

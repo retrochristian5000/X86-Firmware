@@ -104,6 +104,14 @@ int ahci_atapi_process_op(struct disk_op_s *op);
 #define HOST_IRQ_STAT             0x08 /* interrupt status */
 #define HOST_PORTS_IMPL           0x0c /* bitmap of implemented ports */
 #define HOST_VERSION              0x10 /* AHCI spec. version compliancy */
+#define HOST_CAP2                 0x24 /* extended capabilities (1.2+) */
+#define HOST_BOHC                 0x28 /* BIOS/OS handoff control/status */
+#define HOST_CAP2_BOH             (1u << 0)
+#define HOST_BOHC_BOS             (1u << 0) /* BIOS owns HBA */
+#define HOST_BOHC_OOS             (1u << 1) /* OS requests ownership */
+#define HOST_BOHC_SOOE            (1u << 2) /* ownership change SMI enable */
+#define HOST_BOHC_OOC             (1u << 3) /* ownership change, W1C */
+#define HOST_BOHC_BB              (1u << 4) /* BIOS busy */
 
 /* HOST_CTL bits */
 #define HOST_CTL_RESET            (1 << 0)  /* reset controller; self-clear */
@@ -116,7 +124,7 @@ int ahci_atapi_process_op(struct disk_op_s *op);
 #define HOST_CAP_CLO              (1 << 24) /* Command List Override support */
 #define HOST_CAP_SSS              (1 << 27) /* Staggered Spin-up */
 #define HOST_CAP_NCQ              (1 << 30) /* Native Command Queueing */
-#define HOST_CAP_64               (1 << 31) /* PCI DAC (64-bit DMA) support */
+#define HOST_CAP_64               (1u << 31) /* PCI DAC (64-bit DMA) support */
 
 /* registers for each SATA port */
 #define PORT_LST_ADDR             0x00 /* command list DMA addr */

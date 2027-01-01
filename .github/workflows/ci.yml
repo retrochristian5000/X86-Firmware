@@ -537,6 +537,8 @@ jobs:
 
       - name: Verify AMD FCH-style AHCI enable and host reset ordering
         run: python3 scripts/test-ahci-host-init.py
+      - name: Verify AHCI port DMA engine stops before rebasing buffers
+        run: python3 scripts/test-ahci-port-handoff.py
       - name: Verify AHCI command waits end on dead or stuck controllers
         run: python3 scripts/test-ahci-timeouts.py
 

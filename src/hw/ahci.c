@@ -24,7 +24,9 @@
 #define AHCI_REQUEST_TIMEOUT 32000 // 32 seconds max for IDE ops
 #define AHCI_RESET_TIMEOUT     500 // 500 milliseconds (port engine stop)
 #define AHCI_HOST_RESET_TIMEOUT 1000 // AHCI 1.3.1 section 10.4.3
-#define AHCI_LINK_TIMEOUT       10 // 10 miliseconds
+#define AHCI_LINK_TIMEOUT     1000 // allow physical SATA link negotiation
+#define AHCI_HANDOFF_TIMEOUT    25 // AHCI 1.3.1 section 10.6.3
+#define AHCI_HANDOFF_BUSY     2000 // allow firmware to drain outstanding I/O
 
 // prepare sata command fis
 static void sata_prep_simple(struct sata_cmd_fis *fis, u8 command)
@@ -354,39 +356,66 @@ ahci_process_op(struct disk_op_s *op)
     }
 }
 
-static void
+// AHCI 10.1.2: stop the command engine before stopping FIS reception.
+// Never replace DMA addresses until both engines have acknowledged stop.
+static int
 ahci_port_reset(struct ahci_ctrl_s *ctrl, u32 pnr)
 {
-    u32 val;
+    u32 val = ahci_port_readl(ctrl, pnr, PORT_CMD);
+    if (val == 0xffffffff)
+        return -1;
 
-    /* disable FIS + CMD */
+    ahci_port_writel(ctrl, pnr, PORT_IRQ_MASK, 0);
+    if (val & PORT_CMD_START)
+        ahci_port_writel(ctrl, pnr, PORT_CMD, val & ~PORT_CMD_START);
     u32 end = timer_calc(AHCI_RESET_TIMEOUT);
     for (;;) {
         val = ahci_port_readl(ctrl, pnr, PORT_CMD);
-        if (!(val & (PORT_CMD_FIS_RX | PORT_CMD_START |
-                     PORT_CMD_FIS_ON | PORT_CMD_LIST_ON)))
+        if (val == 0xffffffff)
+            return -1;
+        if (!(val & (PORT_CMD_START | PORT_CMD_LIST_ON)))
             break;
-        val &= ~(PORT_CMD_FIS_RX | PORT_CMD_START);
-        ahci_port_writel(ctrl, pnr, PORT_CMD, val);
         if (timer_check(end)) {
             warn_timeout();
-            break;
+            return -1;
         }
         yield();
     }
 
-    /* disable + clear IRQs */
-    ahci_port_writel(ctrl, pnr, PORT_IRQ_MASK, 0);
+    if (val & PORT_CMD_FIS_RX)
+        ahci_port_writel(ctrl, pnr, PORT_CMD, val & ~PORT_CMD_FIS_RX);
+    end = timer_calc(AHCI_RESET_TIMEOUT);
+    for (;;) {
+        val = ahci_port_readl(ctrl, pnr, PORT_CMD);
+        if (val == 0xffffffff)
+            return -1;
+        if (!(val & (PORT_CMD_START | PORT_CMD_LIST_ON |
+                     PORT_CMD_FIS_RX | PORT_CMD_FIS_ON)))
+            break;
+        if (timer_check(end)) {
+            warn_timeout();
+            return -1;
+        }
+        yield();
+    }
+
     val = ahci_port_readl(ctrl, pnr, PORT_IRQ_STAT);
+    if (val == 0xffffffff)
+        return -1;
     if (val)
         ahci_port_writel(ctrl, pnr, PORT_IRQ_STAT, val);
+    return 0;
 }
 
 static struct ahci_port_s*
 ahci_port_alloc(struct ahci_ctrl_s *ctrl, u32 pnr)
 {
-    struct ahci_port_s *port = malloc_tmp(sizeof(*port));
+    if (ahci_port_reset(ctrl, pnr))
+        return NULL;
 
+    // Allocate the final DMA buffers before probing.  Do not relocate
+    // live command and FIS areas between detection and registration.
+    struct ahci_port_s *port = malloc_fseg(sizeof(*port));
     if (!port) {
         warn_noalloc();
         return NULL;
@@ -394,11 +423,15 @@ ahci_port_alloc(struct ahci_ctrl_s *ctrl, u32 pnr)
     memset(port, 0, sizeof(*port));
     port->pnr = pnr;
     port->ctrl = ctrl;
-    port->list = memalign_tmp(1024, 1024);
-    port->fis = memalign_tmp(256, 256);
-    port->cmd = memalign_tmp(256, 256);
-    if (port->list == NULL || port->fis == NULL || port->cmd == NULL) {
+    port->list = memalign_high(1024, 1024);
+    port->fis = memalign_high(256, 256);
+    port->cmd = memalign_high(256, 256);
+    if (!port->list || !port->fis || !port->cmd) {
         warn_noalloc();
+        free(port->list);
+        free(port->fis);
+        free(port->cmd);
+        free(port);
         return NULL;
     }
     memset(port->list, 0, 1024);
@@ -417,53 +450,37 @@ ahci_port_alloc(struct ahci_ctrl_s *ctrl, u32 pnr)
 
 static void ahci_port_release(struct ahci_port_s *port)
 {
-    ahci_port_reset(port->ctrl, port->pnr);
+    if (ahci_port_reset(port->ctrl, port->pnr)) {
+        // DMA may still target these addresses. Keep the reserved
+        // buffers rather than hand them back to the allocator.
+        dprintf(1, "AHCI/%d: engine stop failed; retaining DMA buffers\n",
+                port->pnr);
+        return;
+    }
     free(port->list);
     free(port->fis);
     free(port->cmd);
     free(port);
 }
 
-static struct ahci_port_s* ahci_port_realloc(struct ahci_port_s *port)
+static int
+ahci_wait_link(struct ahci_ctrl_s *ctrl, u32 pnr)
 {
-    struct ahci_port_s *tmp;
-    u32 cmd;
-
-    tmp = malloc_fseg(sizeof(*port));
-    if (!tmp) {
-        warn_noalloc();
-        ahci_port_release(port);
-        return NULL;
+    u32 end = timer_calc(AHCI_LINK_TIMEOUT);
+    for (;;) {
+        u32 stat = ahci_port_readl(ctrl, pnr, PORT_SCR_STAT);
+        if (stat == 0xffffffff)
+            return -1;
+        if ((stat & 0x0f) == 0x03) {
+            dprintf(2, "AHCI/%d: link up\n", pnr);
+            return 0;
+        }
+        if (timer_check(end)) {
+            dprintf(2, "AHCI/%d: link down\n", pnr);
+            return -1;
+        }
+        yield();
     }
-    *tmp = *port;
-    free(port);
-    port = tmp;
-
-    ahci_port_reset(port->ctrl, port->pnr);
-
-    free(port->list);
-    free(port->fis);
-    free(port->cmd);
-    port->list = memalign_high(1024, 1024);
-    port->fis = memalign_high(256, 256);
-    port->cmd = memalign_high(256, 256);
-    if (!port->list || !port->fis || !port->cmd) {
-        warn_noalloc();
-        free(port->list);
-        free(port->fis);
-        free(port->cmd);
-        free(port);
-        return NULL;
-    }
-
-    ahci_port_writel(port->ctrl, port->pnr, PORT_LST_ADDR, (u32)port->list);
-    ahci_port_writel(port->ctrl, port->pnr, PORT_FIS_ADDR, (u32)port->fis);
-
-    cmd = ahci_port_readl(port->ctrl, port->pnr, PORT_CMD);
-    cmd |= (PORT_CMD_FIS_RX|PORT_CMD_START);
-    ahci_port_writel(port->ctrl, port->pnr, PORT_CMD, cmd);
-
-    return port;
 }
 
 #define MAXMODEL 40
@@ -475,7 +492,7 @@ static int ahci_port_setup(struct ahci_port_s *port)
     u32 pnr = port->pnr;
     char model[MAXMODEL+1];
     u16 buffer[256];
-    u32 cmd, stat, err, tf;
+    u32 cmd, err, tf;
     int rc;
 
     /* enable FIS recv */
@@ -487,19 +504,8 @@ static int ahci_port_setup(struct ahci_port_s *port)
     cmd &= ~PORT_CMD_ICC_MASK;
     cmd |= PORT_CMD_SPIN_UP | PORT_CMD_POWER_ON | PORT_CMD_ICC_ACTIVE;
     ahci_port_writel(ctrl, pnr, PORT_CMD, cmd);
-    u32 end = timer_calc(AHCI_LINK_TIMEOUT);
-    for (;;) {
-        stat = ahci_port_readl(ctrl, pnr, PORT_SCR_STAT);
-        if ((stat & 0x07) == 0x03) {
-            dprintf(2, "AHCI/%d: link up\n", port->pnr);
-            break;
-        }
-        if (timer_check(end)) {
-            dprintf(2, "AHCI/%d: link down\n", port->pnr);
-            return -1;
-        }
-        yield();
-    }
+    if (ahci_wait_link(ctrl, pnr))
+        return -1;
 
     /* clear error status */
     err = ahci_port_readl(ctrl, pnr, PORT_SCR_ERR);
@@ -507,7 +513,7 @@ static int ahci_port_setup(struct ahci_port_s *port)
         ahci_port_writel(ctrl, pnr, PORT_SCR_ERR, err);
 
     /* wait for device becoming ready */
-    end = timer_calc(AHCI_REQUEST_TIMEOUT);
+    u32 end = timer_calc(AHCI_REQUEST_TIMEOUT);
     for (;;) {
         tf = ahci_port_readl(ctrl, pnr, PORT_TFDATA);
         if (!(tf & (ATA_CB_STAT_BSY |
@@ -653,14 +659,10 @@ ahci_port_detect(void *data)
     int rc;
 
     dprintf(2, "AHCI/%d: probing\n", port->pnr);
-    ahci_port_reset(port->ctrl, port->pnr);
     rc = ahci_port_setup(port);
     if (rc < 0)
         ahci_port_release(port);
     else {
-        port = ahci_port_realloc(port);
-        if (port == NULL)
-            return;
         dprintf(1, "AHCI/%d: registering: \"%s\"\n", port->pnr, port->desc);
         if (!port->atapi) {
             // Register with bcv system.
@@ -694,19 +696,21 @@ ahci_wait_host_reset(struct ahci_ctrl_s *ctrl)
 // Some real controllers require repeated AE writes before the bit sticks.
 // SeaBIOS polls completions, so do not inherit the previous driver's IE.
 static int
-ahci_enable_host(struct ahci_ctrl_s *ctrl)
+ahci_enable_host(struct ahci_ctrl_s *ctrl, int disable_irq)
 {
+    u32 mask = HOST_CTL_AHCI_EN | (disable_irq ? HOST_CTL_IRQ_EN : 0);
     for (int attempt = 0; attempt < 5; attempt++) {
         u32 val = ahci_ctrl_readl(ctrl, HOST_CTL);
         if (val == 0xffffffff || (val & HOST_CTL_RESET))
             return -1;
-        if ((val & (HOST_CTL_AHCI_EN | HOST_CTL_IRQ_EN)) == HOST_CTL_AHCI_EN)
+        if ((val & mask) == HOST_CTL_AHCI_EN)
             return 0;
-        ahci_ctrl_writel(ctrl, HOST_CTL, HOST_CTL_AHCI_EN);
+        ahci_ctrl_writel(ctrl, HOST_CTL, HOST_CTL_AHCI_EN |
+                         (disable_irq ? 0 : val & HOST_CTL_IRQ_EN));
         val = ahci_ctrl_readl(ctrl, HOST_CTL); // flush and verify
         if (val == 0xffffffff || (val & HOST_CTL_RESET))
             return -1;
-        if ((val & (HOST_CTL_AHCI_EN | HOST_CTL_IRQ_EN)) == HOST_CTL_AHCI_EN)
+        if ((val & mask) == HOST_CTL_AHCI_EN)
             return 0;
         if (attempt != 4)
             mdelay(10);
@@ -714,15 +718,68 @@ ahci_enable_host(struct ahci_ctrl_s *ctrl)
     return -1;
 }
 
+// A Multiboot payload may inherit an HBA still owned by EFI/CSM SMI
+// handlers. AHCI 1.2+ exposes the optional ownership protocol.
+static int
+ahci_bios_handoff(struct ahci_ctrl_s *ctrl)
+{
+    u32 version = ahci_ctrl_readl(ctrl, HOST_VERSION);
+    if (version == 0xffffffff)
+        return -1;
+    if (version < 0x00010200)
+        return 0;
+    u32 caps = ahci_ctrl_readl(ctrl, HOST_CAP2);
+    if (caps == 0xffffffff)
+        return -1;
+    if (!(caps & HOST_CAP2_BOH))
+        return 0;
+
+    u32 val = ahci_ctrl_readl(ctrl, HOST_BOHC);
+    if (val == 0xffffffff)
+        return -1;
+    // OOC is W1C. Preserve the previous owner's SMI enable until release.
+    ahci_ctrl_writel(ctrl, HOST_BOHC,
+                     (val & ~HOST_BOHC_OOC) | HOST_BOHC_OOS);
+    u32 end = timer_calc(AHCI_HANDOFF_TIMEOUT);
+    int busy = 0;
+    for (;;) {
+        val = ahci_ctrl_readl(ctrl, HOST_BOHC);
+        if (val == 0xffffffff || !(val & HOST_BOHC_OOS))
+            return -1;
+        if (!(val & (HOST_BOHC_BOS | HOST_BOHC_BB)))
+            break;
+        if (!busy && (val & HOST_BOHC_BB)) {
+            end = timer_calc(AHCI_HANDOFF_BUSY);
+            busy = 1;
+        }
+        if (timer_check(end)) {
+            // Do not forcibly reset a controller still owned by firmware.
+            warn_timeout();
+            return -1;
+        }
+        yield();
+    }
+    // Disable the old ownership-change SMI and acknowledge its status.
+    ahci_ctrl_writel(ctrl, HOST_BOHC,
+                     (val & ~HOST_BOHC_SOOE) | HOST_BOHC_OOC);
+    val = ahci_ctrl_readl(ctrl, HOST_BOHC);
+    if (val == 0xffffffff ||
+        (val & (HOST_BOHC_BOS | HOST_BOHC_BB | HOST_BOHC_SOOE |
+                HOST_BOHC_OOS)) != HOST_BOHC_OOS)
+        return -1;
+    return 0;
+}
+
 static int
 ahci_host_reset(struct ahci_ctrl_s *ctrl)
 {
     // AHCI 10.1.2: AE must be set before HR, and reset may clear AE
     // on dual-mode controllers such as those used on AMD FCH platforms.
-    if (ahci_wait_host_reset(ctrl) || ahci_enable_host(ctrl))
+    if (ahci_wait_host_reset(ctrl) || ahci_enable_host(ctrl, 0)
+        || ahci_bios_handoff(ctrl) || ahci_enable_host(ctrl, 1))
         return -1;
     ahci_ctrl_writel(ctrl, HOST_CTL, HOST_CTL_AHCI_EN | HOST_CTL_RESET);
-    if (ahci_wait_host_reset(ctrl) || ahci_enable_host(ctrl))
+    if (ahci_wait_host_reset(ctrl) || ahci_enable_host(ctrl, 1))
         return -1;
     return 0;
 }
@@ -754,7 +811,7 @@ ahci_controller_setup(struct pci_device *pci)
             , pci, ctrl->iobase, ctrl->irq);
 
     if (ahci_host_reset(ctrl)) {
-        dprintf(1, "AHCI: controller reset/enable failed\n");
+        dprintf(1, "AHCI: controller ownership/reset/enable failed\n");
         free(ctrl);
         return;
     }
