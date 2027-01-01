@@ -51,6 +51,7 @@ jobs:
       SEABIOS_AUTO_PULL: '0'
       GRUB_JOBS: '2'
       GRUB_LLVM_BIN: /usr/bin
+      GRUB_TARGET_TOOLCHAIN: llvm
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Install host and target build tools
@@ -79,7 +80,7 @@ jobs:
           xorriso -indev out-grub-ci/whp-seabios-hybrid.iso -report_el_torito plain -report_system_area plain
       - name: Verify both pinned EFI tools are reused
         run: |
-          ./build.sh grub-tools out-grub-ci/grub-tools | tee grub-reuse.log
+          GRUB_TARGET_TOOLCHAIN=llvm ./build.sh grub-tools out-grub-ci/grub-tools | tee grub-reuse.log
           grep -Fq 'using validated i386-efi' grub-reuse.log
           grep -Fq 'using validated x86_64-efi' grub-reuse.log
 
@@ -146,7 +147,7 @@ jobs:
           fi
       - name: Compile and validate both x86 EFI toolchains
         run: |
-          MAKE="$(brew --prefix make)/bin/gmake" ./build.sh grub-tools out/grub-arm64e
+          MAKE="$(brew --prefix make)/bin/gmake" GRUB_TARGET_TOOLCHAIN=llvm ./build.sh grub-tools out/grub-arm64e
           source out/grub-arm64e/tools.env
           test "$GRUB_SOURCE_REVISION" = "$(git rev-parse HEAD:toolchains/grub)"
           test "$(lipo -archs "$GRUB_I386_MKIMAGE")" = "$GRUB_HOST_ARCH"

@@ -2,6 +2,8 @@ name: Pinned GNU x86 firmware cross-compilers
 on:
   push:
     paths:
+      - 'toolchains/llvm-project'
+      - 'scripts/build-host-llvm.bash'
       - 'toolchains/gcc'
       - 'toolchains/binutils-gdb'
       - 'toolchains/grub'
@@ -9,6 +11,7 @@ on:
       - 'build.sh'
       - 'scripts/build-cross-gcc.bash'
       - 'scripts/test-cross-gcc.bash'
+      - 'scripts/test-host-llvm.bash'
       - 'scripts/test-grub-source-build.bash'
       - 'scripts/build-grub-efi.bash'
       - '.github/workflows/cross-gcc.yml'
@@ -21,47 +24,53 @@ jobs:
         include:
           - os: ubuntu-24.04
             target: dual
-          - os: macos-15
+          - os: macos-26
             target: i686-elf
+            arch: arm64e
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 180
+    timeout-minutes: 360
     env:
       SEABIOS_AUTO_PULL: '0'
       CROSS_GCC_JOBS: '2'
+      GRUB_HOST_ARCH: ${{ matrix.arch }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Install host prerequisites (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y build-essential libgmp-dev libmpfr-dev libmpc-dev flex bison texinfo autoconf automake autopoint gettext gawk help2man pkg-config xz-utils liblzma-dev xorriso mtools
+        run: sudo apt-get update && sudo apt-get install -y build-essential cmake ninja-build libgmp-dev libmpfr-dev libmpc-dev flex bison texinfo autoconf automake autopoint gettext gawk help2man pkg-config xz-utils liblzma-dev xorriso mtools
       - name: Install host prerequisites (macOS)
         if: runner.os == 'macOS'
         run: |
-          brew install gmp mpfr libmpc flex bison texinfo make
+          brew install cmake ninja gmp mpfr libmpc flex bison texinfo make
           for tool in flex bison texinfo make; do
             echo "$(brew --prefix "$tool")/bin" >> "$GITHUB_PATH"
           done
       - name: Verify launcher, pin and ELF-link fixtures
         if: runner.os == 'Linux'
         run: |
+          bash scripts/test-host-llvm.bash
           bash scripts/test-cross-gcc.bash
           bash scripts/test-grub-source-build.bash
       - name: Build and validate committed cross compiler
         shell: bash
         run: |
           if [ "${{ matrix.target }}" = dual ]; then
-            export GRUB_TARGET_TOOLCHAIN=gnu
-            ./build.sh grub-tools "$RUNNER_TEMP/grub-tools"
-            prefix=$(./build.sh cross-gcc "$RUNNER_TEMP/grub-tools/cross-gcc" i686-elf)
-            ./build.sh grub-payload CROSS_PREFIX="$prefix" OUT="$RUNNER_TEMP/payload/"
-            ./build.sh grub-iso "$RUNNER_TEMP/grub-tools/tools.env" "$RUNNER_TEMP/payload/bios.bin.elf" "$RUNNER_TEMP/hybrid.iso"
-            test -s "$RUNNER_TEMP/hybrid.iso"
+            printf 'CONFIG_QEMU=y\nCONFIG_GRUB_HYBRID_ISO=y\n' > .config-split-ci
+            ./build.sh olddefconfig KCONFIG_CONFIG=.config-split-ci OUT="$RUNNER_TEMP/firmware/"
+            ./build.sh KCONFIG_CONFIG=.config-split-ci OUT="$RUNNER_TEMP/firmware/" -j2
+            test -s "$RUNNER_TEMP/firmware/whp-seabios-hybrid.iso"
+            grep -Fxq GRUB_TARGET_TOOLCHAIN=gnu "$RUNNER_TEMP/firmware/grub-tools/tools.env"
+            test -x "$(cat "$RUNNER_TEMP/firmware/grub-tools/host-cc.path")"
+            test -x "$(cat "$RUNNER_TEMP/firmware/grub-tools/firmware-cross-prefix.path")gcc"
             exit 0
           fi
+          host_bin=$(./build.sh host-llvm "$RUNNER_TEMP/host-llvm")
+          export CROSS_GCC_HOST_CC="$host_bin/clang" CROSS_GCC_HOST_CXX="$host_bin/clang++"
           prefix=$(./build.sh cross-gcc "$RUNNER_TEMP/cross-gcc" "${{ matrix.target }}")
           test -x "${prefix}gcc"
           "${prefix}gcc" -dumpmachine
           test "$prefix" = "$(./build.sh cross-gcc "$RUNNER_TEMP/cross-gcc" "${{ matrix.target }}")"
           if [ "${{ matrix.target }}" = i686-elf ]; then
-            ./build.sh grub-payload CROSS_PREFIX="$prefix" OUT="$RUNNER_TEMP/payload/"
+            ./build.sh grub-payload HOSTCC="$CROSS_GCC_HOST_CC" CROSS_PREFIX="$prefix" OUT="$RUNNER_TEMP/payload/"
             test -s "$RUNNER_TEMP/payload/bios.bin.elf"
           fi

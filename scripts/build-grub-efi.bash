@@ -71,16 +71,48 @@ command -v "$make_cmd" >/dev/null || die "GNU Make not found: $make_cmd"
 make_cmd="$(command -v "$make_cmd")"
 make_cmd="$(cd -- "$(dirname -- "$make_cmd")" && pwd -P)/$(basename -- "$make_cmd")"
 [[ "$("$make_cmd" --version)" == "GNU Make "* ]] || die "GNU Make is required"
-host_cc="${GRUB_HOST_CC:-cc}"
-command -v "$host_cc" >/dev/null || die "host compiler not found: $host_cc"
-host_cc="$(command -v "$host_cc")"
-host_cc="$(cd -- "$(dirname -- "$host_cc")" && pwd -P)/$(basename -- "$host_cc")"
-# The pinned fork owns the TARGET_* policy. Keep its LLVM toolchain
-# separate from host CFLAGS/SDK flags and from SeaBIOS's ELF cross tools.
-provider="${GRUB_TARGET_TOOLCHAIN:-llvm}"
+# Native host C/C++ and firmware target compilers are separate roles.
+provider="${GRUB_TARGET_TOOLCHAIN:-gnu}"
 case "$provider" in llvm|gnu) ;; *) die "GRUB_TARGET_TOOLCHAIN must be llvm or gnu";; esac
+host_flags="${GRUB_HOST_CFLAGS-}"
+host_ldflags="${GRUB_HOST_LDFLAGS-}"
+host_arch="${GRUB_HOST_ARCH-}"
+if [[ -n "${GRUB_HOST_CC:-}" ]]; then
+    host_cc="$GRUB_HOST_CC"
+    host_cxx="${GRUB_HOST_CXX:-c++}"
+elif [[ -n "${GRUB_HOST_LLVM_BIN:-}" || "$provider" == gnu ]]; then
+    host_bin="${GRUB_HOST_LLVM_BIN:-}"
+    if [[ -z "$host_bin" ]]; then
+        host_bin="$(bash "$root/scripts/build-host-llvm.bash" "$out/host-llvm")"
+    fi
+    host_bin="$(cd -- "$host_bin" && pwd -P)"
+    host_cc="$host_bin/clang"
+    host_cxx="$host_bin/clang++"
+    [[ -x "$host_cc" && -x "$host_cxx" ]] || die "selected native LLVM is incomplete"
+    "$host_cc" --version | grep -qi clang || die "selected host compiler is not Clang"
+    if [[ "$(uname -s)" == Darwin ]]; then
+        actual_arch="$(lipo -archs "$host_cc")"
+        [[ -n "$host_arch" ]] || host_arch="$actual_arch"
+        case "$host_arch" in arm64|arm64e|x86_64) ;; *) die "host LLVM must have a single native slice";; esac
+        [[ "$actual_arch" == "$host_arch" ]] || die "host LLVM ABI does not match $host_arch"
+        host_flags="${host_flags:+$host_flags }-arch $host_arch"
+        host_ldflags="${host_ldflags:+$host_ldflags }-arch $host_arch"
+    fi
+else
+    host_cc=cc
+    host_cxx=c++
+fi
+host_cc="$(command -v "$host_cc")" || die "host C compiler not found"
+host_cxx="$(command -v "$host_cxx")" || die "host C++ compiler not found"
+host_cc="$(cd -- "$(dirname -- "$host_cc")" && pwd -P)/$(basename -- "$host_cc")"
+host_cxx="$(cd -- "$(dirname -- "$host_cxx")" && pwd -P)/$(basename -- "$host_cxx")"
 tool_names=()
 if [[ "$provider" == gnu ]]; then
+    export CROSS_GCC_HOST_CC="${CROSS_GCC_HOST_CC:-$host_cc}"
+    export CROSS_GCC_HOST_CXX="${CROSS_GCC_HOST_CXX:-$host_cxx}"
+    export CROSS_GCC_HOST_CFLAGS="${CROSS_GCC_HOST_CFLAGS:--O2 $host_flags}"
+    export CROSS_GCC_HOST_CXXFLAGS="${CROSS_GCC_HOST_CXXFLAGS:--O2 $host_flags}"
+    export CROSS_GCC_HOST_LDFLAGS="${CROSS_GCC_HOST_LDFLAGS:-$host_ldflags}"
     gcc32="$(MAKE="$make_cmd" bash "$root/scripts/build-cross-gcc.bash" "$out/cross-gcc" i686-elf)"
     gcc64="$(MAKE="$make_cmd" bash "$root/scripts/build-cross-gcc.bash" "$out/cross-gcc" x86_64-elf)"
     PATH="$(dirname "$gcc32"):$(dirname "$gcc64"):$PATH"
@@ -110,8 +142,8 @@ for tool in "${tool_names[@]}" python3; do
 done
 # Resolve and fingerprint the real programs, not an old PATH-only cache.
 identity="$(
-    printf 'schema=2\nrevision=%s\nprovider=%s\nSDKROOT=%s\nMACOSX_DEPLOYMENT_TARGET=%s\n' "$revision" "$provider" "${SDKROOT-}" "${MACOSX_DEPLOYMENT_TARGET-}"
-    for tool in "$host_cc" "$make_cmd" "${tool_names[@]}"; do
+    printf 'schema=3\nrevision=%s\nprovider=%s\nhost_arch=%s\nhost_flags=%s\nhost_ldflags=%s\nSDKROOT=%s\nMACOSX_DEPLOYMENT_TARGET=%s\n' "$revision" "$provider" "$host_arch" "$host_flags" "$host_ldflags" "${SDKROOT-}" "${MACOSX_DEPLOYMENT_TARGET-}"
+    for tool in "$host_cc" "$host_cxx" "$make_cmd" "${tool_names[@]}"; do
         executable="$(command -v "$tool")"
         printf '%s\n' "$executable"
         "$executable" --version || die "cannot identify $executable"
@@ -176,9 +208,9 @@ build_platform() {
         cd "$build"
         unset TARGET_CC TARGET_CFLAGS TARGET_CPPFLAGS TARGET_CCASFLAGS TARGET_LDFLAGS
         unset TARGET_OBJCOPY TARGET_STRIP TARGET_NM TARGET_RANLIB
-        export CC="$host_cc" BUILD_CC="$host_cc" HOST_CC="$host_cc"
-        export CFLAGS= CPPFLAGS= LDFLAGS= BUILD_CFLAGS= BUILD_CPPFLAGS= BUILD_LDFLAGS=
-        export HOST_CFLAGS= HOST_CPPFLAGS= HOST_LDFLAGS=
+        export CC="$host_cc" CXX="$host_cxx" BUILD_CC="$host_cc" HOST_CC="$host_cc"
+        export CFLAGS="$host_flags" CPPFLAGS= LDFLAGS="$host_ldflags" BUILD_CFLAGS="$host_flags" BUILD_CPPFLAGS= BUILD_LDFLAGS="$host_ldflags"
+        export HOST_CFLAGS="$host_flags" HOST_CPPFLAGS= HOST_LDFLAGS="$host_ldflags"
         if [[ "$provider" == gnu ]]; then
             local cross
             if [[ "$platform" == i386-efi ]]; then cross=i686-elf-; triple=i686-elf
@@ -222,5 +254,11 @@ build_platform x86_64-efi x86_64-none-elf
     printf 'GRUB_SOURCE_REVISION=%q\n' "$revision"
     printf 'GRUB_TARGET_TOOLCHAIN=%q\n' "$provider"
 } > "$work/tools.env"
+printf '%s\n' "$host_cc" > "$work/host-cc.path"
+mv -- "$work/host-cc.path" "$out/host-cc.path"
+if [[ "$provider" == gnu ]]; then
+    printf '%s\n' "$gcc32" > "$work/firmware-cross-prefix.path"
+    mv -- "$work/firmware-cross-prefix.path" "$out/firmware-cross-prefix.path"
+fi
 mv -- "$work/tools.env" "$out/tools.env"
 printf 'GRUB EFI: %s\n' "$out/tools.env"

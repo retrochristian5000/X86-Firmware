@@ -297,15 +297,14 @@ git submodule update --init toolchains/grub
 This checks out the exact firmware-pinned revision, not the moving branch tip.
 A normal SeaBIOS ROM or menuconfig build does not require this checkout.
 The standalone source bootstrap builds both IA32 and x86-64 EFI from
-this exact revision using the fork's own LLVM configure frontend. Use
+this exact revision using the fork's toolchain frontend; the default is native WHP LLVM/Clang for utilities and freestanding GNU cross GCC for EFI modules. Use
 `./build.sh grub-tools out/grub-tools` for the tool build alone. No QEMU
-checkout or Homebrew package installation is performed. The host needs
-GNU Make, LLVM Clang/LLD/object tools, Git, Python and the GRUB bootstrap
+checkout or Homebrew package installation is performed. The host needs GNU Make, a seed compiler, CMake, Ninja, Git, Python, GMP, MPFR, MPC, and the GRUB bootstrap
 prerequisites (Autoconf, Automake, gettext/autopoint, flex, bison, etc.).
 GRUB's own bootstrap imports the compatible 2022 Gnulib revision
 `9f48fb9` from the WHP gnulib fork, not Savannah. The current WHP
 gnulib tip is thousands of commits newer; advancing the import requires
-revalidating GRUB's existing Gnulib patches, separately from the provider swap. On macOS, set
+revalidating GRUB's existing Gnulib patches, separately from the provider swap. For the explicit LLVM-target lane on macOS, set
 `GRUB_LLVM_BIN` to your WHP LLVM or Homebrew LLVM bin directory if needed;
 `GRUB_HOST_CC` chooses the host compiler separately. `GRUB_JOBS` controls
 GRUB's parallel build (default 2). The two validated EFI tools are cached
@@ -390,9 +389,35 @@ GRUB_TARGET_TOOLCHAIN=gnu ./build.sh grub-tools out/grub-tools
 ```
 
 The GNU GRUB route builds separate i686-elf and x86_64-elf toolchains
-and retains the native host compiler for GRUB utilities. The existing LLVM
-route remains the default; it neither fetches nor builds GCC. Each GNU
+and retains the native host compiler for GRUB utilities. The GNU route is now the default for source GRUB builds. Explicit
+`GRUB_TARGET_TOOLCHAIN=llvm` retains the previous LLVM-target comparison lane and neither fetches nor builds GCC. Each GNU
 source build validates the machine/class and type of actual ELF relocatable
 and executable links before publishing its prefix. No silent compiler
 fallback occurs. `CROSS_GCC_SOURCE_AUTO_INIT=0` requires initialized
 exact checkouts. A mismatched or locally modified checkout is rejected.
+
+### Native LLVM host and GNU firmware handoff (default)
+
+The hybrid ISO menu builds the pinned native WHP LLVM Clang first, then
+uses that C/C++ compiler for building the host-side GNU cross tools and
+the GRUB utilities. The pinned GCC and Binutils produce both i686-elf
+and x86_64-elf EFI intermediates; the i686 prefix is also passed to the
+SeaBIOS payload build, independently of the native HOSTCC selection.
+This happens before any PATH-based x86 compiler discovery, so an ARM64e
+host does not need an installed x86 cross compiler to enter the build.
+Normal ROM and menuconfig builds remain lazy and do not build LLVM.
+
+```sh
+GRUB_HOST_ARCH=arm64e ./build.sh  # with hybrid ISO selected on Apple Silicon
+./build.sh host-llvm out/host-llvm
+```
+
+Set `GRUB_HOST_LLVM_BIN` to the bin directory of an existing WHP LLVM
+host build (e.g. QEMU's native LLVM install) to reuse it rather than
+rebuild it. Explicit `GRUB_HOST_CC`/`GRUB_HOST_CXX` allow a seed/control
+compiler. `GRUB_TARGET_TOOLCHAIN=llvm` retains the explicit former
+target lane. `HOST_LLVM_SEED_CC`/`HOST_LLVM_SEED_CXX` name the initial
+native seed, and `HOST_LLVM_JOBS` bounds source compilation. The host
+build validates native C and C++ execution and, on macOS, the exact
+Mach-O subtype/architecture of both the compiler and its default
+outputs. No ARM64e-to-ARM64 fallback is performed.

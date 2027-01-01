@@ -22,3 +22,10 @@
 	url = https://github.com/retrochristian5000/binutils-gdb.git
 	branch = master
 	shallow = true
+
+# Optional native host compiler for the GNU firmware handoff.
+[submodule "toolchains/llvm-project"]
+	path = toolchains/llvm-project
+	url = https://github.com/retrochristian5000/LLVM.git
+	branch = main
+	shallow = true

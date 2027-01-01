@@ -10,13 +10,14 @@ die() {
 
 usage() {
     cat <<'USAGE'
-Usage: ./build.sh [build|menuconfig|menuconfig-diagnose|configure-build|olddefconfig|grub-payload|grub-tools|cross-gcc|grub-iso|update|help] [make options or VAR=value ...]
+Usage: ./build.sh [build|menuconfig|menuconfig-diagnose|configure-build|olddefconfig|grub-payload|grub-tools|host-llvm|cross-gcc|grub-iso|update|help] [make options or VAR=value ...]
   build            Build the configured x86 firmware (default).
   menuconfig       Open the native host configuration menu only.
   menuconfig-diagnose  Report terminal/curses capabilities without reading or saving configuration.
   configure-build  Open menuconfig, then build after it exits successfully.
   olddefconfig     Apply Kconfig defaults without a terminal.
   grub-payload     Build Multiboot ELF and framebuffer VGA ROM in out/grub-payload/.
+  host-llvm        Build native pinned LLVM/Clang into OUTPUT_DIRECTORY.
   cross-gcc        Build pinned freestanding C cross-GCC: OUTPUT_DIRECTORY TARGET.
   grub-tools       Build pinned IA32 and x86-64 GRUB EFI tools into OUTPUT_DIRECTORY.
   grub-iso         Assemble a dual-UEFI ISO from TOOL_CONFIG PAYLOAD OUTPUT_ISO.
@@ -49,7 +50,7 @@ USAGE
 
 mode=build
 case "${1-}" in
-    build|menuconfig|menuconfig-diagnose|configure-build|olddefconfig|grub-payload|grub-tools|cross-gcc|grub-iso|update) mode=$1; shift ;;
+    build|menuconfig|menuconfig-diagnose|configure-build|olddefconfig|grub-payload|grub-tools|host-llvm|cross-gcc|grub-iso|update) mode=$1; shift ;;
     help|-h|--help) usage; exit 0 ;;
     ''|-*|*=*) ;;
     *) die "unknown action '$1' (see ./build.sh help)" ;;
@@ -233,6 +234,13 @@ else
     test -n "$make_tool" || die "GNU Make is required; set MAKE to its executable"
 fi
 
+if [ "$mode" = host-llvm ]; then
+    [ "$#" -eq 1 ] || die "host-llvm needs OUTPUT_DIRECTORY"
+    command -v bash >/dev/null 2>&1 || die "Bash is required for native LLVM"
+    unset BASH_ENV ENV
+    exec bash "$root/scripts/build-host-llvm.bash" "$1"
+fi
+
 if [ "$mode" = cross-gcc ]; then
     [ "$#" -eq 2 ] || die "cross-gcc needs OUTPUT_DIRECTORY TARGET"
     command -v bash >/dev/null 2>&1 || die "Bash is required for cross-GCC"
@@ -260,6 +268,7 @@ else
 fi
 selected_config=${KCONFIG_CONFIG-.config}
 cc_set=${CC+x}
+hostcc_set=${HOSTCC+x}
 as_set=${AS+x}
 ld_set=${LD+x}
 objcopy_set=${OBJCOPY+x}
@@ -276,6 +285,7 @@ for arg do
                 die "grub-payload uses its own OUT/.config; set OUT instead"
             selected_config=${arg#*=} ;;
         CC=*) cc_set=x ;;
+        HOSTCC=*) hostcc_set=x ;;
         AS=*) as_set=x ;;
         LD=*) ld_set=x ;;
         OBJCOPY=*) objcopy_set=x ;;
@@ -324,28 +334,6 @@ complete_prefix() {
     esac
 }
 
-if [ "$cross_set" = x ]; then
-    # An explicit prefix, even empty, is authoritative; Makefile validates it.
-    set -- "$@" "CROSS_PREFIX=$cross"
-elif [ "$cc_set$as_set$ld_set$objcopy_set$objdump_set$nm_set$strip_set$cpp_set" = xxxxxxxx ]; then
-    # Complete caller-supplied toolchain. Preserve it unchanged.
-    :
-else
-    case "$(uname -s):$(uname -m)" in
-        Linux:i[3-6]86|Linux:x86_64|Linux:amd64) ;;
-        *)
-            for candidate in i386-elf- i686-elf- x86_64-elf- i686-linux-gnu- x86_64-linux-gnu-; do
-                if complete_prefix "$candidate"; then
-                    cross=$candidate
-                    break
-                fi
-            done
-            test -n "$cross" || die "no complete x86 ELF firmware toolchain found; set CROSS_PREFIX or all firmware tool executables (menuconfig needs neither)"
-            set -- "$@" "CROSS_PREFIX=$cross"
-            ;;
-    esac
-fi
-
 # The saved Kconfig option is an independent launcher output choice.
 # Do not compile an unrelated standard ROM first, or rewrite its .config.
 if [ "$mode" != grub-payload ] && [ -f "$selected_config" ] &&
@@ -374,10 +362,12 @@ if [ "$mode" != grub-payload ] && [ -f "$selected_config" ] &&
     case "${GRUB_ISO_PROVIDER-source}" in source|installed) ;;
         *) die "GRUB_ISO_PROVIDER must be source or installed" ;;
     esac
+    generated_source=0
     if [ ! -f "$grub_config" ]; then
         if [ "${GRUB_ISO_PROVIDER-source}" = source ]; then
             MAKE="$make_tool" SEABIOS_AUTO_PULL=0 "$root/build.sh" grub-tools "${out}grub-tools"
             grub_config="${out}grub-tools/tools.env"
+            generated_source=1
         else
             temporary_config=$(mktemp "${out}.grub-tools.XXXXXX")
             grub_config=$temporary_config
@@ -386,6 +376,20 @@ if [ "$mode" != grub-payload ] && [ -f "$selected_config" ] &&
     fi
     (
         unset KCONFIG_CONFIG
+        if [ "$generated_source" = 1 ]; then
+            if [ "${GRUB_TARGET_TOOLCHAIN-gnu}" = gnu ] &&
+               [ "$cross_set" != x ] &&
+               [ -z "$cc_set$as_set$ld_set$objcopy_set$objdump_set$nm_set$strip_set$cpp_set" ]; then
+                cross=$(cat "${out}grub-tools/firmware-cross-prefix.path")
+                complete_prefix "$cross" || die "source handoff GCC toolchain is incomplete"
+                set -- "$@" "CROSS_PREFIX=$cross"
+            fi
+            if [ "$hostcc_set" != x ]; then
+                host_compiler=$(cat "${out}grub-tools/host-cc.path")
+                test -x "$host_compiler" || die "source handoff host compiler is unavailable"
+                set -- "$@" "HOSTCC=$host_compiler"
+            fi
+        fi
         MAKE="$make_tool" SEABIOS_AUTO_PULL=0 "$root/build.sh" grub-payload "$@" "OUT=$grub_out"
     )
     # Always package the matching VGA ROM from this build, even if a
@@ -393,6 +397,28 @@ if [ "$mode" != grub-payload ] && [ -f "$selected_config" ] &&
     SEABIOS_VGABIOS="${grub_out}vgabios.bin" SEABIOS_AUTO_PULL=0 \
         "$root/build.sh" grub-iso "$grub_config" "${grub_out}bios.bin.elf" "$iso"
     exit 0
+fi
+
+if [ "$cross_set" = x ]; then
+    # An explicit prefix, even empty, is authoritative; Makefile validates it.
+    set -- "$@" "CROSS_PREFIX=$cross"
+elif [ "$cc_set$as_set$ld_set$objcopy_set$objdump_set$nm_set$strip_set$cpp_set" = xxxxxxxx ]; then
+    # Complete caller-supplied toolchain. Preserve it unchanged.
+    :
+else
+    case "$(uname -s):$(uname -m)" in
+        Linux:i[3-6]86|Linux:x86_64|Linux:amd64) ;;
+        *)
+            for candidate in i386-elf- i686-elf- x86_64-elf- i686-linux-gnu- x86_64-linux-gnu-; do
+                if complete_prefix "$candidate"; then
+                    cross=$candidate
+                    break
+                fi
+            done
+            test -n "$cross" || die "no complete x86 ELF firmware toolchain found; set CROSS_PREFIX or all firmware tool executables (menuconfig needs neither)"
+            set -- "$@" "CROSS_PREFIX=$cross"
+            ;;
+    esac
 fi
 
 if [ "$mode" = grub-payload ]; then

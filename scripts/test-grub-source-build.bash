@@ -96,6 +96,7 @@ if [ -f prefix ]; then
             ;;
     esac
 else
+    echo "payload $*" >> "$TEST_LOG"
     for arg; do case "$arg" in OUT=*) out="${arg#*=}";; esac; done
     mkdir -p "$out"
     touch "$out/bios.bin.elf" "$out/vgabios.bin"
@@ -117,6 +118,7 @@ test -f "$2"
 printf 'ISO from both pinned tools\n' > "$3"
 MOCK
 export PATH="$scratch/bin:$PATH" TEST_LOG="$scratch/log" TEST_MKIMAGE="$scratch/bin/mkimage"
+export GRUB_TARGET_TOOLCHAIN=llvm GRUB_HOST_CC="$scratch/bin/cc" GRUB_HOST_CXX="$scratch/bin/cc"
 export TEST_PIN="$pin" MAKE="$scratch/bin/make" SEABIOS_AUTO_PULL=0 GRUB_LLVM_BIN="$scratch/bin"
 export GRUB_SOURCE_AUTO_INIT=0 TARGET_CFLAGS=stale
 (
@@ -137,8 +139,9 @@ export GRUB_SOURCE_AUTO_INIT=0 TARGET_CFLAGS=stale
 set -eu
 dir="$1/$2/bin"
 mkdir -p "$dir"
-for tool in gcc ld objcopy strip nm ranlib; do
-    printf '#!/bin/sh\necho "GNU fixture version"\n' > "$dir/$2-$tool"
+test -x "$CROSS_GCC_HOST_CC" && test -x "$CROSS_GCC_HOST_CXX"
+for tool in gcc as ld objcopy objdump strip nm ranlib cpp; do
+    printf '#!/bin/sh\nif [ "$1" = --dumpmachine ] || [ "$1" = -dumpmachine ]; then echo "%s"; else echo "GNU fixture version"; fi\n' "$2" > "$dir/$2-$tool"
     chmod +x "$dir/$2-$tool"
 done
 printf '%s\n' "$dir/$2-"
@@ -148,8 +151,28 @@ MOCK_GCC
     grep -q -- '--with-target-toolchain=gnu --target=x86_64-elf' "$TEST_LOG"
     grep -Fxq GRUB_TARGET_TOOLCHAIN=gnu out/grub-tools/tools.env
     test "$(grep -c '^configure ' "$TEST_LOG")" = 4
+    test -s out/grub-tools/firmware-cross-prefix.path
+    test -s out/grub-tools/host-cc.path
     GRUB_TARGET_TOOLCHAIN=llvm ./build.sh grub-tools out/grub-tools
     test "$(grep -c '^configure ' "$TEST_LOG")" = 4
+    cat > scripts/build-host-llvm.bash <<'MOCK_HOST'
+#!/bin/bash
+set -eu
+mkdir -p "$1/bin"
+for tool in clang clang++; do
+    printf '#!/bin/sh\necho "clang native fixture"\n' > "$1/bin/$tool"
+    chmod +x "$1/bin/$tool"
+done
+printf '%s\n' "$1/bin"
+MOCK_HOST
+    (
+        unset GRUB_TARGET_TOOLCHAIN GRUB_HOST_CC GRUB_HOST_CXX
+        ./build.sh OUT=split/
+        grep -Fxq GRUB_TARGET_TOOLCHAIN=gnu split/grub-tools/tools.env
+        test -s split/whp-seabios-hybrid.iso
+        grep -F 'payload ' "$TEST_LOG" | grep -F 'HOSTCC=' | grep -F 'CROSS_PREFIX=' | grep -F '/split/grub-tools/'
+    )
+    test "$(grep -c '^configure ' "$TEST_LOG")" = 6
     # Changing the revision, without moving the parent pin, fails closed.
     git -C toolchains/grub commit --allow-empty -qm newer
     if ./build.sh grub-tools out/grub-tools > "$scratch/bad" 2>&1; then
@@ -167,7 +190,7 @@ MOCK_GCC
     ./build.sh OUT=out/
     test "$(git -C toolchains/grub rev-parse HEAD)" = "$next_pin"
     grep -Fxq "GRUB_SOURCE_REVISION=$next_pin" out/grub-tools/tools.env
-    test "$(grep -c '^configure ' "$TEST_LOG")" = 6
+    test "$(grep -c '^configure ' "$TEST_LOG")" = 8
     # A newer detached checkout and a staged-only gitlink are protected.
     git -C toolchains/grub commit --allow-empty -qm unpinned
     newer="$(git -C toolchains/grub rev-parse HEAD)"
