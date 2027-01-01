@@ -394,6 +394,8 @@ jobs:
 
       - name: Verify AMI/EDD ATA I/O discovery and DPTE IRQ validity
         run: python3 scripts/test-ata-native-discovery.py
+      - name: Verify RAID option ROM identity, mapping and native ATA isolation
+        run: python3 scripts/test-raid-optionrom.py
 
       - name: Verify native-mode IDE BARs avoid ISA ranges owned elsewhere
         run: python3 scripts/test-ide-legacy-bars.py

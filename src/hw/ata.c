@@ -1314,7 +1314,9 @@ found_compatibleahci(struct pci_device *pci, void *arg)
 static const struct pci_device_id pci_ata_tbl[] = {
     PCI_DEVICE_CLASS(PCI_ANY_ID, PCI_ANY_ID, PCI_CLASS_STORAGE_IDE
                      , found_genericata),
-    PCI_DEVICE(PCI_VENDOR_ID_ATI, 0x4391, found_compatibleahci),
+    // Do not claim the same ID in RAID mode; its ROM owns the array.
+    PCI_DEVICE_CLASS(PCI_VENDOR_ID_ATI, 0x4391, PCI_CLASS_STORAGE_SATA
+                     , found_compatibleahci),
     PCI_DEVICE_END,
 };
 

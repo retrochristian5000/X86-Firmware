@@ -98,3 +98,29 @@ field. See AHCI 1.3.1 sections 3.1.10, 3.1.11, 10.1.2 and 10.6.
 
 The simulated ownership and engine tests are not proof that any specific
 HP board advertises BOH, or that EFI has relinquished all other devices.
+
+### RAID mode and shared PCI expansion ROMs
+
+A device classified as PCI mass storage RAID (0104h) is not treated as
+generic AHCI (0106h). The AMD 1002:4391 compatibility match is limited
+to SATA class, so it cannot claim a RAID-class device solely by ID.
+An actual RAID volume requires the controller's compatible legacy
+option ROM or another driver that exposes logical volumes. SeaBIOS
+does not switch SATA modes, assemble an array or expose its physical
+members in place of the logical volume.
+
+The PCI Firmware 3.0 device-ID list (PCIR revision 3 or greater) permits
+a single legacy ROM image to support multiple controller IDs from the
+same vendor. ROM discovery validates that list within the selected
+image, does not interpret legacy VPD fields as lists, and skips EFI
+images. An explicitly supplied RAID ROM must match the vendor and
+device (directly or through the list); a mismatched override is not
+executed. When necessary, the PCI ROM read temporarily enables memory
+decoding and restores both the expansion ROM BAR and command register
+without enabling bus mastering. See PCI Firmware Specification 3.0
+sections 5.1.2, 5.1.3 and 5.2; the published EDK II PCI 3.0 structure:
+https://github.com/tianocore/edk2/blob/master/MdePkg/Include/IndustryStandard/Pci30.h
+
+The host regression tests use synthetic controller IDs and register
+responses. They are not evidence that the HP's physical RAID ROM is
+present or that a proprietary array format is supported.

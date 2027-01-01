@@ -167,13 +167,62 @@ get_pci_rom(struct rom_header *rom, u32 available)
     if (!rom->pcioffset ||
         !rom_has_range(available, rom->pcioffset, sizeof(struct pci_data)))
         return NULL;
-    struct pci_data *pd = (void*)((u32)rom + rom->pcioffset);
+    struct pci_data *pd = (void*)((u8*)rom + rom->pcioffset);
     if (pd->signature != PCI_ROM_SIGNATURE)
         return NULL;
     if (rom->pcioffset & 3)
         warn_printf("Found unaligned PCI rom (vd=%04x:%04x)\n"
                 , pd->vendor, pd->device);
     return pd;
+}
+
+// PCI Firmware 3.0 sections 5.1.2-5.1.3: a shared image can
+// advertise additional device IDs for the same vendor.  On older
+// revisions this field is VPD, not a device-list offset.
+static int
+pci_rom_matches_device(struct rom_header *rom, struct pci_data *pd,
+                       u32 image_size, struct pci_device *pci)
+{
+    if (pd->vendor != pci->vendor || pd->type != PCIROM_CODETYPE_X86 ||
+        !rom_has_range(image_size, rom->pcioffset, sizeof(*pd)))
+        return 0;
+    if (pd->drevision >= 3 &&
+        (pd->dlen < 0x1c ||
+         !rom_has_range(image_size, rom->pcioffset, pd->dlen)))
+        return 0;
+    if (pd->device == pci->device)
+        return 1;
+    if (pd->drevision < 3 || !pd->vitaldata || pd->vitaldata < pd->dlen)
+        return 0;
+
+    u32 offset = (u32)rom->pcioffset + pd->vitaldata;
+    int match = 0;
+    // The list is little-endian and must terminate within this image.
+    // Do not read the next image or accept a truncated identifier.
+    while (rom_has_range(image_size, offset, sizeof(u16))) {
+        const u8 *entry = (u8*)rom + offset;
+        u16 id = entry[0] | (entry[1] << 8);
+        if (!id)
+            return match;
+        if (id == pci->device)
+            match = 1;
+        offset += sizeof(u16);
+    }
+    return 0;
+}
+
+static int
+raid_pci_rom_matches(struct rom_header *rom, u32 available,
+                     struct pci_device *pci)
+{
+    if (!rom_image_size(rom, available))
+        return 0;
+    struct pci_data *pd = get_pci_rom(rom, available);
+    if (!pd)
+        return 0;
+    u32 image_size = pd->ilen * 512u;
+    return image_size <= available && rom_image_size(rom, image_size)
+        && pci_rom_matches_device(rom, pd, image_size, pci);
 }
 
 /*
@@ -368,6 +417,10 @@ map_pcirom(struct pci_device *pci)
 
     u16 bdf = pci->bdf;
     u32 original = pci_config_readl(bdf, PCI_ROM_ADDRESS);
+    u16 command = pci_config_readw(bdf, PCI_COMMAND);
+    if (original == 0xffffffff || command == 0xffff)
+        return NULL;
+    int changed_memory = 0;
     u32 orig = original & PCI_ROM_ADDRESS_MASK;
     pci_config_writel(bdf, PCI_ROM_ADDRESS, ~PCI_ROM_ADDRESS_ENABLE);
     u32 sz = pci_config_readl(bdf, PCI_ROM_ADDRESS);
@@ -387,8 +440,24 @@ map_pcirom(struct pci_device *pci)
         goto fail;
     }
 
+    // A loader may leave PCI memory decoding disabled.  Enable it
+    // only for the ROM read, without claiming a native driver or
+    // enabling bus mastering on the controller.
+    if (!(command & PCI_COMMAND_MEMORY)) {
+        changed_memory = 1;
+        pci_config_writew(bdf, PCI_COMMAND, command | PCI_COMMAND_MEMORY);
+        u16 readback = pci_config_readw(bdf, PCI_COMMAND);
+        if (readback == 0xffff || !(readback & PCI_COMMAND_MEMORY))
+            goto fail;
+    }
+
     // Looks like a rom - enable it.
     pci_config_writel(bdf, PCI_ROM_ADDRESS, orig | PCI_ROM_ADDRESS_ENABLE);
+    u32 mapped = pci_config_readl(bdf, PCI_ROM_ADDRESS);
+    if (mapped == 0xffffffff ||
+        (mapped & (PCI_ROM_ADDRESS_MASK | PCI_ROM_ADDRESS_ENABLE))
+        != (orig | PCI_ROM_ADDRESS_ENABLE))
+        goto fail;
 
     struct rom_header *rom = (void*)orig;
     for (;;) {
@@ -411,8 +480,7 @@ map_pcirom(struct pci_device *pci)
             !rom_has_range(image_size, rom->pcioffset, sizeof(*pd)))
             goto fail;
 
-        if (pd->vendor == pci->vendor && pd->device == pci->device
-            && pd->type == PCIROM_CODETYPE_X86) {
+        if (pci_rom_matches_device(rom, pd, image_size, pci)) {
             if (!rom_image_size(rom, image_size))
                 goto fail;
             break;
@@ -426,15 +494,19 @@ map_pcirom(struct pci_device *pci)
         remaining -= image_size;
         if (!remaining)
             goto fail;
-        rom = (void*)((u32)rom + image_size);
+        rom = (void*)((u8*)rom + image_size);
     }
 
     rom = copy_rom(rom);
     pci_config_writel(bdf, PCI_ROM_ADDRESS, original);
+    if (changed_memory)
+        pci_config_writew(bdf, PCI_COMMAND, command);
     return rom;
 fail:
     // Not valid - restore original and exit.
     pci_config_writel(bdf, PCI_ROM_ADDRESS, original);
+    if (changed_memory)
+        pci_config_writew(bdf, PCI_COMMAND, command);
     return NULL;
 }
 
@@ -473,6 +545,12 @@ init_pcirom(struct pci_device *pci, int isvga, u64 *sources)
             dprintf(1, "VGA ROM: loading fw_cfg image %s size=%u\n",
                     fname, file->size);
         rom = deploy_romfile(file);
+        if (rom && pci->class == PCI_CLASS_STORAGE_RAID
+            && !raid_pci_rom_matches(rom, file->size, pci)) {
+            warn_printf("PCI RAID %pP: rejecting mismatched ROM override\n", pci);
+            memset(rom, 0, file->size);
+            rom = NULL;
+        }
         if (rom && isvga && pci->vendor == PCI_VENDOR_ID_CIRRUS
             && pci->class == PCI_CLASS_DISPLAY_VGA
             && !cirrus_pci_rom_matches(rom, file->size, pci)) {
@@ -543,7 +621,10 @@ optionrom_setup(void)
             pci->class == PCI_CLASS_DISPLAY_OTHER ||
             pci->have_driver)
             continue;
-        init_pcirom(pci, 0, sources);
+        if (!init_pcirom(pci, 0, sources)
+            && pci->class == PCI_CLASS_STORAGE_RAID)
+            dprintf(1, "PCI RAID %pP: no usable legacy option ROM; "
+                    "leaving array mode unchanged\n", pci);
     }
 
     // Find and deploy CBFS roms not associated with a device.

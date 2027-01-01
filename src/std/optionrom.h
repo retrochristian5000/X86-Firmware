@@ -20,7 +20,7 @@ struct pci_data {
     u32 signature;
     u16 vendor;
     u16 device;
-    u16 vitaldata;
+    u16 vitaldata; // VPD (legacy), device list offset (revision >= 3)
     u16 dlen;
     u8 drevision;
     u8 class_lo;
