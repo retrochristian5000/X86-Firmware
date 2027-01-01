@@ -249,3 +249,32 @@ not arbitrarily access non-stack memory - see [Memory
 Model](Memory_Model.md) for more details. For information on the major
 C code functions and where code execution starts see [Execution and
 code flow](Execution_and_code_flow.md).
+
+
+### AMD Radeon HD 6410D (Llano/SUMO2) experimental handoff
+
+`vgasrc/sumo2fb.h` decodes a stable, already initialized display-pipe
+snapshot for candidate PCI IDs 1002:9644 and 1002:9645. Its register
+layout and pitch/viewport units follow AMD's Radeon Linux code:
+[evergreen_reg.h](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/radeon/evergreen_reg.h)
+and [atombios_crtc.c](https://github.com/torvalds/linux/blob/v6.12/drivers/gpu/drm/radeon/atombios_crtc.c).
+The supplied platform mapping must identify the confirmed UMA VRAM
+base, CPU aperture base, aperture length and installed/reserved VRAM.
+Neither the RV100 register set nor the PCI BAR size alone establishes it.
+The fixed framebuffer adapter `sumo2fb_install()` hands a validated
+RGB565 or XRGB8888 surface to the existing coreboot-style VBE renderer.
+It refuses tiled, byte-swapped, panned, blanked, pending-update, unsupported
+format and out-of-bounds surfaces. It does not program hardware, run ATOM
+commands, or enable a new default VGA ROM. There is no live capture
+caller yet; the HP and a dedicated QEMU SUMO2 model remain unverified.
+
+The WHP-Drivers Radeon register-survey documentation is a useful starting
+point for gathering evidence on the HP. A complete stable scanout snapshot
+and independently confirmed CPU/UMA mapping are required before installing
+this handoff. Do not flash this experimental code or use it as an RV100 ROM.
+
+Run the host regression:
+```sh
+cc -std=c11 -Wall -Wextra -Werror tests/sumo2fb-test.c -o /tmp/sumo2fb-test
+/tmp/sumo2fb-test
+```

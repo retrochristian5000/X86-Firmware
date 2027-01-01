@@ -419,6 +419,12 @@ jobs:
       - name: Assemble DOS COM real-mode BIOS compatibility probe
         run: python3 scripts/test-com-bios.py --assemble-only
 
+      - name: Verify SUMO2 pre-initialized VGA framebuffer handoff
+        run: |
+          cc -std=c11 -Wall -Wextra -Werror tests/sumo2fb-test.c -o /tmp/sumo2fb-test
+          /tmp/sumo2fb-test
+          echo "SUMO2 framebuffer handoff: 40 checks passed"
+
       - name: Verify ATI Radeon RV100 and Rage 128 VRAM and VBE bounds
         run: |
           python3 scripts/test-ati-vram.py

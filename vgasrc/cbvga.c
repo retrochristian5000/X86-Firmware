@@ -14,6 +14,7 @@
 #include "vgafb.h" // handle_gfx_op
 #include "vgautil.h" // VBE_total_memory
 #include "svgamodes.h" // svga_modes
+#include "sumo2fb.h" // SUMO2 validated framebuffer handoff
 
 static int CBmode VAR16;
 static struct vgamode_s CBmodeinfo VAR16;
@@ -218,6 +219,20 @@ cbvga_setup_modes(u64 addr, u8 bpp, u32 xlines, u32 ylines, u32 linelength)
             SET_VGA(CBmode, GET_GLOBAL(cbmode_g->mode));
         }
     }
+}
+
+/* Experimental pre-initialized SUMO2 handoff. The supplied snapshot
+ * and CPU/UMA mapping must already be verified by the platform. This
+ * only installs fixed framebuffer mode data, not AMD hardware settings. */
+int
+sumo2fb_install(const struct sumo2_mapping *map,
+                const struct sumo2_scanout *regs)
+{
+    struct sumo2_framebuffer fb;
+    if (sumo2fb_decode(map, regs, &fb))
+        return -1;
+    cbvga_setup_modes(fb.address, fb.bpp, fb.width, fb.height, fb.stride);
+    return 0;
 }
 
 int
