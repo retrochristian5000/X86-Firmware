@@ -57,7 +57,7 @@ export CC="$host_cc" CXX="$host_cxx"
 export CFLAGS="${CROSS_GCC_HOST_CFLAGS:--O2}" CXXFLAGS="${CROSS_GCC_HOST_CXXFLAGS:--O2}"
 export CPPFLAGS="${CROSS_GCC_HOST_CPPFLAGS-}" LDFLAGS="${CROSS_GCC_HOST_LDFLAGS-}"
 unset AS LD AR NM RANLIB STRIP OBJCOPY OBJDUMP CFLAGS_FOR_TARGET CXXFLAGS_FOR_TARGET LDFLAGS_FOR_TARGET CC_FOR_TARGET CXX_FOR_TARGET
-identity="$(printf '%s\n' schema=1 "$target" "${pins[@]}" "$CC" "$CXX" "$CFLAGS" "$CXXFLAGS" "$CPPFLAGS" "$LDFLAGS" "${SDKROOT-}" "${MACOSX_DEPLOYMENT_TARGET-}" ${math[@]+"${math[@]}"}; "$CC" --version; "$CXX" --version; "$make_cmd" --version)"
+identity="$(printf '%s\n' schema=2 "$target" "${pins[@]}" "$CC" "$CXX" "$CFLAGS" "$CXXFLAGS" "$CPPFLAGS" "$LDFLAGS" "${SDKROOT-}" "${MACOSX_DEPLOYMENT_TARGET-}" ${math[@]+"${math[@]}"}; "$CC" --version; "$CXX" --version; "$make_cmd" --version)"
 key="$(printf '%s\n' "$identity" | python3 -c 'import hashlib,sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())')"
 work="$(mktemp -d "$out/.cross-build.XXXXXX")"
 prefix=
@@ -69,8 +69,17 @@ cleanup() {
     fi
 }
 trap cleanup EXIT
+validate_binutils() {
+    local p="$1" tool banner
+    for tool in as ld ar ranlib nm objcopy objdump strip; do
+        [[ -x "$p/bin/$target-$tool" ]] || return 1
+    done
+    banner="$(LC_ALL=C "$p/bin/$target-ranlib" --version)" || return 1
+    [[ "$banner" == "GNU ranlib "* ]]
+}
 validate() {
     local p="$1" tool
+    validate_binutils "$p" || return 1
     for tool in gcc as ld ar ranlib nm objcopy objdump strip; do
         [[ -x "$p/bin/$target-$tool" ]] || return 1
     done
@@ -78,7 +87,8 @@ validate() {
     "$p/bin/$target-gcc" -ffreestanding -fno-pie -c "$work/probe.c" -o "$work/probe.o" &&
     "$p/bin/$target-ar" cr "$work/probe.a" "$work/probe.o" &&
     "$p/bin/$target-ranlib" "$work/probe.a" &&
-    "$p/bin/$target-gcc" -nostdlib -Wl,-r -Wl,--whole-archive "$work/probe.a" -Wl,--no-whole-archive -o "$work/rel.o" &&
+    "$p/bin/$target-gcc" -nostdlib -Wl,-r -Wl,-u,probe "$work/probe.a" -o "$work/rel.o" &&
+    "$p/bin/$target-nm" "$work/rel.o" | grep -Eq "[[:space:]][Tt][[:space:]]probe$" &&
     "$p/bin/$target-gcc" -nostdlib -Wl,-e,probe -Wl,-Ttext,0x2000 "$work/rel.o" -o "$work/probe.elf" &&
     python3 - "$target" "$work/rel.o" "$work/probe.elf" <<'PY'
 import pathlib, struct, sys
@@ -108,6 +118,7 @@ mkdir "$work/binutils" "$work/gcc"
     "$make_cmd" -j"$jobs" all-binutils all-gas all-ld
     "$make_cmd" install-binutils install-gas install-ld
 ) >&2
+validate_binutils "$prefix" || die "installed GNU Binutils failed tool/version validation before GCC build"
 (
     cd "$work/gcc"
     export PATH="$prefix/bin:$PATH"

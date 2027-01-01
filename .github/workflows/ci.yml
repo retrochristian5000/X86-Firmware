@@ -165,6 +165,12 @@ jobs:
           python3 scripts/test-build-launcher.py
           python3 scripts/test-build-git-update.py
           python3 scripts/test-git-seed.py
+      - name: Test host-independent laptop APM wire record
+        run: |
+          test_bin="$(mktemp)"
+          trap 'rm -f "$test_bin"' EXIT
+          clang -std=gnu11 -Wall -Wextra -Werror -Isrc -o "$test_bin" scripts/test-laptop-apm.c
+          "$test_bin"
       - name: Build native menuconfig without Homebrew curses or firmware compiler
         run: |
           make CC=false HOSTCC=clang PKG_CONFIG=false OUT=out-menu/ KCONFIG_CONFIG="$PWD/.config-menu" olddefconfig

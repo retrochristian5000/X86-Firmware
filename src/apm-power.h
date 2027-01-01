@@ -2,15 +2,17 @@
 // SPDX-License-Identifier: LGPL-3.0-or-later
 #ifndef __APM_POWER_H
 #define __APM_POWER_H
-#include "types.h" // u8
 
 /* Exactly eight fw_cfg bytes; the remaining-time word is little-endian. */
 #define WHP_APM_POWER_VERSION 1
 #define WHP_APM_POWER_FILE "opt/org.seabios/whp-laptop-apm"
 struct apm_power_snapshot {
-    u8 version, ac_line, battery_status, battery_flags;
-    u8 percentage, units, time_lo, time_hi;
-} PACKED;
+    unsigned char version, ac_line, battery_status, battery_flags;
+    unsigned char percentage, units, time_lo, time_hi;
+};
+/* The wire record is independent of the native compiler pointer width. */
+typedef char apm_power_wire_layout[
+    __CHAR_BIT__ == 8 && sizeof(struct apm_power_snapshot) == 8 ? 1 : -1];
 
 static inline int
 apm_power_valid(const struct apm_power_snapshot *s)

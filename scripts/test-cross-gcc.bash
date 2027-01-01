@@ -42,7 +42,13 @@ p=$(cat prefix); t=$(cat target)
 case "$1" in
     install-binutils)
         mkdir -p "$p/bin"
-        for tool in as ld ar ranlib nm objcopy objdump strip; do ln -s "$(command -v "$tool")" "$p/bin/$t-$tool"; done ;;
+        for tool in as ld ar ranlib nm objcopy objdump strip; do ln -s "$(command -v "$tool")" "$p/bin/$t-$tool"; done
+        if [ "${TEST_BAD_RANLIB:-0}" = 1 ]; then
+            ranlib=$(command -v ranlib)
+            rm "$p/bin/$t-ranlib"
+            printf '#!/bin/sh\n[ "$1" != --version ] || exit 1\nexec "%s" "$@"\n' "$ranlib" > "$p/bin/$t-ranlib"
+            chmod +x "$p/bin/$t-ranlib"
+        fi ;;
     install-gcc)
         test -x "$p/bin/$t-ld"
         width=64
@@ -63,9 +69,15 @@ test "$(grep -c '^binutils-gdb --target=' "$TEST_LOG")" = 2
 grep -q -- '--enable-languages=c --without-headers --disable-bootstrap --disable-multilib' "$TEST_LOG"
 grep -q 'all-gcc all-target-libgcc' "$TEST_LOG"
 grep -q 'all-binutils all-gas all-ld' "$TEST_LOG"
+if (cd "$fixture" && TEST_BAD_RANLIB=1 sh build.sh cross-gcc "$tmp/bad-output" i686-elf) >"$tmp/error" 2>&1; then
+    echo 'failed ranlib version accepted' >&2; exit 1
+fi
+grep -q 'failed tool/version validation before GCC build' "$tmp/error"
+test "$(grep -c '^gcc --target=' "$TEST_LOG")" = 2
 git -C "$fixture/toolchains/gcc" -c user.name=Test -c user.email=test@example.invalid commit --allow-empty -qm newer
 if (cd "$fixture" && sh build.sh cross-gcc "$tmp/output" i686-elf) >"$tmp/error" 2>&1; then
     echo 'wrong pin accepted' >&2; exit 1
 fi
 grep -q 'differs from committed pin' "$tmp/error"
 echo 'Cross-GCC pin, stage order, cache, and real ELF32/ELF64 link fixtures passed'
+
