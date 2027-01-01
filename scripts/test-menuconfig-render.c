@@ -6,7 +6,8 @@
 int main(int argc, char **argv)
 {
 	int rows, cols;
-	WINDOW *win;
+	WINDOW *win, *child;
+	int i, scroll = 0;
 	chtype before, after;
 	char empty[] = "";
 	int keys[] = { 0 };
@@ -43,6 +44,55 @@ int main(int argc, char **argv)
 	else
 		assert(PAIR_NUMBER(after) == PAIR_NUMBER(dlg.shadow.atr));
 	delwin(win);
+
+	/* Compare the composed physical screen, not just the shared window
+	 * buffers: child-only writes must survive a simultaneous frame update. */
+	win = newwin(7, 20, 2, 2);
+	assert(win);
+	child = subwin(win, 3, 12, 4, 5);
+	assert(child);
+	attr_clear(win, dlg.dialog.atr);
+	attr_clear(child, dlg.menubox.atr);
+	assert(mvwaddch(win, 0, 0, 'F') == OK);
+	assert(mvwaddstr(child, 0, 0, "old") == OK);
+	assert(dialog_refresh(win, child, child) == OK);
+	assert((mvwinch(curscr, 2, 2) & A_CHARTEXT) == 'F');
+	assert((mvwinch(curscr, 4, 5) & A_CHARTEXT) == 'o');
+	assert(mvwaddch(win, 0, 0, 'G') == OK);
+	assert(mvwaddstr(child, 0, 0, "new") == OK);
+	assert(dialog_refresh(win, child, child) == OK);
+	assert((mvwinch(curscr, 2, 2) & A_CHARTEXT) == 'G');
+	assert((mvwinch(curscr, 4, 5) & A_CHARTEXT) == 'n');
+	delwin(child);
+	delwin(win);
+
+	/* Page down, resize notification and Return must preserve the
+	 * absolute selection and its rendered row. */
+	item_reset();
+	for (i = 0; i < 32; i++)
+		item_make("Entry %02d", i);
+	assert(ungetch('\n') == OK);
+	assert(ungetch(KEY_RESIZE) == OK);
+	assert(ungetch(KEY_NPAGE) == OK);
+	dialog_clear();
+	assert(dialog_menu("Menu", "Choose", NULL, &scroll) == 0);
+	assert(item_activate_selected() && item_n() == 16);
+	assert(scroll == 16);
+	assert((mvwinch(curscr, 8, 14) & A_CHARTEXT) == 'E');
+	assert(PAIR_NUMBER(mvwinch(curscr, 8, 15)) ==
+	       PAIR_NUMBER(dlg.item_selected.atr));
+	item_reset();
+
+	/* Scroll a choice list well past its visible rows. */
+	for (i = 0; i < 12; i++)
+		item_make("Choice %02d", i);
+	assert(ungetch('\n') == OK);
+	for (i = 0; i < 7; i++)
+		assert(ungetch(KEY_DOWN) == OK);
+	dialog_clear();
+	assert(dialog_checklist("Choice", "Choose", 15, 65, 6) == 0);
+	assert(item_activate_selected() && item_n() == 7);
+	item_reset();
 
 	/* Terminal control-H backspace, then submit with Return. */
 	assert(ungetch('\r') == OK);

@@ -303,6 +303,27 @@ void dialog_clear(void)
 	wnoutrefresh(stdscr);
 }
 
+/* Compose overlapping windows in a defined order. Subwindows share cells,
+ * but curses implementations differ in how their dirty lines propagate.
+ * Stage both windows before a single physical update; put the cursor on
+ * the input window rather than whichever window happened to draw last. */
+int dialog_refresh(WINDOW *frame, WINDOW *content, WINDOW *focus)
+{
+	int y, x, cy, cx;
+
+	if (touchwin(frame) == ERR || wnoutrefresh(frame) == ERR)
+		return ERR;
+	if (content && (touchwin(content) == ERR ||
+			wnoutrefresh(content) == ERR))
+		return ERR;
+	if (focus) {
+		getbegyx(focus, y, x);
+		getyx(focus, cy, cx);
+		setsyx(y + cy, x + cx);
+	}
+	return doupdate();
+}
+
 /*
  * Do some initialization for dialog
  */

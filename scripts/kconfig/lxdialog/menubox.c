@@ -66,11 +66,11 @@ static int menu_width, item_x;
 static void do_print_item(WINDOW * win, const char *item, int line_y,
 			  int selected, int hotkey)
 {
-	int j;
-	char *menu_item = malloc(menu_width + 1);
+	int j, len = MIN(menu_width - item_x - 1, MAXITEMSTR - 1);
+	char menu_item[MAXITEMSTR];
 
-	strncpy(menu_item, item, menu_width - item_x);
-	menu_item[menu_width - item_x] = '\0';
+	strncpy(menu_item, item, len);
+	menu_item[len] = '\0';
 	j = first_alpha(menu_item, "YyNnMmHh");
 
 	/* Clear 'residue' of last item */
@@ -80,7 +80,7 @@ static void do_print_item(WINDOW * win, const char *item, int line_y,
 
 	wattrset(win, selected ? dlg.item_selected.atr : dlg.item.atr);
 	mvwaddstr(win, line_y, item_x, menu_item);
-	if (hotkey) {
+	if (hotkey && menu_item[0]) {
 		wattrset(win, selected ? dlg.tag_key_selected.atr
 			 : dlg.tag_key.atr);
 		mvwaddch(win, line_y, item_x + j, menu_item[j]);
@@ -88,8 +88,6 @@ static void do_print_item(WINDOW * win, const char *item, int line_y,
 	if (selected) {
 		wmove(win, line_y, item_x + 1);
 	}
-	free(menu_item);
-	wrefresh(win);
 }
 
 #define print_item(index, choice, selected)				\
@@ -124,7 +122,6 @@ static void print_arrows(WINDOW * win, int item_no, int scroll, int y, int x,
 
 	y = y + height + 1;
 	wmove(win, y, x);
-	wrefresh(win);
 
 	if ((height < item_no) && (scroll + height < item_no)) {
 		wattrset(win, dlg.darrow.atr);
@@ -139,7 +136,6 @@ static void print_arrows(WINDOW * win, int item_no, int scroll, int y, int x,
 	}
 
 	wmove(win, cur_y, cur_x);
-	wrefresh(win);
 }
 
 /*
@@ -157,18 +153,6 @@ static void print_buttons(WINDOW * win, int height, int width, int selected)
 	print_button(win, gettext(" Load "), y, x + 48, selected == 4);
 
 	wmove(win, y, x + 1 + 12 * selected);
-	wrefresh(win);
-}
-
-/* scroll up n lines (n may be negative) */
-static void do_scroll(WINDOW *win, int *scroll, int n)
-{
-	/* Scroll menu up */
-	scrollok(win, TRUE);
-	wscrl(win, n);
-	scrollok(win, FALSE);
-	*scroll = *scroll + n;
-	wrefresh(win);
 }
 
 /*
@@ -194,6 +178,8 @@ do_resize:
 	menu_height = height - 10;
 
 	max_choice = MIN(menu_height, item_count());
+	if (!max_choice)
+		return KEY_ESC;
 
 	/* center dialog box on screen */
 	x = (getmaxx(stdscr) - width) / 2;
@@ -245,11 +231,15 @@ do_resize:
 		item_x = 4;
 
 	/* Set choice to default item */
-	item_foreach()
-		if (selected && (selected == item_data()))
-			choice = item_n();
+	if (saved_choice >= 0)
+		choice = saved_choice;
+	else
+		item_foreach()
+			if (selected && (selected == item_data()))
+				choice = item_n();
 	/* get the saved scroll info */
 	scroll = *s_scroll;
+	first_item = 0;
 	if ((scroll <= choice) && (scroll + max_choice > choice) &&
 	   (scroll >= 0) && (scroll + max_choice <= item_count())) {
 		first_item = scroll;
@@ -270,14 +260,13 @@ do_resize:
 		print_item(first_item + i, i, i == choice);
 	}
 
-	wnoutrefresh(menu);
 
 	print_arrows(dialog, item_count(), scroll,
 		     box_y, box_x + item_x + 1, menu_height);
 
-	print_buttons(dialog, height, width, 0);
+	print_buttons(dialog, height, width, button);
 	wmove(menu, choice, item_x + 1);
-	wrefresh(menu);
+	dialog_refresh(dialog, menu, menu);
 
 	while (key != KEY_ESC) {
 		key = dialog_getch(menu);
@@ -308,37 +297,25 @@ do_resize:
 		     key == KEY_UP || key == KEY_DOWN ||
 		     key == '-' || key == '+' ||
 		     key == KEY_PPAGE || key == KEY_NPAGE)) {
-			/* Remove highligt of current item */
-			print_item(scroll + choice, choice, FALSE);
-
 			if (key == KEY_UP || key == '-') {
 				if (choice < 2 && scroll) {
 					/* Scroll menu down */
-					do_scroll(menu, &scroll, -1);
-
-					print_item(scroll, 0, FALSE);
+					scroll--;
 				} else
 					choice = MAX(choice - 1, 0);
 
 			} else if (key == KEY_DOWN || key == '+') {
-				print_item(scroll+choice, choice, FALSE);
-
 				if ((choice > max_choice - 3) &&
 				    (scroll + max_choice < item_count())) {
 					/* Scroll menu up */
-					do_scroll(menu, &scroll, 1);
-
-					print_item(scroll+max_choice - 1,
-						   max_choice - 1, FALSE);
+					scroll++;
 				} else
 					choice = MIN(choice + 1, max_choice - 1);
 
 			} else if (key == KEY_PPAGE) {
-				scrollok(menu, TRUE);
 				for (i = 0; (i < max_choice); i++) {
 					if (scroll > 0) {
-						do_scroll(menu, &scroll, -1);
-						print_item(scroll, 0, FALSE);
+						scroll--;
 					} else {
 						if (choice > 0)
 							choice--;
@@ -348,9 +325,7 @@ do_resize:
 			} else if (key == KEY_NPAGE) {
 				for (i = 0; (i < max_choice); i++) {
 					if (scroll + max_choice < item_count()) {
-						do_scroll(menu, &scroll, 1);
-						print_item(scroll+max_choice-1,
-							   max_choice - 1, FALSE);
+						scroll++;
 					} else {
 						if (choice + 1 < max_choice)
 							choice++;
@@ -359,13 +334,14 @@ do_resize:
 			} else
 				choice = i;
 
-			print_item(scroll + choice, choice, TRUE);
+			for (i = 0; i < max_choice; i++)
+				print_item(scroll + i, i, i == choice);
+			wmove(menu, choice, item_x + 1);
 
 			print_arrows(dialog, item_count(), scroll,
 				     box_y, box_x + item_x + 1, menu_height);
 
-			wnoutrefresh(dialog);
-			wrefresh(menu);
+			dialog_refresh(dialog, menu, menu);
 
 			continue;	/* wait for another key press */
 		}
@@ -378,7 +354,7 @@ do_resize:
 			    ? 4 : (button > 4 ? 0 : button);
 
 			print_buttons(dialog, height, width, button);
-			wrefresh(menu);
+			dialog_refresh(dialog, menu, menu);
 			break;
 		case ' ':
 		case 's':
@@ -425,6 +401,8 @@ do_resize:
 			key = on_key_esc(menu);
 			break;
 		case KEY_RESIZE:
+			saved_choice = scroll + choice;
+			*s_scroll = scroll;
 			on_key_resize();
 			delwin(menu);
 			delwin(dialog);

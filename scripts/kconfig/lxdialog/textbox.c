@@ -43,7 +43,7 @@ static void refresh_text_box(WINDOW *dialog, WINDOW *box, int boxh, int boxw,
 	print_page(box, boxh, boxw, update_text, data);
 	print_position(dialog);
 	wmove(dialog, cur_y, cur_x);	/* Restore cursor position */
-	wrefresh(dialog);
+	dialog_refresh(dialog, box, dialog);
 }
 
 
@@ -140,7 +140,6 @@ do_resize:
 	print_title(dialog, title, width);
 
 	print_button(dialog, gettext(" Exit "), height - 2, width / 2 - 4, TRUE);
-	wnoutrefresh(dialog);
 	getyx(dialog, cur_y, cur_x);	/* Save cursor position */
 
 	/* Print first page of text */
@@ -342,7 +341,6 @@ static void print_page(WINDOW *win, int height, int width, update_text_fn
 		if (end_reached && !passed_end)
 			passed_end = 1;
 	}
-	wnoutrefresh(win);
 }
 
 /*

@@ -31,6 +31,30 @@ jobs:
           HOSTCC=clang python3 scripts/test-menuconfig-render.py out-menu/scripts/kconfig/.whp-curses.mk
           HOSTCC=clang python3 scripts/test-menuconfig-entry.py --interactive
 
+  menuconfig-darwin-wide:
+    name: macOS Homebrew wide ncurses rendering
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Test a separate ncurses provider and confirm the linked library
+        run: |
+          brew list --versions ncurses || brew install ncurses
+          prefix="$(brew --prefix ncurses)"
+          export HOST_CURSES_CFLAGS="-I$prefix/include -I$prefix/include/ncursesw"
+          export HOST_CURSES_LIBS="-L$prefix/lib -Wl,-rpath,$prefix/lib -lncursesw"
+          export HOSTCC=clang
+          if test -d "$prefix/share/terminfo"; then
+            export TERMINFO="$prefix/share/terminfo"
+          fi
+          make CC=false OUT=out-wide/ KCONFIG_CONFIG=.config-wide olddefconfig
+          make CC=false OUT=out-wide/ KCONFIG_CONFIG=.config-wide menuconfig-build
+          otool -L out-wide/scripts/kconfig/mconf | tee out-wide/linked-libraries.txt
+          grep -E '/(opt|Cellar)/ncurses/.+libncursesw' out-wide/linked-libraries.txt
+          python3 scripts/test-menuconfig-terminal.py out-wide/scripts/kconfig/mconf .config-wide
+          python3 scripts/test-menuconfig-render.py out-wide/scripts/kconfig/.whp-curses.mk
+          python3 scripts/test-menuconfig-entry.py --interactive
+
   darwin-legacy:
     runs-on: ubuntu-24.04
     timeout-minutes: 10

@@ -29,7 +29,18 @@ Return and keypad Enter select consistently. For noninteractive builds,
 `make olddefconfig` does not require curses or a firmware compiler.
 Relative `KCONFIG_CONFIG` paths are interpreted relative to the source
 directory, not `OUT`. The UI preserves the caller's locale and accepts a
-caller-selected POSIX-compatible `CONFIG_SHELL`. Host compiler and linker
+caller-selected POSIX-compatible `CONFIG_SHELL`. To use a separately built
+ncurses, supply both its matching header and library flags, for example:
+
+```sh
+prefix="$(brew --prefix ncurses)"
+make HOSTCC=clang HOST_CURSES_CFLAGS="-I$prefix/include -I$prefix/include/ncursesw" \
+     HOST_CURSES_LIBS="-L$prefix/lib -lncursesw" menuconfig
+```
+
+SeaBIOS stages overlapping menu windows before one terminal update, rather
+than relying on a particular curses implementation's subwindow dirty-line
+or scrolling behavior. Host compiler and linker
 flag changes invalidate stale Kconfig binaries independently of firmware
 objects. Linux kernel module inventory targets are not SeaBIOS options.
 

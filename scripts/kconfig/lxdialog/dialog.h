@@ -205,6 +205,7 @@ void set_dialog_subtitles(struct subtitle_list *subtitles);
 void end_dialog(int x, int y);
 void attr_clear(WINDOW *win, chtype attr);
 void dialog_clear(void);
+int dialog_refresh(WINDOW *frame, WINDOW *content, WINDOW *focus);
 void print_autowrap(WINDOW * win, const char *prompt, int width, int y, int x);
 void print_button(WINDOW * win, const char *label, int y, int x, int selected);
 void print_title(WINDOW *dialog, const char *title, int width);

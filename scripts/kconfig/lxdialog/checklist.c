@@ -30,10 +30,11 @@ static int list_width, check_x, item_x;
  */
 static void print_item(WINDOW * win, int choice, int selected)
 {
-	char *list_item = malloc(list_width + 1);
+	int len = MIN(list_width - item_x - 1, MAXITEMSTR - 1);
+	char list_item[MAXITEMSTR];
 
-	strncpy(list_item, item_str(), list_width - item_x);
-	list_item[list_width - item_x] = '\0';
+	strncpy(list_item, item_str(), len);
+	list_item[len] = '\0';
 
 	/* Clear 'residue' of last item */
 	wattrset(win, dlg.menubox.atr);
@@ -47,20 +48,20 @@ static void print_item(WINDOW * win, int choice, int selected)
 		wprintw(win, "(%c)", item_is_tag('X') ? 'X' : ' ');
 
 	wattrset(win, selected ? dlg.tag_selected.atr : dlg.tag.atr);
-	mvwaddch(win, choice, item_x, list_item[0]);
+	if (list_item[0])
+		mvwaddch(win, choice, item_x, list_item[0]);
 	wattrset(win, selected ? dlg.item_selected.atr : dlg.item.atr);
-	waddstr(win, list_item + 1);
+	if (list_item[0])
+		waddstr(win, list_item + 1);
 	if (selected) {
 		wmove(win, choice, check_x + 1);
-		wrefresh(win);
 	}
-	free(list_item);
 }
 
 /*
  * Print the scroll indicators.
  */
-static void print_arrows(WINDOW * win, int choice, int item_no, int scroll,
+static void print_arrows(WINDOW * win, int item_no, int scroll,
 	     int y, int x, int height)
 {
 	wmove(win, y, x);
@@ -80,7 +81,7 @@ static void print_arrows(WINDOW * win, int choice, int item_no, int scroll,
 	y = y + height + 1;
 	wmove(win, y, x);
 
-	if ((height < item_no) && (scroll + choice < item_no - 1)) {
+	if ((height < item_no) && (scroll + height < item_no)) {
 		wattrset(win, dlg.darrow.atr);
 		waddch(win, ACS_DARROW);
 		waddstr(win, "(+)");
@@ -105,7 +106,6 @@ static void print_buttons(WINDOW * dialog, int height, int width, int selected)
 	print_button(dialog, gettext(" Help "), y, x + 14, selected == 1);
 
 	wmove(dialog, y, x + 1 + 14 * selected);
-	wrefresh(dialog);
 }
 
 /*
@@ -135,6 +135,9 @@ do_resize:
 	if (getmaxx(stdscr) < (width + CHECKLIST_WIDTH_MIN))
 		return -ERRDISPLAYTOOSMALL;
 
+	if (height < 8 || width < 16 || list_height < 1 ||
+	    list_height > height - 5 || !item_count())
+		return -ERRDISPLAYTOOSMALL;
 	max_choice = MIN(list_height, item_count());
 
 	/* center dialog box on screen */
@@ -201,14 +204,13 @@ do_resize:
 		print_item(list, i, i == choice);
 	}
 
-	print_arrows(dialog, choice, item_count(), scroll,
+	print_arrows(dialog, item_count(), scroll,
 		     box_y, box_x + check_x + 5, list_height);
 
-	print_buttons(dialog, height, width, 0);
+	print_buttons(dialog, height, width, button);
 
-	wnoutrefresh(dialog);
-	wnoutrefresh(list);
-	doupdate();
+	wmove(list, choice, check_x + 1);
+	dialog_refresh(dialog, list, list);
 
 	while (key != KEY_ESC) {
 		key = dialog_getch(dialog);
@@ -226,23 +228,16 @@ do_resize:
 				if (!choice) {
 					if (!scroll)
 						continue;
-					/* Scroll list down */
-					if (list_height > 1) {
-						/* De-highlight current first item */
-						item_set(scroll);
-						print_item(list, 0, FALSE);
-						scrollok(list, TRUE);
-						wscrl(list, -1);
-						scrollok(list, FALSE);
-					}
 					scroll--;
-					item_set(scroll);
-					print_item(list, 0, TRUE);
-					print_arrows(dialog, choice, item_count(),
+					for (i = 0; i < max_choice; i++) {
+						item_set(scroll + i);
+						print_item(list, i, i == choice);
+					}
+					wmove(list, choice, check_x + 1);
+					print_arrows(dialog, item_count(),
 						     scroll, box_y, box_x + check_x + 5, list_height);
 
-					wnoutrefresh(dialog);
-					wrefresh(list);
+					dialog_refresh(dialog, list, list);
 
 					continue;	/* wait for another key press */
 				} else
@@ -251,26 +246,16 @@ do_resize:
 				if (choice == max_choice - 1) {
 					if (scroll + choice >= item_count() - 1)
 						continue;
-					/* Scroll list up */
-					if (list_height > 1) {
-						/* De-highlight current last item before scrolling up */
-						item_set(scroll + max_choice - 1);
-						print_item(list,
-							    max_choice - 1,
-							    FALSE);
-						scrollok(list, TRUE);
-						wscrl(list, 1);
-						scrollok(list, FALSE);
-					}
 					scroll++;
-					item_set(scroll + max_choice - 1);
-					print_item(list, max_choice - 1, TRUE);
-
-					print_arrows(dialog, choice, item_count(),
+					for (i = 0; i < max_choice; i++) {
+						item_set(scroll + i);
+						print_item(list, i, i == choice);
+					}
+					wmove(list, choice, check_x + 1);
+					print_arrows(dialog, item_count(),
 						     scroll, box_y, box_x + check_x + 5, list_height);
 
-					wnoutrefresh(dialog);
-					wrefresh(list);
+					dialog_refresh(dialog, list, list);
 
 					continue;	/* wait for another key press */
 				} else
@@ -284,8 +269,7 @@ do_resize:
 				choice = i;
 				item_set(scroll + choice);
 				print_item(list, choice, TRUE);
-				wnoutrefresh(dialog);
-				wrefresh(list);
+				dialog_refresh(dialog, list, list);
 			}
 			continue;	/* wait for another key press */
 		}
@@ -313,7 +297,7 @@ do_resize:
 			    ? 1 : (button > 1 ? 0 : button);
 
 			print_buttons(dialog, height, width, button);
-			wrefresh(dialog);
+			dialog_refresh(dialog, list, dialog);
 			break;
 		case 'X':
 		case 'x':
@@ -329,8 +313,6 @@ do_resize:
 			goto do_resize;
 		}
 
-		/* Now, update everything... */
-		doupdate();
 	}
 	delwin(list);
 	delwin(dialog);
