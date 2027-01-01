@@ -881,6 +881,11 @@ int on_key_esc(WINDOW *win)
 	wtimeout(win, 0);
 	key = wgetch(win);
 	wtimeout(win, -1);
+#ifdef PDCURSES
+	/* VT decodes two ESC bytes as ALT_ESC, unlike ncurses. */
+	if (key == ALT_ESC)
+		key = KEY_ESC;
+#endif
 	if (dialog_interrupted || dialog_input_lost || key == KEY_ESC || key == ERR)
 		return KEY_ESC;
 	if (ungetch(key) == ERR) {
@@ -910,6 +915,10 @@ int dialog_getch(WINDOW *win)
 			break;
 		if (key != ERR) {
 			wtimeout(win, -1);
+#ifdef PDCURSES
+			if (key == ALT_ESC)
+				return KEY_ESC;
+#endif
 			return key == KEY_ENTER || key == '\r' ? '\n' : key;
 		}
 		ready = poll(&input, 1, 0);

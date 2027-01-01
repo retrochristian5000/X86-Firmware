@@ -276,6 +276,10 @@ int main(int argc, char **argv)
 	 * from its handler. */
 	win = newwin(4, 20, 0, 0);
 	assert(win && keypad(win, TRUE) == OK);
+#ifdef PDCURSES
+	assert(ungetch(ALT_ESC) == OK);
+	assert(dialog_getch(win) == KEY_ESC);
+#endif
 	assert(ungetch('b') == OK);
 	assert(ungetch('a') == OK);
 	assert(on_key_esc(win) == -1);

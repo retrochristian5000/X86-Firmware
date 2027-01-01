@@ -76,7 +76,8 @@ backends rather than a Unix terminal; the VT fork provides a terminal
 port. Its terminfo functions are stubs, so the menu uses portable ASCII
 graphics and does not ask those functions for color restrictions. The
 runtime checks the port, cell size and wide-character ABI before opening
-the screen. The default remains ncurses; no additional package or
+the screen. The VT port encodes double Escape as ALT_ESC, so it is
+normalized to the same cancellation key as ncurses. The default remains ncurses; no additional package or
 download is required for normal builds.
 
 The color palette is chosen from the active terminal description, not
