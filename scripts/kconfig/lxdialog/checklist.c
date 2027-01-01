@@ -68,14 +68,14 @@ static void print_arrows(WINDOW * win, int item_no, int scroll,
 
 	if (scroll > 0) {
 		wattrset(win, dlg.uarrow.atr);
-		waddch(win, ACS_UARROW);
+		waddch(win, glyphs.uarrow);
 		waddstr(win, "(-)");
 	} else {
 		wattrset(win, dlg.menubox.atr);
-		waddch(win, ACS_HLINE);
-		waddch(win, ACS_HLINE);
-		waddch(win, ACS_HLINE);
-		waddch(win, ACS_HLINE);
+		waddch(win, glyphs.hline);
+		waddch(win, glyphs.hline);
+		waddch(win, glyphs.hline);
+		waddch(win, glyphs.hline);
 	}
 
 	y = y + height + 1;
@@ -83,14 +83,14 @@ static void print_arrows(WINDOW * win, int item_no, int scroll,
 
 	if ((height < item_no) && (scroll + height < item_no)) {
 		wattrset(win, dlg.darrow.atr);
-		waddch(win, ACS_DARROW);
+		waddch(win, glyphs.darrow);
 		waddstr(win, "(+)");
 	} else {
 		wattrset(win, dlg.menubox_border.atr);
-		waddch(win, ACS_HLINE);
-		waddch(win, ACS_HLINE);
-		waddch(win, ACS_HLINE);
-		waddch(win, ACS_HLINE);
+		waddch(win, glyphs.hline);
+		waddch(win, glyphs.hline);
+		waddch(win, glyphs.hline);
+		waddch(win, glyphs.hline);
 	}
 }
 
@@ -154,11 +154,11 @@ do_resize:
 	draw_box(dialog, 0, 0, height, width,
 		 dlg.dialog.atr, dlg.border.atr);
 	wattrset(dialog, dlg.border.atr);
-	mvwaddch(dialog, height - 3, 0, ACS_LTEE);
+	mvwaddch(dialog, height - 3, 0, glyphs.ltee);
 	for (i = 0; i < width - 2; i++)
-		waddch(dialog, ACS_HLINE);
+		waddch(dialog, glyphs.hline);
 	wattrset(dialog, dlg.dialog.atr);
-	waddch(dialog, ACS_RTEE);
+	waddch(dialog, glyphs.rtee);
 
 	print_title(dialog, title, width);
 

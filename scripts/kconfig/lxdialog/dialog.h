@@ -76,6 +76,17 @@
 #ifndef ACS_DARROW
 #define ACS_DARROW 'v'
 #endif
+#ifndef ACS_RARROW
+#define ACS_RARROW '>'
+#endif
+
+/* Chosen after newterm(), not from the host OS or compile-time macros. */
+struct dialog_glyphs {
+	chtype ulcorner, llcorner, urcorner, lrcorner;
+	chtype hline, vline, ltee, rtee;
+	chtype uarrow, darrow, rarrow;
+};
+extern struct dialog_glyphs glyphs;
 
 /* error return codes */
 #define ERRDISPLAYTOOSMALL (KEY_MAX + 1)

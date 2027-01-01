@@ -12,6 +12,9 @@ int main(int argc, char **argv)
 	char empty[] = "";
 	int keys[] = { 0 };
 	bool mono = argc > 1 && !strcmp(argv[1], "mono");
+	const char *mode = argc > 2 ? argv[2] : "native";
+	bool ascii = !strcmp(mode, "ascii");
+	bool partial = !strcmp(mode, "partial");
 
 	assert(init_dialog("SeaBIOS menuconfig regression") == 0);
 	assert(dlg.title.hl || mono);
@@ -25,6 +28,30 @@ int main(int argc, char **argv)
 		assert(PAIR_NUMBER(dlg.title.atr) == 0);
 	}
 
+	/* Test the selected cells, not just curses' compiled ACS macros.
+	 * An incomplete table may keep its good horizontal glyph while the
+	 * remaining cells use printable, single-column ASCII. */
+	if (ascii || partial) {
+		assert(glyphs.ulcorner == '+' && glyphs.llcorner == '+');
+		assert(glyphs.urcorner == '+' && glyphs.lrcorner == '+');
+		assert(glyphs.vline == '|' && glyphs.ltee == '+');
+		assert(glyphs.rtee == '+' && glyphs.uarrow == '^');
+		assert(glyphs.darrow == 'v' && glyphs.rarrow == '>');
+	}
+	assert(glyphs.hline == (ascii ? '-' : ACS_HLINE));
+	win = newwin(6, 14, 1, 1);
+	assert(win);
+	attr_clear(win, dlg.dialog.atr);
+	draw_box(win, 0, 0, 5, 12, dlg.dialog.atr, dlg.border.atr);
+	assert(dialog_refresh(win, NULL, NULL) == OK);
+	assert((mvwinch(curscr, 1, 1) & (A_CHARTEXT | A_ALTCHARSET)) ==
+	       glyphs.ulcorner);
+	assert((mvwinch(curscr, 1, 2) & (A_CHARTEXT | A_ALTCHARSET)) ==
+	       glyphs.hline);
+	assert((mvwinch(curscr, 2, 1) & (A_CHARTEXT | A_ALTCHARSET)) ==
+	       glyphs.vline);
+	delwin(win);
+
 	win = newwin(5, 12, 0, 0);
 	assert(win);
 	attr_clear(win, dlg.dialog.atr);
@@ -33,7 +60,7 @@ int main(int argc, char **argv)
 	assert((after & A_CHARTEXT) == ' ');
 	assert(PAIR_NUMBER(after) == PAIR_NUMBER(dlg.dialog.atr));
 	/* The shadow overlaps a line glyph at the bottom edge. */
-	assert(mvwaddch(win, 3, 10, ACS_HLINE) == OK);
+	assert(mvwaddch(win, 3, 10, glyphs.hline) == OK);
 	before = mvwinch(win, 3, 10);
 	draw_shadow(win, 1, 3, 2, 8);
 	after = mvwinch(win, 3, 10);

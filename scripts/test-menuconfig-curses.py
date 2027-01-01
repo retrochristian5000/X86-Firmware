@@ -91,6 +91,7 @@ SCREEN *newterm(const char *, FILE *, FILE *);
 SCREEN *set_term(SCREEN *);
 int keypad(WINDOW *, int);
 int wgetch(WINDOW *);
+char *tigetstr(const char *);
 int endwin(void);
 void delscreen(SCREEN *);
 """)
@@ -100,6 +101,7 @@ SCREEN *newterm(const char *t, FILE *o, FILE *i) {return 0;}
 SCREEN *set_term(SCREEN *s) {return s;}
 int keypad(WINDOW *w, int i) {return 0;}
 int wgetch(WINDOW *w) {return 0;}
+char *tigetstr(const char *name) {return 0;}
 int endwin(void) {return 0;}
 void delscreen(SCREEN *s) {}
 """)

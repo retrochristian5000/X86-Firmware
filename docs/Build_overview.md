@@ -65,6 +65,17 @@ make HOSTCC=clang HOST_CURSES_CFLAGS="-I$prefix/include -I$prefix/include/ncurse
      HOST_CURSES_LIBS="-L$prefix/lib -lncursesw" menuconfig
 ```
 
+Terminal fonts are selected by the terminal emulator, not ncurses or the
+firmware. Menuconfig checks the terminal's advertised alternate graphics
+characters and uses printable ASCII for missing mappings. If boxes or
+arrows still appear as incorrect characters (for example with a custom
+font or inaccurate terminfo), use a plain ASCII menu without changing
+the terminal's global settings:
+
+```sh
+MENUCONFIG_GLYPHS=ascii ./build.sh menuconfig
+```
+
 SeaBIOS stages overlapping menu windows before one terminal update, rather
 than relying on a particular curses implementation's subwindow dirty-line
 or scrolling behavior. Host compiler and linker

@@ -15,6 +15,7 @@ int main(void)
     SCREEN *s = newterm(0, stdout, stdin);
     if (!s) return 1;
     set_term(s);
+    (void)tigetstr("acsc");
     keypad(stdscr, TRUE);
     (void)wgetch(stdscr);
     endwin();

@@ -27,6 +27,57 @@
 int saved_x, saved_y;
 
 struct dialog_info dlg;
+struct dialog_glyphs glyphs;
+
+/* Curses supplies cell/terminal mappings, not physical fonts. Some terminals
+ * report no alternate character set, or only a partial acsc table. Do not
+ * emit an unmapped DEC graphics letter (for example q in place of a line).
+ * The user can also request ASCII when the actual terminal font or remote
+ * terminal disagrees with an otherwise valid terminfo description. */
+static const char *terminal_string(const char *name)
+{
+	char *value = tigetstr(name);
+
+	return value && value != (char *)-1 && *value ? value : NULL;
+}
+
+static chtype terminal_glyph(const char *mapping, bool alternate,
+			     char code, chtype native, chtype fallback)
+{
+	const char *p;
+
+	if (!native || !alternate)
+		return fallback;
+	for (p = mapping; p && p[0] && p[1]; p += 2)
+		if (p[0] == code)
+			return native;
+	return fallback;
+}
+
+static void glyph_setup(void)
+{
+	const char *mode = getenv("MENUCONFIG_GLYPHS");
+	const char *map = terminal_string("acsc");
+	bool alternate = terminal_string("smacs") && terminal_string("rmacs");
+
+	if (mode && strcmp(mode, "ascii") == 0)
+		map = NULL;
+
+#define GLYPH(field, name, code, fallback) \
+	glyphs.field = terminal_glyph(map, alternate, code, ACS_##name, fallback)
+	GLYPH(ulcorner, ULCORNER, 'l', '+');
+	GLYPH(llcorner, LLCORNER, 'm', '+');
+	GLYPH(urcorner, URCORNER, 'k', '+');
+	GLYPH(lrcorner, LRCORNER, 'j', '+');
+	GLYPH(hline, HLINE, 'q', '-');
+	GLYPH(vline, VLINE, 'x', '|');
+	GLYPH(ltee, LTEE, 't', '+');
+	GLYPH(rtee, RTEE, 'u', '+');
+	GLYPH(uarrow, UARROW, '-', '^');
+	GLYPH(darrow, DARROW, '.', 'v');
+	GLYPH(rarrow, RARROW, '+', '>');
+#undef GLYPH
+}
 
 static bool color_enabled;
 
@@ -276,7 +327,7 @@ void dialog_clear(void)
 
 		for (pos = dlg.subtitles; pos != NULL; pos = pos->next) {
 			if (skip == 0)
-				waddch(stdscr, ACS_RARROW);
+				waddch(stdscr, glyphs.rarrow);
 			else
 				skip--;
 
@@ -298,7 +349,7 @@ void dialog_clear(void)
 		}
 
 		for (i = len + 1; i < columns - 1; i++)
-			waddch(stdscr, ACS_HLINE);
+			waddch(stdscr, glyphs.hline);
 	}
 	wnoutrefresh(stdscr);
 }
@@ -349,6 +400,7 @@ int init_dialog(const char *backtitle)
 	}
 
 	dlg.backtitle = backtitle;
+	glyph_setup();
 	color_setup(getenv("MENUCONFIG_COLOR"));
 
 	keypad(stdscr, TRUE);
@@ -505,21 +557,21 @@ draw_box(WINDOW * win, int y, int x, int height, int width,
 		wmove(win, y + i, x);
 		for (j = 0; j < width; j++)
 			if (!i && !j)
-				waddch(win, border | ACS_ULCORNER);
+				waddch(win, border | glyphs.ulcorner);
 			else if (i == height - 1 && !j)
-				waddch(win, border | ACS_LLCORNER);
+				waddch(win, border | glyphs.llcorner);
 			else if (!i && j == width - 1)
-				waddch(win, box | ACS_URCORNER);
+				waddch(win, box | glyphs.urcorner);
 			else if (i == height - 1 && j == width - 1)
-				waddch(win, box | ACS_LRCORNER);
+				waddch(win, box | glyphs.lrcorner);
 			else if (!i)
-				waddch(win, border | ACS_HLINE);
+				waddch(win, border | glyphs.hline);
 			else if (i == height - 1)
-				waddch(win, box | ACS_HLINE);
+				waddch(win, box | glyphs.hline);
 			else if (!j)
-				waddch(win, border | ACS_VLINE);
+				waddch(win, border | glyphs.vline);
 			else if (j == width - 1)
-				waddch(win, box | ACS_VLINE);
+				waddch(win, box | glyphs.vline);
 			else
 				waddch(win, box | ' ');
 	}

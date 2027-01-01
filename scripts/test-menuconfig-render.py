@@ -29,12 +29,36 @@ with tempfile.TemporaryDirectory() as tmp:
                       ("util.c", "inputbox.c", "textbox.c", "menubox.c", "checklist.c")],
                     *shlex.split(flags["WHP_CURSES_LIBS"]),
                     "-o", str(binary)], check=True)
-    for mode in ("unknown-theme", "mono"):
+    # Build deliberately incomplete terminfo descriptions. Test the native
+    # default, forced ASCII, missing ACS, and one available graphics glyph.
+    database = Path(tmp) / "terminfo"
+    source = Path(tmp) / "whp.ti"
+    source.write_text(
+        "whp-noacs|WHP missing graphics,\n"
+        "    acsc@, smacs@, rmacs@, use=xterm-256color,\n"
+        "whp-partialacs|WHP partial graphics,\n"
+        "    acsc=qq, use=xterm-256color,\n"
+        "whp-nosmacs|WHP no graphics switching,\n"
+        "    smacs@, rmacs@, use=xterm-256color,\n"
+    )
+    subprocess.run(["tic", "-o", str(database), str(source)], check=True)
+    cases = [
+        ("unknown-theme", "xterm-256color", "auto", "native"),
+        ("mono", "xterm-256color", "auto", "native"),
+        ("unknown-theme", "xterm-256color", "ascii", "ascii"),
+        ("unknown-theme", "whp-noacs", "auto", "ascii"),
+        ("unknown-theme", "whp-partialacs", "auto", "partial"),
+        ("unknown-theme", "whp-nosmacs", "auto", "ascii"),
+    ]
+    for mode, terminal, glyph_mode, expected in cases:
         master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
-        env = dict(os.environ, TERM="xterm-256color", MENUCONFIG_COLOR=mode,
+        env = dict(os.environ, TERM=terminal, MENUCONFIG_COLOR=mode,
+                   MENUCONFIG_GLYPHS=glyph_mode,
                    LINES="30", COLUMNS="100", LC_ALL="C")
-        p = subprocess.Popen([str(binary), mode], stdin=slave, stdout=slave,
+        if terminal.startswith("whp-"):
+            env["TERMINFO"] = str(database)
+        p = subprocess.Popen([str(binary), mode, expected], stdin=slave, stdout=slave,
                              stderr=slave, env=env)
         os.close(slave)
         data = bytearray()
@@ -55,10 +79,10 @@ with tempfile.TemporaryDirectory() as tmp:
                     break
                 data.extend(chunk)
             assert p.wait(timeout=2) == 0 and b"rendering checks passed" in data, (
-                mode, bytes(data[-1500:]))
+                mode, terminal, glyph_mode, bytes(data[-1500:]))
         finally:
             if p.poll() is None:
                 p.kill()
                 p.wait()
             os.close(master)
-        print("SeaBIOS menuconfig rendering:", mode, "passed")
+        print("SeaBIOS menuconfig rendering:", mode, terminal, glyph_mode, "passed")

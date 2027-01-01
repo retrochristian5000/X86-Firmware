@@ -130,12 +130,12 @@ do_resize:
 		 dlg.dialog.atr, dlg.border.atr);
 
 	wattrset(dialog, dlg.border.atr);
-	mvwaddch(dialog, height - 3, 0, ACS_LTEE);
+	mvwaddch(dialog, height - 3, 0, glyphs.ltee);
 	for (i = 0; i < width - 2; i++)
-		waddch(dialog, ACS_HLINE);
+		waddch(dialog, glyphs.hline);
 	wattrset(dialog, dlg.dialog.atr);
 	wbkgdset(dialog, dlg.dialog.atr & A_COLOR);
-	waddch(dialog, ACS_RTEE);
+	waddch(dialog, glyphs.rtee);
 
 	print_title(dialog, title, width);
 
