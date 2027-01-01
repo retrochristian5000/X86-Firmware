@@ -65,6 +65,15 @@ make HOSTCC=clang HOST_CURSES_CFLAGS="-I$prefix/include -I$prefix/include/ncurse
      HOST_CURSES_LIBS="-L$prefix/lib -lncursesw" menuconfig
 ```
 
+The color palette is chosen from the active terminal description, not
+the OS. Menuconfig reuses identical foreground/background pairs and
+keeps borders, text and selections readable without depending on bold
+being rendered as a brighter color. If the terminal forbids alternate
+graphics or bold in color mode, those attributes are omitted. If it has
+too few pairs, the menu falls back to monochrome. To explicitly request
+the monochrome theme use `MENUCONFIG_COLOR=mono ./build.sh menuconfig`.
+The Terminal profile still controls the actual RGB values.
+
 Terminal fonts are selected by the terminal emulator, not ncurses or the
 firmware. Menuconfig checks the terminal's advertised alternate graphics
 characters and uses printable ASCII for missing mappings. If boxes or

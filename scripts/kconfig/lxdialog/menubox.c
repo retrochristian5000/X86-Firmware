@@ -114,7 +114,7 @@ static void print_arrows(WINDOW * win, int item_no, int scroll, int y, int x,
 		waddch(win, glyphs.uarrow);
 		waddstr(win, "(-)");
 	} else {
-		wattrset(win, dlg.menubox.atr);
+		wattrset(win, dlg.menubox_border.atr);
 		waddch(win, glyphs.hline);
 		waddch(win, glyphs.hline);
 		waddch(win, glyphs.hline);
@@ -199,9 +199,9 @@ do_resize:
 	mvwaddch(dialog, height - 3, 0, glyphs.ltee);
 	for (i = 0; i < width - 2; i++)
 		waddch(dialog, glyphs.hline);
-	wattrset(dialog, dlg.dialog.atr);
-	wbkgdset(dialog, dlg.dialog.atr & A_COLOR);
 	waddch(dialog, glyphs.rtee);
+	wattrset(dialog, dlg.dialog.atr);
+	wbkgdset(dialog, ' ' | (dlg.dialog.atr & A_COLOR));
 
 	print_title(dialog, title, width);
 
@@ -224,7 +224,7 @@ do_resize:
 
 	/* draw a box around the menu items */
 	draw_box(dialog, box_y, box_x, menu_height + 2, menu_width + 2,
-		 dlg.menubox_border.atr, dlg.menubox.atr);
+		 dlg.menubox.atr, dlg.menubox_border.atr);
 
 	if (menu_width >= 80)
 		item_x = (menu_width - 70) / 2;

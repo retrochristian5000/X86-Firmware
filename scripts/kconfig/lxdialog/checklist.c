@@ -74,7 +74,7 @@ static void print_arrows(WINDOW * win, int item_no, int scroll,
 		waddch(win, glyphs.uarrow);
 		waddstr(win, "(-)");
 	} else {
-		wattrset(win, dlg.menubox.atr);
+		wattrset(win, dlg.menubox_border.atr);
 		waddch(win, glyphs.hline);
 		waddch(win, glyphs.hline);
 		waddch(win, glyphs.hline);
@@ -160,8 +160,8 @@ do_resize:
 	mvwaddch(dialog, height - 3, 0, glyphs.ltee);
 	for (i = 0; i < width - 2; i++)
 		waddch(dialog, glyphs.hline);
-	wattrset(dialog, dlg.dialog.atr);
 	waddch(dialog, glyphs.rtee);
+	wattrset(dialog, dlg.dialog.atr);
 
 	print_title(dialog, title, width);
 
@@ -185,7 +185,7 @@ do_resize:
 
 	/* draw a box around the list items */
 	draw_box(dialog, box_y, box_x, list_height + 2, list_width + 2,
-		 dlg.menubox_border.atr, dlg.menubox.atr);
+		 dlg.menubox.atr, dlg.menubox_border.atr);
 
 	/* Find length of longest item in order to center checklist */
 	check_x = 0;

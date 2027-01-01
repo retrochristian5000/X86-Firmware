@@ -42,6 +42,12 @@ with tempfile.TemporaryDirectory() as tmp:
         "    acsc=qq, use=xterm-256color,\n"
         "whp-nosmacs|WHP no graphics switching,\n"
         "    smacs@, rmacs@, use=xterm-256color,\n"
+        "whp-smallpalette|WHP eight pairs,\n"
+        "    colors#8, pairs#8, use=xterm-256color,\n"
+        "whp-tinypalette|WHP two pairs,\n"
+        "    colors#8, pairs#2, use=xterm-256color,\n"
+        "whp-ncv|WHP incompatible color video attributes,\n"
+        "    ncv#288, use=xterm-256color,\n"
     )
     subprocess.run(["tic", "-o", str(database), str(source)], check=True)
     cases = [
@@ -65,7 +71,15 @@ with tempfile.TemporaryDirectory() as tmp:
         ("unknown-theme", "xterm-256color", "auto", "native", utf8),
         ("unknown-theme", "xterm-256color", "ascii", "ascii", utf8),
     ]
-    for mode, terminal, glyph_mode, expected, loc in cases:
+    cases = [(*case, "normal") for case in cases] + [
+        ("classic", "xterm-256color", "auto", "native", "C", "normal"),
+        ("blackbg", "xterm-256color", "auto", "native", "C", "normal"),
+        ("unknown-theme", "whp-smallpalette", "auto", "native", "C", "normal"),
+        ("blackbg", "whp-smallpalette", "auto", "native", "C", "normal"),
+        ("unknown-theme", "whp-tinypalette", "auto", "native", "C", "fallback"),
+        ("unknown-theme", "whp-ncv", "auto", "ascii", "C", "no-bold"),
+    ]
+    for mode, terminal, glyph_mode, expected, loc, palette in cases:
         master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
         env = dict(os.environ, TERM=terminal, MENUCONFIG_COLOR=mode,
@@ -75,7 +89,7 @@ with tempfile.TemporaryDirectory() as tmp:
             env["WHP_TEST_REQUIRE_WIDE"] = "1"
         if terminal.startswith("whp-"):
             env["TERMINFO"] = str(database)
-        p = subprocess.Popen([str(binary), mode, expected], stdin=slave, stdout=slave,
+        p = subprocess.Popen([str(binary), mode, expected, palette], stdin=slave, stdout=slave,
                              stderr=slave, env=env)
         os.close(slave)
         data = bytearray()

@@ -67,8 +67,8 @@ do_resize:
 	mvwaddch(dialog, height - 3, 0, glyphs.ltee);
 	for (i = 0; i < width - 2; i++)
 		waddch(dialog, glyphs.hline);
-	wattrset(dialog, dlg.dialog.atr);
 	waddch(dialog, glyphs.rtee);
+	wattrset(dialog, dlg.dialog.atr);
 
 	print_title(dialog, title, width);
 

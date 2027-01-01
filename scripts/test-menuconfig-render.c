@@ -12,22 +12,54 @@ int main(int argc, char **argv)
 	chtype before, after;
 	char empty[] = "";
 	int keys[] = { 0 };
-	bool mono = argc > 1 && !strcmp(argv[1], "mono");
+	const char *theme = argc > 1 ? argv[1] : "unknown-theme";
+	const char *palette = argc > 3 ? argv[3] : "normal";
+	bool mono = !strcmp(theme, "mono") || !strcmp(palette, "fallback");
+	bool no_bold = !strcmp(palette, "no-bold");
 	const char *mode = argc > 2 ? argv[2] : "native";
 	bool ascii = !strcmp(mode, "ascii");
 	bool partial = !strcmp(mode, "partial");
 
 	assert(setlocale(LC_ALL, "") != NULL);
 	assert(init_dialog("SeaBIOS menuconfig regression") == 0);
-	assert(dlg.title.hl || mono);
 	if (!mono) {
-		short fg, bg;
+		struct dialog_color *roles[] = {
+			&dlg.screen, &dlg.shadow, &dlg.dialog, &dlg.title, &dlg.border,
+			&dlg.button_active, &dlg.button_inactive, &dlg.button_key_active,
+			&dlg.button_key_inactive, &dlg.button_label_active,
+			&dlg.button_label_inactive, &dlg.inputbox, &dlg.inputbox_border,
+			&dlg.searchbox, &dlg.searchbox_title, &dlg.searchbox_border,
+			&dlg.position_indicator, &dlg.menubox, &dlg.menubox_border,
+			&dlg.item, &dlg.item_selected, &dlg.tag, &dlg.tag_selected,
+			&dlg.tag_key, &dlg.tag_key_selected, &dlg.check,
+			&dlg.check_selected, &dlg.uarrow, &dlg.darrow,
+		};
+		size_t j, k;
 
-		assert(PAIR_NUMBER(dlg.title.atr) > 0);
-		assert(pair_content(PAIR_NUMBER(dlg.title.atr), &fg, &bg) == OK);
-		assert(fg == COLOR_BLUE && bg == COLOR_WHITE);
+		for (j = 0; j < sizeof(roles) / sizeof(roles[0]); j++) {
+			short fg, bg, pair = PAIR_NUMBER(roles[j]->atr);
+
+			assert(pair > 0 && pair < COLOR_PAIRS);
+			assert(pair_content(pair, &fg, &bg) == OK);
+			assert(fg == roles[j]->fg && bg == roles[j]->bg);
+			assert(fg != bg); /* Visible even when bold is just a font. */
+			if (no_bold)
+				assert(!(roles[j]->atr & A_BOLD));
+			for (k = 0; k < j; k++)
+				if (roles[k]->fg == fg && roles[k]->bg == bg)
+					assert(pair == PAIR_NUMBER(roles[k]->atr));
+		}
+		if (!strcmp(theme, "blackbg"))
+			assert(dlg.title.bg == COLOR_BLACK);
+		else if (!strcmp(theme, "classic"))
+			assert(dlg.title.fg == COLOR_BLACK && dlg.title.bg == COLOR_WHITE);
+		else
+			assert(dlg.title.fg == COLOR_BLUE && dlg.title.bg == COLOR_WHITE);
+		assert(PAIR_NUMBER(dlg.item_selected.atr) != PAIR_NUMBER(dlg.item.atr));
 	} else {
 		assert(PAIR_NUMBER(dlg.title.atr) == 0);
+		assert(PAIR_NUMBER(dlg.item_selected.atr) == 0);
+		assert(dlg.item_selected.atr != dlg.item.atr);
 	}
 
 	/* Test the selected cells, not just curses' compiled ACS macros.
@@ -52,6 +84,10 @@ int main(int argc, char **argv)
 	       glyphs.hline);
 	assert((mvwinch(curscr, 2, 1) & (A_CHARTEXT | A_ALTCHARSET)) ==
 	       glyphs.vline);
+	/* All four edges use the border pair, not the body's foreground. */
+	assert(PAIR_NUMBER(mvwinch(curscr, 1, 12)) == PAIR_NUMBER(dlg.border.atr));
+	assert(PAIR_NUMBER(mvwinch(curscr, 5, 2)) == PAIR_NUMBER(dlg.border.atr));
+	assert(PAIR_NUMBER(mvwinch(curscr, 2, 12)) == PAIR_NUMBER(dlg.border.atr));
 	delwin(win);
 
 	win = newwin(5, 12, 0, 0);
@@ -61,6 +97,12 @@ int main(int argc, char **argv)
 	after = mvwinch(win, rows - 1, cols - 1);
 	assert((after & A_CHARTEXT) == ' ');
 	assert(PAIR_NUMBER(after) == PAIR_NUMBER(dlg.dialog.atr));
+	/* Setting a background must not leak bold/reverse into future text. */
+	attr_clear(win, dlg.item_selected.atr | A_BOLD | A_REVERSE);
+	wattrset(win, dlg.item.atr);
+	assert(mvwaddch(win, 0, 0, 'x') == OK);
+	assert(!(mvwinch(win, 0, 0) & (A_BOLD | A_REVERSE)));
+	attr_clear(win, dlg.dialog.atr);
 	/* The shadow overlaps a line glyph at the bottom edge. */
 	assert(mvwaddch(win, 3, 10, glyphs.hline) == OK);
 	before = mvwinch(win, 3, 10);

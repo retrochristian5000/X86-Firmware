@@ -121,7 +121,7 @@ do_resize:
 		return -ERRDISPLAYTOOSMALL;
 	}
 	wattrset(box, dlg.dialog.atr);
-	wbkgdset(box, dlg.dialog.atr & A_COLOR);
+	wbkgdset(box, ' ' | (dlg.dialog.atr & A_COLOR));
 
 	keypad(box, TRUE);
 
@@ -133,9 +133,9 @@ do_resize:
 	mvwaddch(dialog, height - 3, 0, glyphs.ltee);
 	for (i = 0; i < width - 2; i++)
 		waddch(dialog, glyphs.hline);
-	wattrset(dialog, dlg.dialog.atr);
-	wbkgdset(dialog, dlg.dialog.atr & A_COLOR);
 	waddch(dialog, glyphs.rtee);
+	wattrset(dialog, dlg.dialog.atr);
+	wbkgdset(dialog, ' ' | (dlg.dialog.atr & A_COLOR));
 
 	print_title(dialog, title, width);
 

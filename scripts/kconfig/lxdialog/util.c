@@ -33,6 +33,19 @@ int saved_x, saved_y;
 
 struct dialog_info dlg;
 struct dialog_glyphs glyphs;
+static bool color_enabled;
+
+/* terminfo's no_color_video bits: bold (5), alternate charset (8).
+ * They describe the terminal, not whether curses exports the macros. */
+#define NCV_BOLD (1 << 5)
+#define NCV_ALTCHARSET (1 << 8)
+
+static bool color_forbids(int capability)
+{
+	int ncv = tigetnum("ncv");
+
+	return ncv >= 0 && (ncv & capability);
+}
 
 /* Curses supplies cell/terminal mappings, not physical fonts. Some terminals
  * report no alternate character set, or only a partial acsc table. Do not
@@ -65,7 +78,8 @@ static void glyph_setup(void)
 	const char *map = terminal_string("acsc");
 	bool alternate = terminal_string("smacs") && terminal_string("rmacs");
 
-	if (mode && strcmp(mode, "ascii") == 0)
+	if ((mode && strcmp(mode, "ascii") == 0) ||
+	    (color_enabled && color_forbids(NCV_ALTCHARSET)))
 		map = NULL;
 
 #define GLYPH(field, name, code, fallback) \
@@ -197,39 +211,44 @@ int dialog_text_put(WINDOW *win, const char *s, size_t n, int skip, int cols)
 	return written;
 }
 
-static bool color_enabled;
-
 static void set_mono_theme(void)
 {
+	chtype supported = termattrs();
+	chtype highlight = supported & A_REVERSE ? A_REVERSE :
+			    supported & A_STANDOUT ? A_STANDOUT :
+			    supported & A_BOLD ? A_BOLD : A_NORMAL;
+	chtype bold = supported & A_BOLD;
+	chtype dim = supported & A_DIM;
+
 	dlg.screen.atr = A_NORMAL;
 	dlg.shadow.atr = A_NORMAL;
 	dlg.dialog.atr = A_NORMAL;
-	dlg.title.atr = A_BOLD;
+	dlg.title.atr = bold;
 	dlg.border.atr = A_NORMAL;
-	dlg.button_active.atr = A_REVERSE;
-	dlg.button_inactive.atr = A_DIM;
-	dlg.button_key_active.atr = A_REVERSE;
-	dlg.button_key_inactive.atr = A_BOLD;
-	dlg.button_label_active.atr = A_REVERSE;
+	dlg.button_active.atr = highlight;
+	dlg.button_inactive.atr = dim;
+	dlg.button_key_active.atr = highlight;
+	dlg.button_key_inactive.atr = bold;
+	dlg.button_label_active.atr = highlight;
 	dlg.button_label_inactive.atr = A_NORMAL;
 	dlg.inputbox.atr = A_NORMAL;
 	dlg.inputbox_border.atr = A_NORMAL;
 	dlg.searchbox.atr = A_NORMAL;
-	dlg.searchbox_title.atr = A_BOLD;
+	dlg.searchbox_title.atr = bold;
 	dlg.searchbox_border.atr = A_NORMAL;
-	dlg.position_indicator.atr = A_BOLD;
+	dlg.position_indicator.atr = bold;
 	dlg.menubox.atr = A_NORMAL;
 	dlg.menubox_border.atr = A_NORMAL;
 	dlg.item.atr = A_NORMAL;
-	dlg.item_selected.atr = A_REVERSE;
-	dlg.tag.atr = A_BOLD;
-	dlg.tag_selected.atr = A_REVERSE;
-	dlg.tag_key.atr = A_BOLD;
-	dlg.tag_key_selected.atr = A_REVERSE;
-	dlg.check.atr = A_BOLD;
-	dlg.check_selected.atr = A_REVERSE;
-	dlg.uarrow.atr = A_BOLD;
-	dlg.darrow.atr = A_BOLD;
+	dlg.item_selected.atr = highlight;
+	dlg.tag.atr = bold;
+	dlg.tag_selected.atr = highlight;
+	dlg.tag_key.atr = bold;
+	dlg.tag_key_selected.atr = highlight;
+	dlg.check.atr = bold;
+	dlg.check_selected.atr = highlight;
+	dlg.uarrow.atr = bold;
+	dlg.darrow.atr = bold;
 }
 
 #define DLG_COLOR(dialog, f, b, h) \
@@ -241,77 +260,77 @@ do {                               \
 
 static void set_classic_theme(void)
 {
-	DLG_COLOR(screen,                COLOR_CYAN,   COLOR_BLUE,   true);
-	DLG_COLOR(shadow,                COLOR_BLACK,  COLOR_BLACK,  true);
-	DLG_COLOR(dialog,                COLOR_BLACK,  COLOR_WHITE,  false);
-	DLG_COLOR(title,                 COLOR_YELLOW, COLOR_WHITE,  true);
-	DLG_COLOR(border,                COLOR_WHITE,  COLOR_WHITE,  true);
-	DLG_COLOR(button_active,         COLOR_WHITE,  COLOR_BLUE,   true);
-	DLG_COLOR(button_inactive,       COLOR_BLACK,  COLOR_WHITE,  false);
-	DLG_COLOR(button_key_active,     COLOR_WHITE,  COLOR_BLUE,   true);
-	DLG_COLOR(button_key_inactive,   COLOR_RED,    COLOR_WHITE,  false);
-	DLG_COLOR(button_label_active,   COLOR_YELLOW, COLOR_BLUE,   true);
-	DLG_COLOR(button_label_inactive, COLOR_BLACK,  COLOR_WHITE,  true);
-	DLG_COLOR(inputbox,              COLOR_BLACK,  COLOR_WHITE,  false);
-	DLG_COLOR(inputbox_border,       COLOR_BLACK,  COLOR_WHITE,  false);
-	DLG_COLOR(searchbox,             COLOR_BLACK,  COLOR_WHITE,  false);
-	DLG_COLOR(searchbox_title,       COLOR_YELLOW, COLOR_WHITE,  true);
-	DLG_COLOR(searchbox_border,      COLOR_WHITE,  COLOR_WHITE,  true);
-	DLG_COLOR(position_indicator,    COLOR_YELLOW, COLOR_WHITE,  true);
-	DLG_COLOR(menubox,               COLOR_BLACK,  COLOR_WHITE,  false);
-	DLG_COLOR(menubox_border,        COLOR_WHITE,  COLOR_WHITE,  true);
-	DLG_COLOR(item,                  COLOR_BLACK,  COLOR_WHITE,  false);
-	DLG_COLOR(item_selected,         COLOR_WHITE,  COLOR_BLUE,   true);
-	DLG_COLOR(tag,                   COLOR_YELLOW, COLOR_WHITE,  true);
-	DLG_COLOR(tag_selected,          COLOR_YELLOW, COLOR_BLUE,   true);
-	DLG_COLOR(tag_key,               COLOR_YELLOW, COLOR_WHITE,  true);
-	DLG_COLOR(tag_key_selected,      COLOR_YELLOW, COLOR_BLUE,   true);
-	DLG_COLOR(check,                 COLOR_BLACK,  COLOR_WHITE,  false);
-	DLG_COLOR(check_selected,        COLOR_WHITE,  COLOR_BLUE,   true);
-	DLG_COLOR(uarrow,                COLOR_GREEN,  COLOR_WHITE,  true);
-	DLG_COLOR(darrow,                COLOR_GREEN,  COLOR_WHITE,  true);
+	DLG_COLOR(screen,                 COLOR_CYAN,   COLOR_BLUE,   true);
+	DLG_COLOR(shadow,                 COLOR_WHITE,  COLOR_BLACK,  false);
+	DLG_COLOR(dialog,                 COLOR_BLACK,  COLOR_WHITE,  false);
+	DLG_COLOR(title,                  COLOR_BLACK,  COLOR_WHITE,  true);
+	DLG_COLOR(border,                 COLOR_BLUE,   COLOR_WHITE,  true);
+	DLG_COLOR(button_active,          COLOR_WHITE,  COLOR_BLUE,   true);
+	DLG_COLOR(button_inactive,        COLOR_BLACK,  COLOR_WHITE,  false);
+	DLG_COLOR(button_key_active,      COLOR_WHITE,  COLOR_BLUE,   true);
+	DLG_COLOR(button_key_inactive,    COLOR_BLUE,   COLOR_WHITE,  false);
+	DLG_COLOR(button_label_active,    COLOR_YELLOW, COLOR_BLUE,   true);
+	DLG_COLOR(button_label_inactive,  COLOR_BLACK,  COLOR_WHITE,  true);
+	DLG_COLOR(inputbox,               COLOR_BLACK,  COLOR_WHITE,  false);
+	DLG_COLOR(inputbox_border,        COLOR_BLACK,  COLOR_WHITE,  false);
+	DLG_COLOR(searchbox,              COLOR_BLACK,  COLOR_WHITE,  false);
+	DLG_COLOR(searchbox_title,        COLOR_BLACK,  COLOR_WHITE,  true);
+	DLG_COLOR(searchbox_border,       COLOR_BLUE,   COLOR_WHITE,  true);
+	DLG_COLOR(position_indicator,     COLOR_BLACK,  COLOR_WHITE,  true);
+	DLG_COLOR(menubox,                COLOR_BLACK,  COLOR_WHITE,  false);
+	DLG_COLOR(menubox_border,         COLOR_BLUE,   COLOR_WHITE,  true);
+	DLG_COLOR(item,                   COLOR_BLACK,  COLOR_WHITE,  false);
+	DLG_COLOR(item_selected,          COLOR_WHITE,  COLOR_BLUE,   true);
+	DLG_COLOR(tag,                    COLOR_BLACK,  COLOR_WHITE,  true);
+	DLG_COLOR(tag_selected,           COLOR_YELLOW, COLOR_BLUE,   true);
+	DLG_COLOR(tag_key,                COLOR_BLUE,   COLOR_WHITE,  true);
+	DLG_COLOR(tag_key_selected,       COLOR_YELLOW, COLOR_BLUE,   true);
+	DLG_COLOR(check,                  COLOR_BLACK,  COLOR_WHITE,  false);
+	DLG_COLOR(check_selected,         COLOR_WHITE,  COLOR_BLUE,   true);
+	DLG_COLOR(uarrow,                 COLOR_BLUE,   COLOR_WHITE,  true);
+	DLG_COLOR(darrow,                 COLOR_BLUE,   COLOR_WHITE,  true);
 }
 
 static void set_blackbg_theme(void)
 {
-	DLG_COLOR(screen, COLOR_RED,   COLOR_BLACK, true);
-	DLG_COLOR(shadow, COLOR_BLACK, COLOR_BLACK, false);
-	DLG_COLOR(dialog, COLOR_WHITE, COLOR_BLACK, false);
-	DLG_COLOR(title,  COLOR_RED,   COLOR_BLACK, false);
-	DLG_COLOR(border, COLOR_BLACK, COLOR_BLACK, true);
+	DLG_COLOR(screen,                 COLOR_CYAN,   COLOR_BLACK,  true);
+	DLG_COLOR(shadow,                 COLOR_WHITE,  COLOR_BLACK,  false);
+	DLG_COLOR(dialog,                 COLOR_WHITE,  COLOR_BLACK,  false);
+	DLG_COLOR(title,                  COLOR_CYAN,   COLOR_BLACK,  false);
+	DLG_COLOR(border,                 COLOR_CYAN,   COLOR_BLACK,  true);
 
-	DLG_COLOR(button_active,         COLOR_YELLOW, COLOR_RED,   false);
-	DLG_COLOR(button_inactive,       COLOR_YELLOW, COLOR_BLACK, false);
-	DLG_COLOR(button_key_active,     COLOR_YELLOW, COLOR_RED,   true);
-	DLG_COLOR(button_key_inactive,   COLOR_RED,    COLOR_BLACK, false);
-	DLG_COLOR(button_label_active,   COLOR_WHITE,  COLOR_RED,   false);
-	DLG_COLOR(button_label_inactive, COLOR_BLACK,  COLOR_BLACK, true);
+	DLG_COLOR(button_active,          COLOR_YELLOW, COLOR_RED,    false);
+	DLG_COLOR(button_inactive,        COLOR_YELLOW, COLOR_BLACK,  false);
+	DLG_COLOR(button_key_active,      COLOR_YELLOW, COLOR_RED,    true);
+	DLG_COLOR(button_key_inactive,    COLOR_CYAN,   COLOR_BLACK,  false);
+	DLG_COLOR(button_label_active,    COLOR_WHITE,  COLOR_RED,    false);
+	DLG_COLOR(button_label_inactive,  COLOR_WHITE,  COLOR_BLACK,  true);
 
-	DLG_COLOR(inputbox,         COLOR_YELLOW, COLOR_BLACK, false);
-	DLG_COLOR(inputbox_border,  COLOR_YELLOW, COLOR_BLACK, false);
+	DLG_COLOR(inputbox,               COLOR_YELLOW, COLOR_BLACK,  false);
+	DLG_COLOR(inputbox_border,        COLOR_CYAN,   COLOR_BLACK,  false);
 
-	DLG_COLOR(searchbox,        COLOR_YELLOW, COLOR_BLACK, false);
-	DLG_COLOR(searchbox_title,  COLOR_YELLOW, COLOR_BLACK, true);
-	DLG_COLOR(searchbox_border, COLOR_BLACK,  COLOR_BLACK, true);
+	DLG_COLOR(searchbox,              COLOR_YELLOW, COLOR_BLACK,  false);
+	DLG_COLOR(searchbox_title,        COLOR_YELLOW, COLOR_BLACK,  true);
+	DLG_COLOR(searchbox_border,       COLOR_CYAN,   COLOR_BLACK,  true);
 
-	DLG_COLOR(position_indicator, COLOR_RED, COLOR_BLACK,  false);
+	DLG_COLOR(position_indicator,     COLOR_CYAN,   COLOR_BLACK,  false);
 
-	DLG_COLOR(menubox,          COLOR_YELLOW, COLOR_BLACK, false);
-	DLG_COLOR(menubox_border,   COLOR_BLACK,  COLOR_BLACK, true);
+	DLG_COLOR(menubox,                COLOR_YELLOW, COLOR_BLACK,  false);
+	DLG_COLOR(menubox_border,         COLOR_CYAN,   COLOR_BLACK,  true);
 
-	DLG_COLOR(item,             COLOR_WHITE, COLOR_BLACK, false);
-	DLG_COLOR(item_selected,    COLOR_WHITE, COLOR_RED,   false);
+	DLG_COLOR(item,                   COLOR_WHITE,  COLOR_BLACK,  false);
+	DLG_COLOR(item_selected,          COLOR_WHITE,  COLOR_RED,    false);
 
-	DLG_COLOR(tag,              COLOR_RED,    COLOR_BLACK, false);
-	DLG_COLOR(tag_selected,     COLOR_YELLOW, COLOR_RED,   true);
-	DLG_COLOR(tag_key,          COLOR_RED,    COLOR_BLACK, false);
-	DLG_COLOR(tag_key_selected, COLOR_YELLOW, COLOR_RED,   true);
+	DLG_COLOR(tag,                    COLOR_CYAN,   COLOR_BLACK,  false);
+	DLG_COLOR(tag_selected,           COLOR_YELLOW, COLOR_RED,    true);
+	DLG_COLOR(tag_key,                COLOR_CYAN,   COLOR_BLACK,  false);
+	DLG_COLOR(tag_key_selected,       COLOR_YELLOW, COLOR_RED,    true);
 
-	DLG_COLOR(check,            COLOR_YELLOW, COLOR_BLACK, false);
-	DLG_COLOR(check_selected,   COLOR_YELLOW, COLOR_RED,   true);
+	DLG_COLOR(check,                  COLOR_YELLOW, COLOR_BLACK,  false);
+	DLG_COLOR(check_selected,         COLOR_YELLOW, COLOR_RED,    true);
 
-	DLG_COLOR(uarrow, COLOR_RED, COLOR_BLACK, false);
-	DLG_COLOR(darrow, COLOR_RED, COLOR_BLACK, false);
+	DLG_COLOR(uarrow,                 COLOR_CYAN,   COLOR_BLACK,  false);
+	DLG_COLOR(darrow,                 COLOR_CYAN,   COLOR_BLACK,  false);
 }
 
 static void set_bluetitle_theme(void)
@@ -378,19 +397,34 @@ static bool init_dialog_colors(void)
 		&dlg.uarrow,
 		&dlg.darrow,
 	};
-	size_t i;
+	size_t i, j;
+	short next = 1;
+	chtype bold = termattrs() & A_BOLD;
 
-	/* Pair zero is reserved. Never select an uninitialized color pair,
-	 * even on a terminal that advertises color but has a small palette. */
-	if (COLORS < 8 || COLOR_PAIRS <= sizeof(colors) / sizeof(colors[0]))
+	/* Pair zero is reserved. Reuse identical foreground/background pairs
+	 * instead of exhausting a terminal's palette with duplicate roles.
+	 * A_BOLD can mean a heavier font rather than a brighter palette entry;
+	 * never rely on it for foreground/background contrast. */
+	if (color_forbids(NCV_BOLD))
+		bold = 0;
+	if (COLORS < 8 || COLOR_PAIRS < 2)
 		return false;
 	for (i = 0; i < sizeof(colors) / sizeof(colors[0]); i++) {
 		struct dialog_color *color = colors[i];
-		short pair = i + 1;
+		short pair;
 
-		if (init_pair(pair, color->fg, color->bg) == ERR)
-			return false;
-		color->atr = COLOR_PAIR(pair) | (color->hl ? A_BOLD : 0);
+		for (j = 0; j < i; j++)
+			if (colors[j]->fg == color->fg && colors[j]->bg == color->bg)
+				break;
+		if (j < i)
+			pair = PAIR_NUMBER(colors[j]->atr);
+		else {
+			pair = next++;
+			if (pair >= COLOR_PAIRS || PAIR_NUMBER(COLOR_PAIR(pair)) != pair ||
+			    init_pair(pair, color->fg, color->bg) == ERR)
+				return false;
+		}
+		color->atr = COLOR_PAIR(pair) | (color->hl ? bold : 0);
 	}
 	return true;
 }
@@ -410,7 +444,8 @@ static void color_setup(const char *theme)
  * through the lower-right cell (which may wrap or return ERR). */
 void attr_clear(WINDOW *win, chtype attr)
 {
-	wbkgdset(win, ' ' | attr);
+	/* A background attribute is ORed into subsequently drawn cells. */
+	wbkgdset(win, ' ' | (attr & A_COLOR));
 	werase(win);
 	wattrset(win, attr);
 }
@@ -522,9 +557,9 @@ int init_dialog(const char *backtitle)
 	}
 
 	dlg.backtitle = backtitle;
+	color_setup(getenv("MENUCONFIG_COLOR"));
 	glyph_setup();
 	text_setup();
-	color_setup(getenv("MENUCONFIG_COLOR"));
 
 	keypad(stdscr, TRUE);
 	cbreak();
@@ -684,17 +719,17 @@ draw_box(WINDOW * win, int y, int x, int height, int width,
 			else if (i == height - 1 && !j)
 				waddch(win, border | glyphs.llcorner);
 			else if (!i && j == width - 1)
-				waddch(win, box | glyphs.urcorner);
+				waddch(win, border | glyphs.urcorner);
 			else if (i == height - 1 && j == width - 1)
-				waddch(win, box | glyphs.lrcorner);
+				waddch(win, border | glyphs.lrcorner);
 			else if (!i)
 				waddch(win, border | glyphs.hline);
 			else if (i == height - 1)
-				waddch(win, box | glyphs.hline);
+				waddch(win, border | glyphs.hline);
 			else if (!j)
 				waddch(win, border | glyphs.vline);
 			else if (j == width - 1)
-				waddch(win, box | glyphs.vline);
+				waddch(win, border | glyphs.vline);
 			else
 				waddch(win, box | ' ');
 	}
