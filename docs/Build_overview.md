@@ -406,6 +406,12 @@ SeaBIOS payload build, independently of the native HOSTCC selection.
 This happens before any PATH-based x86 compiler discovery, so an ARM64e
 host does not need an installed x86 cross compiler to enter the build.
 Normal ROM and menuconfig builds remain lazy and do not build LLVM.
+The native host bootstrap builds only Clang (with its `clang++` driver
+alias), resource headers, and required compiler build-time dependencies.
+It does not build the LLVM archive tools, linker, analysis utilities,
+extra drivers, runtimes, or a full native LLVM installation. The GNU target
+provider supplies the x86 archive, assembler, and linker tools. The host
+profile is part of the cache key.
 
 ```sh
 GRUB_HOST_ARCH=arm64e ./build.sh  # with hybrid ISO selected on Apple Silicon

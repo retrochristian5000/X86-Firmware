@@ -17,7 +17,7 @@ Usage: ./build.sh [build|menuconfig|menuconfig-diagnose|configure-build|olddefco
   configure-build  Open menuconfig, then build after it exits successfully.
   olddefconfig     Apply Kconfig defaults without a terminal.
   grub-payload     Build Multiboot ELF and framebuffer VGA ROM in out/grub-payload/.
-  host-llvm        Build native pinned LLVM/Clang into OUTPUT_DIRECTORY.
+  host-llvm        Build only pinned native Clang/C++ and headers into OUTPUT_DIRECTORY.
   cross-gcc        Build pinned freestanding C cross-GCC: OUTPUT_DIRECTORY TARGET.
   grub-tools       Build pinned IA32 and x86-64 GRUB EFI tools into OUTPUT_DIRECTORY.
   grub-iso         Assemble a dual-UEFI ISO from TOOL_CONFIG PAYLOAD OUTPUT_ISO.

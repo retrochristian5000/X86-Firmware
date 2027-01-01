@@ -56,7 +56,29 @@ source "$root/scripts/host-sdk.bash"
 if [[ "$host_os" == Darwin ]]; then
     arch_args+=("-DCMAKE_OSX_SYSROOT=$SDKROOT")
 fi
-identity="$(printf '%s\n' schema=2 "$pin" "$host_os" "$requested" "$target" "$cmake_cmd" "$ninja_cmd" "$seed_cc" "$seed_cxx" "${SDKROOT-}" "$host_sdk_identity" "${MACOSX_DEPLOYMENT_TARGET-}"; "$seed_cc" --version; "$seed_cxx" --version; "$cmake_cmd" --version; "$ninja_cmd" --version)"
+# Only the host driver and its compiler-generated/resource headers are
+# requested. LLVM_INCLUDE_TOOLS must remain ON: LLVM loads the Clang
+# project from its tools directory, while LLVM_BUILD_TOOLS controls the
+# default tool build. TableGen and other real compiler dependencies
+# remain reachable through the explicit clang target.
+native_targets=(clang clang-resource-headers)
+native_profile=(
+    "-DLLVM_TARGETS_TO_BUILD=$target"
+    -DLLVM_ENABLE_PROJECTS=clang
+    -DLLVM_INCLUDE_TOOLS=ON -DLLVM_BUILD_TOOLS=OFF
+    -DLLVM_TOOL_LLVM_DRIVER_BUILD=OFF
+    -DLLVM_INCLUDE_UTILS=OFF -DLLVM_BUILD_UTILS=OFF
+    -DLLVM_INCLUDE_RUNTIMES=OFF -DLLVM_ENABLE_RUNTIMES=
+    -DLLVM_ENABLE_BINDINGS=OFF
+    -DLLVM_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_EXAMPLES=OFF
+    -DLLVM_INCLUDE_BENCHMARKS=OFF -DLLVM_INCLUDE_DOCS=OFF
+    -DLLVM_ENABLE_ZLIB=OFF -DLLVM_ENABLE_ZSTD=OFF -DLLVM_ENABLE_LIBXML2=OFF
+    -DLLVM_ENABLE_LIBEDIT=OFF -DLLVM_ENABLE_LIBPFM=OFF
+    -DCLANG_BUILD_TOOLS=OFF -DCLANG_LINKS_TO_CREATE=clang++
+    -DCLANG_ENABLE_STATIC_ANALYZER=OFF
+)
+identity="$(printf '%s\n' schema=3 "$pin" "$host_os" "$requested" "$target" "$cmake_cmd" "$ninja_cmd" "$seed_cc" "$seed_cxx" "${SDKROOT-}" "$host_sdk_identity" "${MACOSX_DEPLOYMENT_TARGET-}" \
+    "${native_profile[@]}" "targets=${native_targets[*]}"; "$seed_cc" --version; "$seed_cxx" --version; "$cmake_cmd" --version; "$ninja_cmd" --version)"
 key="$(printf '%s\n' "$identity" | python3 -c 'import hashlib,sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())')"
 build="$out/$pin-$key"
 bin="$build/bin"
@@ -86,11 +108,9 @@ fi
     unset CC CXX CFLAGS CXXFLAGS CPPFLAGS LDFLAGS AS LD AR NM RANLIB
     "$cmake_cmd" -S "$src/llvm" -B "$build" -G Ninja \
         "-DCMAKE_MAKE_PROGRAM=$ninja_cmd" "-DCMAKE_C_COMPILER=$seed_cc" "-DCMAKE_CXX_COMPILER=$seed_cxx" \
-        -DCMAKE_BUILD_TYPE=Release "-DLLVM_TARGETS_TO_BUILD=$target" -DLLVM_ENABLE_PROJECTS=clang \
-        -DLLVM_INCLUDE_TESTS=OFF -DLLVM_INCLUDE_EXAMPLES=OFF -DLLVM_INCLUDE_BENCHMARKS=OFF \
-        -DLLVM_INCLUDE_DOCS=OFF -DLLVM_ENABLE_ZLIB=OFF -DLLVM_ENABLE_ZSTD=OFF -DLLVM_ENABLE_LIBXML2=OFF \
+        -DCMAKE_BUILD_TYPE=Release "${native_profile[@]}" \
         ${arch_args[@]+"${arch_args[@]}"}
-    "$cmake_cmd" --build "$build" --target clang clang-resource-headers llvm-ar llvm-nm --parallel "$jobs"
+    "$cmake_cmd" --build "$build" --target "${native_targets[@]}" --parallel "$jobs"
 ) >&2
 validate || die "source-built native Clang failed host C/C++ execution or ABI validation"
 printf '%s\n' "$identity" > "$build/.whp-host-llvm"

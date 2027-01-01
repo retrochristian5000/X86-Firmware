@@ -26,6 +26,10 @@ set -eu
 if [[ "$1" == --version ]]; then echo 'cmake version fixture'; exit; fi
 printf '%s\n' "$*" >> "$TEST_LOG"
 if [[ "$1" == --build ]]; then
+    # The firmware bootstrap may build compiler dependencies, not extra tools.
+    [[ $# == 7 && "$3" == --target && "$4" == clang && "$5" == clang-resource-headers && "$6" == --parallel ]] || {
+        printf "unexpected native LLVM build targets: %s\n" "$*" >&2; exit 12;
+    }
     bin="$2/bin"
     mkdir -p "$bin"
     for tool in clang clang++; do
@@ -47,7 +51,13 @@ bin="$(cd "$fixture" && ./build.sh host-llvm "$tmp/output")"
 test -x "$bin/clang"
 test "$bin" = "$(cd "$fixture" && ./build.sh host-llvm "$tmp/output")"
 test "$(wc -l < "$TEST_LOG")" = 2
-grep -q -- '-DLLVM_ENABLE_PROJECTS=clang' "$TEST_LOG"
+grep -Fxq 'targets=clang clang-resource-headers' "$(dirname "$bin")/.whp-host-llvm"
+for option in -DLLVM_ENABLE_PROJECTS=clang -DLLVM_BUILD_TOOLS=OFF \
+    -DCLANG_BUILD_TOOLS=OFF -DCLANG_LINKS_TO_CREATE=clang++ \
+    -DLLVM_INCLUDE_TOOLS=ON -DLLVM_INCLUDE_UTILS=OFF \
+    -DLLVM_INCLUDE_RUNTIMES=OFF -DLLVM_ENABLE_BINDINGS=OFF; do
+    grep -Fq -- "$option" "$TEST_LOG"
+done
 # Exercise the Darwin route without introducing a fake target sysroot.
 mkdir -p "$tmp/sdk with spaces/usr/include" "$tmp/sdk with spaces/usr/lib" "$tmp/darwin"
 touch "$tmp/sdk with spaces/usr/include/stdio.h" "$tmp/sdk with spaces/usr/lib/libSystem.tbd"

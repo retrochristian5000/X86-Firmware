@@ -61,8 +61,23 @@ jobs:
           bash scripts/test-host-llvm.bash
           bash scripts/test-cross-gcc.bash
           bash scripts/test-grub-source-build.bash
+      - name: Build and validate minimal native Clang
+        id: host_llvm
+        shell: bash
+        run: |
+          host_bin=$(./build.sh host-llvm "$RUNNER_TEMP/host-llvm")
+          test -x "$host_bin/clang" && test -x "$host_bin/clang++" || exit 1
+          for tool in llvm-ar llvm-nm llvm-objcopy ld.lld clang-format clang-cl; do
+            if [ -e "$host_bin/$tool" ] || [ -L "$host_bin/$tool" ]; then
+              echo "Unexpected tool in native firmware compiler build: $tool" >&2
+              exit 1
+            fi
+          done
+          echo "bin=$host_bin" >> "$GITHUB_OUTPUT"
       - name: Build and validate committed cross compiler
         shell: bash
+        env:
+          GRUB_HOST_LLVM_BIN: ${{ steps.host_llvm.outputs.bin }}
         run: |
           if [ "${{ matrix.target }}" = dual ]; then
             printf 'CONFIG_QEMU=y\nCONFIG_GRUB_HYBRID_ISO=y\n' > .config-split-ci
@@ -71,11 +86,11 @@ jobs:
             test -s "$RUNNER_TEMP/firmware/whp-seabios-hybrid.iso"
             grep -Fxq GRUB_TARGET_TOOLCHAIN=gnu "$RUNNER_TEMP/firmware/grub-tools/tools.env"
             test -x "$(cat "$RUNNER_TEMP/firmware/grub-tools/host-cc.path")"
+            test "$(cat "$RUNNER_TEMP/firmware/grub-tools/host-cc.path")" = "$GRUB_HOST_LLVM_BIN/clang"
             test -x "$(cat "$RUNNER_TEMP/firmware/grub-tools/firmware-cross-prefix.path")gcc"
             exit 0
           fi
-          host_bin=$(./build.sh host-llvm "$RUNNER_TEMP/host-llvm")
-          export CROSS_GCC_HOST_CC="$host_bin/clang" CROSS_GCC_HOST_CXX="$host_bin/clang++"
+          export CROSS_GCC_HOST_CC="$GRUB_HOST_LLVM_BIN/clang" CROSS_GCC_HOST_CXX="$GRUB_HOST_LLVM_BIN/clang++"
           prefix=$(./build.sh cross-gcc "$RUNNER_TEMP/cross-gcc" "${{ matrix.target }}")
           test -x "${prefix}gcc"
           "${prefix}gcc" -dumpmachine
