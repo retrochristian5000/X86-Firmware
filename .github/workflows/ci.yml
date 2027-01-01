@@ -23,6 +23,13 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Verify the pinned GRUB fork checkout
+        run: |
+          set -eu
+          test "$(git ls-tree HEAD toolchains/grub | cut -d ' ' -f 1)" = 160000
+          git submodule update --init toolchains/grub
+          test "$(git -C toolchains/grub rev-parse HEAD)" = "$(git rev-parse HEAD:toolchains/grub)"
+          test -f toolchains/grub/configure.ac
       - name: Install standalone build and media tools
         run: sudo apt-get update && sudo apt-get install -y gcc binutils make python3 xorriso mtools
       - name: Build the canonical Multiboot payload and VGA ROM

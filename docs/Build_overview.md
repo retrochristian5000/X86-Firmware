@@ -287,6 +287,20 @@ payload, framebuffer VGA ROM and hybrid media assembler. No QEMU checkout
 is necessary if the appropriate i386 ELF compiler and GRUB EFI tools
 are already installed.
 
+The GRUB fork is also available as a source-only Git submodule at
+`toolchains/grub`. Initialize it when working on or building GRUB itself:
+
+```sh
+git submodule update --init toolchains/grub
+```
+
+This checks out the exact firmware-pinned revision, not the moving branch tip.
+A normal SeaBIOS ROM or menuconfig build does not require this checkout.
+The gitlink does not install GRUB: EFI image assembly still requires built
+IA32 and x86-64 GRUB tools/modules and the media tools below. QEMU's existing
+compiler/bootstrap path retains its matching GRUB pin until that path is
+migrated; CI checks that the two source revisions agree.
+
 ```sh
 ./build.sh grub-payload -j2
 ./build.sh grub-iso tools.env out/grub-payload/bios.bin.elf out/hybrid.iso

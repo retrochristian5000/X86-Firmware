@@ -3,3 +3,10 @@
 	path = toolchains/sdcc
 	url = https://github.com/retrochristian5000/sdcc.git
 	branch = trunk
+
+# Pinned source for the optional GRUB EFI boot handoff.
+[submodule "toolchains/grub"]
+	path = toolchains/grub
+	url = https://github.com/retrochristian5000/grub.git
+	branch = master
+	shallow = true
