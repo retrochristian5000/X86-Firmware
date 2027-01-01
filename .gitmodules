@@ -10,3 +10,15 @@
 	url = https://github.com/retrochristian5000/grub.git
 	branch = master
 	shallow = true
+
+# Optional freestanding x86 GNU toolchain, shared with QEMU's pinned forks.
+[submodule "toolchains/gcc"]
+	path = toolchains/gcc
+	url = https://github.com/retrochristian5000/GCC.git
+	branch = master
+	shallow = true
+[submodule "toolchains/binutils-gdb"]
+	path = toolchains/binutils-gdb
+	url = https://github.com/retrochristian5000/binutils-gdb.git
+	branch = master
+	shallow = true

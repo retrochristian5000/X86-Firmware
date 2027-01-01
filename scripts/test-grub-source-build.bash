@@ -31,7 +31,18 @@ cat > "$src/build-aux/whp-configure-toolchain" <<'MOCK'
 #!/bin/sh
 set -eu
 echo "configure $*" >> "$TEST_LOG"
-test "$1" = --with-target-toolchain=llvm
+case "$1" in
+    --with-target-toolchain=llvm) test -z "${TARGET_CC-}";;
+    --with-target-toolchain=gnu)
+        case "$2" in
+            --target=i686-elf) test "$TARGET_CC" = i686-elf-gcc ;;
+            --target=x86_64-elf) test "$TARGET_CC" = x86_64-elf-gcc ;;
+            *) exit 1 ;;
+        esac
+        command -v "$TARGET_CC" >/dev/null
+        ;;
+    *) exit 1 ;;
+esac
 for arg; do
     case "$arg" in
         --prefix=*) printf '%s\n' "${arg#*=}" > prefix ;;
@@ -120,6 +131,25 @@ export GRUB_SOURCE_AUTO_INIT=0 TARGET_CFLAGS=stale
     test "$(grep -c '^configure ' "$TEST_LOG")" = 2
     ./build.sh OUT=out/
     test "$(grep -c '^configure ' "$TEST_LOG")" = 2
+    # GNU mode selects both cross compilers and does not reuse LLVM outputs.
+    cat > scripts/build-cross-gcc.bash <<'MOCK_GCC'
+#!/bin/bash
+set -eu
+dir="$1/$2/bin"
+mkdir -p "$dir"
+for tool in gcc ld objcopy strip nm ranlib; do
+    printf '#!/bin/sh\necho "GNU fixture version"\n' > "$dir/$2-$tool"
+    chmod +x "$dir/$2-$tool"
+done
+printf '%s\n' "$dir/$2-"
+MOCK_GCC
+    GRUB_TARGET_TOOLCHAIN=gnu ./build.sh grub-tools out/grub-tools
+    grep -q -- '--with-target-toolchain=gnu --target=i686-elf' "$TEST_LOG"
+    grep -q -- '--with-target-toolchain=gnu --target=x86_64-elf' "$TEST_LOG"
+    grep -Fxq GRUB_TARGET_TOOLCHAIN=gnu out/grub-tools/tools.env
+    test "$(grep -c '^configure ' "$TEST_LOG")" = 4
+    GRUB_TARGET_TOOLCHAIN=llvm ./build.sh grub-tools out/grub-tools
+    test "$(grep -c '^configure ' "$TEST_LOG")" = 4
     # Changing the revision, without moving the parent pin, fails closed.
     git -C toolchains/grub commit --allow-empty -qm newer
     if ./build.sh grub-tools out/grub-tools > "$scratch/bad" 2>&1; then
@@ -137,7 +167,7 @@ export GRUB_SOURCE_AUTO_INIT=0 TARGET_CFLAGS=stale
     ./build.sh OUT=out/
     test "$(git -C toolchains/grub rev-parse HEAD)" = "$next_pin"
     grep -Fxq "GRUB_SOURCE_REVISION=$next_pin" out/grub-tools/tools.env
-    test "$(grep -c '^configure ' "$TEST_LOG")" = 4
+    test "$(grep -c '^configure ' "$TEST_LOG")" = 6
     # A newer detached checkout and a staged-only gitlink are protected.
     git -C toolchains/grub commit --allow-empty -qm unpinned
     newer="$(git -C toolchains/grub rev-parse HEAD)"

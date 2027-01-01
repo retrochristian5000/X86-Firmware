@@ -367,3 +367,32 @@ the ISO destination. No packages are automatically installed. Both EFI
 images embed the GOP module and Multiboot loader so firmware graphics can
 be handed to the legacy payload; actual boot behavior still requires an
 emulator or hardware test.
+
+### Pinned GNU x86 cross-compiler alternative
+
+The lazy `toolchains/gcc` and `toolchains/binutils-gdb` gitlinks use the
+same WHP fork revisions as QEMU. Build only freestanding C and its compiler
+support library (libgcc), with matching GNU assembler, linker and object
+tools. No native GCC rebuild, target libc, C++ standard library or OS
+sysroot is needed. A host C/C++ compiler, GNU Make, Python, GMP, MPFR,
+MPC, flex, bison and the source build prerequisites must already exist.
+On macOS the optional Homebrew math-library prefixes are detected;
+`CROSS_GCC_GMP`, `CROSS_GCC_MPFR`, `CROSS_GCC_MPC` override them.
+`CROSS_GCC_HOST_CC`, `CROSS_GCC_HOST_CXX` and the corresponding
+`CROSS_GCC_HOST_CFLAGS/CXXFLAGS/CPPFLAGS/LDFLAGS` are host-only;
+`CROSS_GCC_JOBS` bounds the build. For example:
+
+```sh
+cross=$(./build.sh cross-gcc out/cross-gcc i686-elf)
+./build.sh grub-payload CROSS_PREFIX="$cross"
+GRUB_TARGET_TOOLCHAIN=gnu ./build.sh grub-tools out/grub-tools
+./build.sh grub-iso out/grub-tools/tools.env out/grub-payload/bios.bin.elf out/hybrid.iso
+```
+
+The GNU GRUB route builds separate i686-elf and x86_64-elf toolchains
+and retains the native host compiler for GRUB utilities. The existing LLVM
+route remains the default; it neither fetches nor builds GCC. Each GNU
+source build validates the machine/class and type of actual ELF relocatable
+and executable links before publishing its prefix. No silent compiler
+fallback occurs. `CROSS_GCC_SOURCE_AUTO_INIT=0` requires initialized
+exact checkouts. A mismatched or locally modified checkout is rejected.

@@ -10,13 +10,14 @@ die() {
 
 usage() {
     cat <<'USAGE'
-Usage: ./build.sh [build|menuconfig|menuconfig-diagnose|configure-build|olddefconfig|grub-payload|grub-tools|grub-iso|update|help] [make options or VAR=value ...]
+Usage: ./build.sh [build|menuconfig|menuconfig-diagnose|configure-build|olddefconfig|grub-payload|grub-tools|cross-gcc|grub-iso|update|help] [make options or VAR=value ...]
   build            Build the configured x86 firmware (default).
   menuconfig       Open the native host configuration menu only.
   menuconfig-diagnose  Report terminal/curses capabilities without reading or saving configuration.
   configure-build  Open menuconfig, then build after it exits successfully.
   olddefconfig     Apply Kconfig defaults without a terminal.
   grub-payload     Build Multiboot ELF and framebuffer VGA ROM in out/grub-payload/.
+  cross-gcc        Build pinned freestanding C cross-GCC: OUTPUT_DIRECTORY TARGET.
   grub-tools       Build pinned IA32 and x86-64 GRUB EFI tools into OUTPUT_DIRECTORY.
   grub-iso         Assemble a dual-UEFI ISO from TOOL_CONFIG PAYLOAD OUTPUT_ISO.
   update           Fast-forward the standalone checkout without building.
@@ -48,7 +49,7 @@ USAGE
 
 mode=build
 case "${1-}" in
-    build|menuconfig|menuconfig-diagnose|configure-build|olddefconfig|grub-payload|grub-tools|grub-iso|update) mode=$1; shift ;;
+    build|menuconfig|menuconfig-diagnose|configure-build|olddefconfig|grub-payload|grub-tools|cross-gcc|grub-iso|update) mode=$1; shift ;;
     help|-h|--help) usage; exit 0 ;;
     ''|-*|*=*) ;;
     *) die "unknown action '$1' (see ./build.sh help)" ;;
@@ -131,7 +132,7 @@ refresh_gitlinks() {
         "$SEABIOS_GIT_SEED" checkout --detach --no-overwrite-ignore "$pin" || exit 1
         [ "$("$SEABIOS_GIT_SEED" rev-parse HEAD)" = "$pin" ] || exit 1
         warn "refreshed to committed gitlink $pin"
-    ' || die "cannot safely refresh initialized dependency checkouts"
+    ' >&2 || die "cannot safely refresh initialized dependency checkouts"
 }
 
 # A standalone checkout may advance only along its configured upstream.
@@ -188,7 +189,7 @@ auto_pull() {
     new_head=$("$SEABIOS_GIT_SEED" rev-parse --verify 'FETCH_HEAD^{commit}') || die "cannot read fetched commit"
     # This is the fetch+merge equivalent of pull --ff-only, with additional
     # protection for ignored local .config and build files.
-    "$SEABIOS_GIT_SEED" -c submodule.recurse=false merge --ff-only --no-autostash --no-overwrite-ignore "$new_head" ||
+    "$SEABIOS_GIT_SEED" -c submodule.recurse=false merge --ff-only --no-autostash --no-overwrite-ignore "$new_head" >&2 ||
         die "cannot safely fast-forward; resolve Git state or use SEABIOS_AUTO_PULL=0"
     if [ "$("$SEABIOS_GIT_SEED" rev-parse HEAD)" != "$old_head" ]; then
         refresh_gitlinks
@@ -230,6 +231,13 @@ else
         fi
     done
     test -n "$make_tool" || die "GNU Make is required; set MAKE to its executable"
+fi
+
+if [ "$mode" = cross-gcc ]; then
+    [ "$#" -eq 2 ] || die "cross-gcc needs OUTPUT_DIRECTORY TARGET"
+    command -v bash >/dev/null 2>&1 || die "Bash is required for cross-GCC"
+    unset BASH_ENV ENV
+    MAKE="$make_tool" exec bash "$root/scripts/build-cross-gcc.bash" "$@"
 fi
 
 if [ "$mode" = grub-tools ]; then

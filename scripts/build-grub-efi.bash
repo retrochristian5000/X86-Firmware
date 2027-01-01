@@ -77,26 +77,40 @@ host_cc="$(command -v "$host_cc")"
 host_cc="$(cd -- "$(dirname -- "$host_cc")" && pwd -P)/$(basename -- "$host_cc")"
 # The pinned fork owns the TARGET_* policy. Keep its LLVM toolchain
 # separate from host CFLAGS/SDK flags and from SeaBIOS's ELF cross tools.
-tool_names=(clang ld.lld llvm-objcopy llvm-strip llvm-nm llvm-ranlib)
-if [[ -n "${GRUB_LLVM_BIN:-}" ]]; then
-    [[ -d "$GRUB_LLVM_BIN" ]] || die "GRUB_LLVM_BIN is not a directory"
-    GRUB_LLVM_BIN="$(cd -- "$GRUB_LLVM_BIN" && pwd -P)"
-    for tool in "${tool_names[@]}"; do
-        [[ -x "$GRUB_LLVM_BIN/$tool" ]] || die "missing $GRUB_LLVM_BIN/$tool in selected LLVM"
+provider="${GRUB_TARGET_TOOLCHAIN:-llvm}"
+case "$provider" in llvm|gnu) ;; *) die "GRUB_TARGET_TOOLCHAIN must be llvm or gnu";; esac
+tool_names=()
+if [[ "$provider" == gnu ]]; then
+    gcc32="$(MAKE="$make_cmd" bash "$root/scripts/build-cross-gcc.bash" "$out/cross-gcc" i686-elf)"
+    gcc64="$(MAKE="$make_cmd" bash "$root/scripts/build-cross-gcc.bash" "$out/cross-gcc" x86_64-elf)"
+    PATH="$(dirname "$gcc32"):$(dirname "$gcc64"):$PATH"
+    for prefix in "$gcc32" "$gcc64"; do
+        for tool in gcc ld objcopy strip nm ranlib; do
+            tool_names+=("$prefix$tool")
+        done
     done
-    PATH="$GRUB_LLVM_BIN:$PATH"
-elif [[ "$(uname -s)" == Darwin ]] && command -v brew >/dev/null &&
-     ! command -v llvm-objcopy >/dev/null; then
-    prefix="$(brew --prefix llvm 2>/dev/null || true)"
-    [[ -z "$prefix" || ! -d "$prefix/bin" ]] || PATH="$prefix/bin:$PATH"
+else
+    tool_names=(clang ld.lld llvm-objcopy llvm-strip llvm-nm llvm-ranlib)
+    if [[ -n "${GRUB_LLVM_BIN:-}" ]]; then
+        [[ -d "$GRUB_LLVM_BIN" ]] || die "GRUB_LLVM_BIN is not a directory"
+        GRUB_LLVM_BIN="$(cd -- "$GRUB_LLVM_BIN" && pwd -P)"
+        for tool in "${tool_names[@]}"; do
+            [[ -x "$GRUB_LLVM_BIN/$tool" ]] || die "missing $GRUB_LLVM_BIN/$tool in selected LLVM"
+        done
+        PATH="$GRUB_LLVM_BIN:$PATH"
+    elif [[ "$(uname -s)" == Darwin ]] && command -v brew >/dev/null &&
+         ! command -v llvm-objcopy >/dev/null; then
+        prefix="$(brew --prefix llvm 2>/dev/null || true)"
+        [[ -z "$prefix" || ! -d "$prefix/bin" ]] || PATH="$prefix/bin:$PATH"
+    fi
 fi
 export PATH
 for tool in "${tool_names[@]}" python3; do
-    command -v "$tool" >/dev/null || die "missing $tool; install LLVM tools or set GRUB_LLVM_BIN"
+    command -v "$tool" >/dev/null || die "missing $tool for $provider target toolchain"
 done
 # Resolve and fingerprint the real programs, not an old PATH-only cache.
 identity="$(
-    printf 'schema=1\nrevision=%s\nSDKROOT=%s\nMACOSX_DEPLOYMENT_TARGET=%s\n' "$revision" "${SDKROOT-}" "${MACOSX_DEPLOYMENT_TARGET-}"
+    printf 'schema=2\nrevision=%s\nprovider=%s\nSDKROOT=%s\nMACOSX_DEPLOYMENT_TARGET=%s\n' "$revision" "$provider" "${SDKROOT-}" "${MACOSX_DEPLOYMENT_TARGET-}"
     for tool in "$host_cc" "$make_cmd" "${tool_names[@]}"; do
         executable="$(command -v "$tool")"
         printf '%s\n' "$executable"
@@ -165,8 +179,15 @@ build_platform() {
         export CC="$host_cc" BUILD_CC="$host_cc" HOST_CC="$host_cc"
         export CFLAGS= CPPFLAGS= LDFLAGS= BUILD_CFLAGS= BUILD_CPPFLAGS= BUILD_LDFLAGS=
         export HOST_CFLAGS= HOST_CPPFLAGS= HOST_LDFLAGS=
+        if [[ "$provider" == gnu ]]; then
+            local cross
+            if [[ "$platform" == i386-efi ]]; then cross=i686-elf-; triple=i686-elf
+            else cross=x86_64-elf-; triple=x86_64-elf; fi
+            export TARGET_CC="${cross}gcc" TARGET_OBJCOPY="${cross}objcopy" TARGET_STRIP="${cross}strip"
+            export TARGET_NM="${cross}nm" TARGET_RANLIB="${cross}ranlib"
+        fi
         "$work/source/build-aux/whp-configure-toolchain" \
-            --with-target-toolchain=llvm --target="$triple" --with-platform=efi \
+            --with-target-toolchain="$provider" --target="$triple" --with-platform=efi \
             --disable-nls --disable-grub-mkfont --disable-grub-themes \
             --disable-grub-mount --disable-device-mapper --disable-grub-protect \
             --program-prefix="$platform-" --prefix="$prefix" --libdir="$prefix/lib"
@@ -199,6 +220,7 @@ build_platform x86_64-efi x86_64-none-elf
     printf 'GRUB_X86_64_MKIMAGE=%q\n' "$base/x86_64-efi/bin/x86_64-efi-grub-mkimage"
     printf 'GRUB_X86_64_MODULE_DIR=%q\n' "$base/x86_64-efi/lib/grub/x86_64-efi"
     printf 'GRUB_SOURCE_REVISION=%q\n' "$revision"
+    printf 'GRUB_TARGET_TOOLCHAIN=%q\n' "$provider"
 } > "$work/tools.env"
 mv -- "$work/tools.env" "$out/tools.env"
 printf 'GRUB EFI: %s\n' "$out/tools.env"
