@@ -31,7 +31,7 @@ case "$1" in -s) echo Darwin;; -m) echo arm64;; esac
         for tool in ("dirname", "cat"):
             (self.dir / tool).symlink_to(shutil.which(tool))
         self.env = dict(os.environ, PATH=str(self.dir), MAKE=str(self.make),
-                        MAKE_LOG=str(self.log))
+                        MAKE_LOG=str(self.log), SEABIOS_AUTO_PULL="0")
         for name in ("CROSS_PREFIX", "OUT", "CC", "AS", "LD", "OBJCOPY",
                      "OBJDUMP", "NM", "STRIP", "CPP"):
             self.env.pop(name, None)

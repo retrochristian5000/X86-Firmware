@@ -10,11 +10,12 @@ die() {
 
 usage() {
     cat <<'USAGE'
-Usage: ./build.sh [build|menuconfig|configure-build|olddefconfig|help] [make options or VAR=value ...]
+Usage: ./build.sh [build|menuconfig|configure-build|olddefconfig|update|help] [make options or VAR=value ...]
   build            Build the configured x86 firmware (default).
   menuconfig       Open the native host configuration menu only.
   configure-build  Open menuconfig, then build after it exits successfully.
   olddefconfig     Apply Kconfig defaults without a terminal.
+  update           Fast-forward the standalone checkout without building.
   help             Show this help without needing any build tools.
 
 Examples:
@@ -28,12 +29,15 @@ tools. CROSS_PREFIX selects firmware tools; on non-x86-ELF hosts the
 launcher searches complete x86 ELF toolchains on PATH, or accepts an explicit
 CROSS_PREFIX or explicit firmware CC/AS/LD/OBJCOPY/OBJDUMP/NM/STRIP/CPP
 assignments. No package installation, QEMU checkout or disk image is needed.
+Clean standalone branches automatically fast-forward from their configured
+Git upstream. Dirty, detached, no-upstream and submodule checkouts are
+not changed. Set SEABIOS_AUTO_PULL=0 for offline or exact-source builds.
 USAGE
 }
 
 mode=build
 case "${1-}" in
-    build|menuconfig|configure-build|olddefconfig) mode=$1; shift ;;
+    build|menuconfig|configure-build|olddefconfig|update) mode=$1; shift ;;
     help|-h|--help) usage; exit 0 ;;
     ''|-*|*=*) ;;
     *) die "unknown action '$1' (see ./build.sh help)" ;;
@@ -42,6 +46,75 @@ esac
 root=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || die "cannot locate source directory"
 cd "$root"
 test -f Makefile && test -f src/Kconfig || die "SeaBIOS source tree not found"
+
+# Fail before network access if the requested UI cannot be opened.
+case "$mode" in
+    menuconfig|configure-build)
+        test -t 0 && test -t 1 || die "menuconfig requires an interactive terminal; use olddefconfig for scripts" ;;
+esac
+
+# A standalone checkout may advance only along its configured upstream.
+# Never advance a QEMU-owned firmware gitlink, detach HEAD, stash edits,
+# overwrite ignored files, or silently build stale sources after a failed fetch.
+auto_pull() {
+    case "${SEABIOS_AUTO_PULL-1}" in
+        0) return 0 ;;
+        1) ;;
+        *) die "SEABIOS_AUTO_PULL must be 0 or 1" ;;
+    esac
+
+    if [ ! -e .git ]; then
+        printf '%s\n' "SeaBIOS: no standalone Git checkout; using existing sources." >&2
+        return 0
+    fi
+    command -v git >/dev/null 2>&1 || die "Git is required for automatic update; set SEABIOS_AUTO_PULL=0 to use existing sources"
+    git_root=$(git rev-parse --show-toplevel 2>/dev/null) ||
+        die "cannot read Git checkout"
+    [ "$(cd "$git_root" && pwd -P)" = "$(pwd -P)" ] ||
+        die "Git root does not match the SeaBIOS source directory"
+    superproject=$(git rev-parse --show-superproject-working-tree) ||
+        die "cannot determine Git superproject"
+    if [ -n "$superproject" ]; then
+        printf '%s\n' "SeaBIOS: preserving superproject's pinned firmware revision." >&2
+        return 0
+    fi
+    if ! branch=$(git symbolic-ref --quiet --short HEAD); then
+        printf '%s\n' "SeaBIOS: detached HEAD; preserving the selected revision." >&2
+        return 0
+    fi
+    if ! git rev-parse --verify '@{upstream}' >/dev/null 2>&1; then
+        printf '%s\n' "SeaBIOS: no configured upstream; preserving current branch." >&2
+        return 0
+    fi
+    changes=$(git status --porcelain --untracked-files=no --ignore-submodules=none) ||
+        die "cannot inspect tracked Git changes"
+    if [ -n "$changes" ]; then
+        printf '%s\n' "SeaBIOS: tracked local changes; skipping automatic update." >&2
+        return 0
+    fi
+
+    remote=$(git config --get "branch.$branch.remote") || die "missing upstream remote"
+    merge_ref=$(git config --get "branch.$branch.merge") || die "missing upstream ref"
+    old_head=$(git rev-parse HEAD) || die "cannot read current commit"
+    printf 'SeaBIOS: checking %s (%s) for a fast-forward update.\n' "$remote" "$merge_ref" >&2
+    git fetch --no-tags --no-recurse-submodules -- "$remote" "$merge_ref" ||
+        die "Git fetch failed; set SEABIOS_AUTO_PULL=0 to intentionally use local sources"
+    new_head=$(git rev-parse --verify 'FETCH_HEAD^{commit}') || die "cannot read fetched commit"
+    # This is the fetch+merge equivalent of pull --ff-only, with additional
+    # protection for ignored local .config and build files.
+    git -c submodule.recurse=false merge --ff-only --no-autostash --no-overwrite-ignore "$new_head" ||
+        die "cannot safely fast-forward; resolve Git state or use SEABIOS_AUTO_PULL=0"
+    if [ "$(git rev-parse HEAD)" != "$old_head" ]; then
+        # The update can replace this script as well. Re-enter the new source
+        # exactly once with the same action and arguments.
+        if [ "$mode" != update ]; then
+            SEABIOS_AUTO_PULL=0 exec "$root/build.sh" "$mode" "$@"
+        fi
+    fi
+}
+
+auto_pull "$@"
+[ "$mode" != update ] || exit 0
 
 is_gnu_make() {
     command -v "$1" >/dev/null 2>&1 || return 1

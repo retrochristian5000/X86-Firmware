@@ -16,8 +16,18 @@ The standalone launcher is also available from the SeaBIOS checkout:
 ./build.sh build                             # build current configuration
 ./build.sh configure-build -j2               # configure, then build
 ./build.sh olddefconfig                       # noninteractive configuration
+./build.sh update                            # Git update only
 ./build.sh help
 ```
+
+A clean standalone Git branch automatically fetches its configured upstream
+and fast-forwards before configuration or building. It never rebases,
+stashes, overwrites ignored local files, changes branches, or moves the
+QEMU submodule pin. Detached checkouts, branches without an upstream,
+dirty tracked files and release tarballs preserve their existing source.
+If fetching or safely fast-forwarding fails the build stops; use
+`SEABIOS_AUTO_PULL=0 ./build.sh build` to explicitly build local sources
+offline. CI sets this option to preserve its exact tested revision.
 
 It uses GNU Make and keeps host tools separate from firmware tools.
 On macOS or a non-x86 host, install or build an x86 ELF cross-toolchain
