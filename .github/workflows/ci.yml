@@ -42,6 +42,39 @@ jobs:
       - name: Verify mock handoffs and real FAT/ISO media generation
         run: WHP_ISO_TEST_AUTO_BUILD=1 WHP_ISO_TEST_REAL_TOOLS=1 bash scripts/test-grub-iso.bash
 
+  grub-source-efi:
+    name: Build pinned dual-UEFI GRUB and SeaBIOS ISO
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      SEABIOS_AUTO_PULL: '0'
+      GRUB_JOBS: '2'
+      GRUB_LLVM_BIN: /usr/bin
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Install host and target build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc binutils make clang llvm lld python3 xorriso mtools \
+            autoconf automake autopoint bison flex gettext gawk help2man pkg-config texinfo xz-utils
+      - name: Check source routing and cache with isolated fixture
+        run: bash scripts/test-grub-source-build.bash
+      - name: Build ISO through the normal menu-selected launcher
+        run: |
+          printf 'CONFIG_QEMU=y\nCONFIG_GRUB_HYBRID_ISO=y\n' > .config-grub-ci
+          ./build.sh olddefconfig KCONFIG_CONFIG=.config-grub-ci OUT=out-grub-ci/
+          grep -Fxq CONFIG_GRUB_HYBRID_ISO=y .config-grub-ci
+          ./build.sh KCONFIG_CONFIG=.config-grub-ci OUT=out-grub-ci/ -j2
+          test -s out-grub-ci/whp-seabios-hybrid.iso
+          test -s out-grub-ci/grub-tools/tools.env
+          grep -Fxq "GRUB_SOURCE_REVISION=$(git rev-parse HEAD:toolchains/grub)" out-grub-ci/grub-tools/tools.env
+          xorriso -indev out-grub-ci/whp-seabios-hybrid.iso -report_el_torito plain -report_system_area plain
+      - name: Verify both pinned EFI tools are reused
+        run: |
+          ./build.sh grub-tools out-grub-ci/grub-tools | tee grub-reuse.log
+          grep -Fq 'using validated i386-efi' grub-reuse.log
+          grep -Fq 'using validated x86_64-efi' grub-reuse.log
+
   menuconfig-darwin:
     name: Native macOS SDK menuconfig and terminal
     runs-on: macos-15

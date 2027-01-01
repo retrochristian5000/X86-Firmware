@@ -217,6 +217,7 @@ grep -F -- '-O x86_64-efi' "$scratch/mkimage.log" | grep -Fq -- "-d $x86_64_modu
 grep -Fq 'BOOTIA32.EFI' "$scratch/mkimage.log"
 grep -Fq 'BOOTX64.EFI' "$scratch/mkimage.log"
 grep -Fq 'multiboot' "$scratch/mkimage.log"
+grep -Fq 'efi_gop' "$scratch/mkimage.log"
 grep -Fq 'iso9660' "$scratch/mkimage.log"
 grep -Fq 'search_fs_file' "$scratch/mkimage.log"
 grep -Fq 'EFI/efiboot.img' "$scratch/xorriso.log"

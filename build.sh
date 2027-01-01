@@ -10,13 +10,14 @@ die() {
 
 usage() {
     cat <<'USAGE'
-Usage: ./build.sh [build|menuconfig|menuconfig-diagnose|configure-build|olddefconfig|grub-payload|grub-iso|update|help] [make options or VAR=value ...]
+Usage: ./build.sh [build|menuconfig|menuconfig-diagnose|configure-build|olddefconfig|grub-payload|grub-tools|grub-iso|update|help] [make options or VAR=value ...]
   build            Build the configured x86 firmware (default).
   menuconfig       Open the native host configuration menu only.
   menuconfig-diagnose  Report terminal/curses capabilities without reading or saving configuration.
   configure-build  Open menuconfig, then build after it exits successfully.
   olddefconfig     Apply Kconfig defaults without a terminal.
   grub-payload     Build Multiboot ELF and framebuffer VGA ROM in out/grub-payload/.
+  grub-tools       Build pinned IA32 and x86-64 GRUB EFI tools into OUTPUT_DIRECTORY.
   grub-iso         Assemble a dual-UEFI ISO from TOOL_CONFIG PAYLOAD OUTPUT_ISO.
   update           Fast-forward the standalone checkout without building.
   help             Show this help without needing any build tools.
@@ -27,6 +28,7 @@ Examples:
   ./build.sh build OUT=out-custom/ KCONFIG_CONFIG=.config-custom
   MAKE=gmake HOSTCC=clang ./build.sh menuconfig
   ./build.sh grub-payload
+  ./build.sh grub-tools out/grub-tools
   ./build.sh grub-iso tools.env out/grub-payload/bios.bin.elf out/hybrid.iso
 
 MAKE may name a GNU Make executable. HOSTCC and HOST_CURSES_* select host
@@ -42,7 +44,7 @@ USAGE
 
 mode=build
 case "${1-}" in
-    build|menuconfig|menuconfig-diagnose|configure-build|olddefconfig|grub-payload|grub-iso|update) mode=$1; shift ;;
+    build|menuconfig|menuconfig-diagnose|configure-build|olddefconfig|grub-payload|grub-tools|grub-iso|update) mode=$1; shift ;;
     help|-h|--help) usage; exit 0 ;;
     ''|-*|*=*) ;;
     *) die "unknown action '$1' (see ./build.sh help)" ;;
@@ -147,6 +149,13 @@ else
         fi
     done
     test -n "$make_tool" || die "GNU Make is required; set MAKE to its executable"
+fi
+
+if [ "$mode" = grub-tools ]; then
+    [ "$#" -eq 1 ] || die "grub-tools needs OUTPUT_DIRECTORY"
+    command -v bash >/dev/null 2>&1 || die "Bash is required for GRUB source builds"
+    unset BASH_ENV ENV
+    MAKE="$make_tool" exec bash "$root/scripts/build-grub-efi.bash" "$1"
 fi
 
 # Capture explicit choices without eval or shell-word splitting. Last make
@@ -271,12 +280,20 @@ if [ "$mode" != grub-payload ] && [ -f "$selected_config" ] &&
         esac
     done
     mkdir -p "$out"
-    # A missing default tools.env is normal when tools are already on PATH.
-    temporary_config=
+    # The pinned fork is the default. An explicit tools.env, or an
+    # explicit installed-provider choice, is the compatibility lane.
+    case "${GRUB_ISO_PROVIDER-source}" in source|installed) ;;
+        *) die "GRUB_ISO_PROVIDER must be source or installed" ;;
+    esac
     if [ ! -f "$grub_config" ]; then
-        temporary_config=$(mktemp "${out}.grub-tools.XXXXXX")
-        grub_config=$temporary_config
-        trap 'rm -f "$temporary_config"' EXIT
+        if [ "${GRUB_ISO_PROVIDER-source}" = source ]; then
+            MAKE="$make_tool" SEABIOS_AUTO_PULL=0 "$root/build.sh" grub-tools "${out}grub-tools"
+            grub_config="${out}grub-tools/tools.env"
+        else
+            temporary_config=$(mktemp "${out}.grub-tools.XXXXXX")
+            grub_config=$temporary_config
+            trap 'rm -f "$temporary_config"' EXIT
+        fi
     fi
     (
         unset KCONFIG_CONFIG

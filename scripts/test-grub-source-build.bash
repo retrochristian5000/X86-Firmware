@@ -1,0 +1,127 @@
+#!/usr/bin/env bash
+# Isolated source-pin and launcher integration; no network or installed GRUB.
+set -euo pipefail
+root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+scratch="$(mktemp -d)"
+trap 'rm -rf "$scratch"' EXIT
+fixture="$scratch/firmware"
+src="$fixture/toolchains/grub"
+mkdir -p "$src/build-aux" "$src/grub-core" "$fixture/scripts" "$fixture/src" "$scratch/bin"
+cp "$root/build.sh" "$fixture/"
+cp "$root/scripts/build-grub-efi.bash" "$fixture/scripts/"
+touch "$fixture/Makefile" "$fixture/src/Kconfig"
+echo CONFIG_GRUB_HYBRID_ISO=y > "$fixture/.config"
+echo CONFIG_MULTIBOOT=y > "$fixture/config.grub"
+git -C "$src" init -q
+git -C "$src" config user.email test@example.invalid
+git -C "$src" config user.name Test
+touch "$src/configure.ac" "$src/grub-core/.keep"
+cat > "$src/bootstrap" <<'MOCK'
+#!/bin/sh
+set -eu
+echo bootstrap >> "$TEST_LOG"
+touch configure
+chmod +x configure
+MOCK
+cat > "$src/build-aux/whp-configure-toolchain" <<'MOCK'
+#!/bin/sh
+set -eu
+echo "configure $*" >> "$TEST_LOG"
+test "$1" = --with-target-toolchain=llvm
+for arg; do
+    case "$arg" in
+        --prefix=*) printf '%s\n' "${arg#*=}" > prefix ;;
+        --program-prefix=*) printf '%s\n' "${arg#*=}" > platform ;;
+    esac
+done
+test -z "${TARGET_CFLAGS-}"
+MOCK
+chmod +x "$src/bootstrap" "$src/build-aux/whp-configure-toolchain"
+git -C "$src" add .
+git -C "$src" commit -qm source
+pin="$(git -C "$src" rev-parse HEAD)"
+git -C "$fixture" init -q
+git -C "$fixture" config user.email test@example.invalid
+git -C "$fixture" config user.name Test
+git -C "$fixture" add build.sh scripts/build-grub-efi.bash Makefile src/Kconfig config.grub
+git -C "$fixture" update-index --add --cacheinfo "160000,$pin,toolchains/grub"
+git -C "$fixture" commit -qm firmware
+cat > "$scratch/bin/mkimage" <<'MOCK'
+#!/usr/bin/env python3
+import pathlib, struct, sys
+if '--version' in sys.argv:
+    print('GRUB test'); sys.exit(0)
+a = sys.argv
+fmt = a[a.index('-O')+1]
+assert pathlib.Path(a[a.index('-d')+1], 'moddep.lst').is_file()
+d = bytearray(512)
+d[:2] = b'MZ'
+struct.pack_into('<I', d, 60, 128)
+d[128:132] = b'PE\0\0'
+machine, magic = (0x14c, 0x10b) if fmt == 'i386-efi' else (0x8664, 0x20b)
+struct.pack_into('<H', d, 132, machine)
+struct.pack_into('<H', d, 152, magic)
+struct.pack_into('<H', d, 220, 10)
+pathlib.Path(a[a.index('-o')+1]).write_bytes(d)
+MOCK
+chmod +x "$scratch/bin/mkimage"
+cat > "$scratch/bin/make" <<'MOCK'
+#!/bin/sh
+set -eu
+if [ "$1" = --version ]; then echo 'GNU Make test'; exit; fi
+if [ -f prefix ]; then
+    echo "make $*" >> "$TEST_LOG"
+    case "$1" in
+        DESTDIR=*)
+            p="$(cat platform)"
+            target="${1#DESTDIR=}$(cat prefix)"
+            mkdir -p "$target/bin" "$target/lib/grub/${p%-}"
+            cp "$TEST_MKIMAGE" "$target/bin/${p}grub-mkimage"
+            touch "$target/lib/grub/${p%-}/moddep.lst"
+            ;;
+    esac
+else
+    for arg; do case "$arg" in OUT=*) out="${arg#*=}";; esac; done
+    mkdir -p "$out"
+    touch "$out/bios.bin.elf" "$out/vgabios.bin"
+fi
+MOCK
+chmod +x "$scratch/bin/make"
+for tool in clang ld.lld llvm-objcopy llvm-strip llvm-nm llvm-ranlib cc; do
+    printf '#!/bin/sh\necho "%s mock version"\n' "$tool" > "$scratch/bin/$tool"
+    chmod +x "$scratch/bin/$tool"
+done
+cat > "$fixture/scripts/build-seabios-hybrid-iso.bash" <<'MOCK'
+#!/bin/bash
+set -eu
+source "$1"
+test -x "$GRUB_I386_MKIMAGE" && test -x "$GRUB_X86_64_MKIMAGE"
+test -f "$GRUB_I386_MODULE_DIR/moddep.lst" && test -f "$GRUB_X86_64_MODULE_DIR/moddep.lst"
+test "$GRUB_SOURCE_REVISION" = "$TEST_PIN"
+test -f "$2"
+printf 'ISO from both pinned tools\n' > "$3"
+MOCK
+export PATH="$scratch/bin:$PATH" TEST_LOG="$scratch/log" TEST_MKIMAGE="$scratch/bin/mkimage"
+export TEST_PIN="$pin" MAKE="$scratch/bin/make" SEABIOS_AUTO_PULL=0 GRUB_LLVM_BIN="$scratch/bin"
+export GRUB_SOURCE_AUTO_INIT=0 TARGET_CFLAGS=stale
+(
+    cd "$fixture"
+    # Default menu path selects the source build, not PATH GRUB.
+    ./build.sh OUT=out/
+    test -s out/whp-seabios-hybrid.iso
+    test -s out/grub-tools/tools.env
+    grep -Fxq CONFIG_GRUB_HYBRID_ISO=y .config
+    grep -q -- '--target=i386-none-elf' "$TEST_LOG"
+    grep -q -- '--target=x86_64-none-elf' "$TEST_LOG"
+    test "$(grep -c '^configure ' "$TEST_LOG")" = 2
+    ./build.sh OUT=out/
+    test "$(grep -c '^configure ' "$TEST_LOG")" = 2
+    # Changing the revision, without moving the parent pin, fails closed.
+    git -C toolchains/grub commit --allow-empty -qm newer
+    if ./build.sh grub-tools out/grub-tools > "$scratch/bad" 2>&1; then
+        echo "accepted a mismatched source pin" >&2; exit 1
+    fi
+    grep -q 'differs from the pinned revision' "$scratch/bad"
+    test -s out/whp-seabios-hybrid.iso
+)
+echo 'Pinned dual-architecture source launcher, cache and revision guard passed'

@@ -296,8 +296,19 @@ git submodule update --init toolchains/grub
 
 This checks out the exact firmware-pinned revision, not the moving branch tip.
 A normal SeaBIOS ROM or menuconfig build does not require this checkout.
-The gitlink does not install GRUB: EFI image assembly still requires built
-IA32 and x86-64 GRUB tools/modules and the media tools below. QEMU's existing
+The standalone source bootstrap builds both IA32 and x86-64 EFI from
+this exact revision using the fork's own LLVM configure frontend. Use
+`./build.sh grub-tools out/grub-tools` for the tool build alone. No QEMU
+checkout or Homebrew package installation is performed. The host needs
+GNU Make, LLVM Clang/LLD/object tools, Git, Python and the GRUB bootstrap
+prerequisites (Autoconf, Automake, gettext/autopoint, flex, bison, etc.).
+GRUB's own bootstrap imports its pinned Gnulib revision. On macOS, set
+`GRUB_LLVM_BIN` to your WHP LLVM or Homebrew LLVM bin directory if needed;
+`GRUB_HOST_CC` chooses the host compiler separately. `GRUB_JOBS` controls
+GRUB's parallel build (default 2). The two validated EFI tools are cached
+under the source revision and toolchain fingerprint, and the generated
+`tools.env` is published only when both formats pass a real mkimage probe.
+Set `GRUB_SOURCE_AUTO_INIT=0` to require an existing gitlink checkout. QEMU's existing
 compiler/bootstrap path retains its matching GRUB pin until that path is
 migrated; CI checks that the two source revisions agree.
 
@@ -338,7 +349,11 @@ Build GRUB boot handoff ISO (IA32 + x86-64 UEFI)**, save, then run
 in `OUT/grub-payload/` and `OUT/whp-seabios-hybrid.iso`; the regular
 firmware configuration is not changed or built first. Deselect it to
 return to the ordinary firmware build. It defaults off and direct
-`make all` is unchanged. The launcher uses `tools.env` when present,
-otherwise installed tools on PATH. `GRUB_ISO_TOOL_CONFIG` and
-`GRUB_ISO_OUTPUT` optionally override the config and output. No packages
-are automatically installed.
+`make all` is unchanged. The launcher uses a supplied `tools.env` when present; otherwise it builds
+both GRUB EFI tools from the pinned fork and uses the generated configuration.
+For intentionally installed GRUB tools, set `GRUB_ISO_PROVIDER=installed`
+(or supply a trusted `GRUB_ISO_TOOL_CONFIG`). `GRUB_ISO_OUTPUT` overrides
+the ISO destination. No packages are automatically installed. Both EFI
+images embed the GOP module and Multiboot loader so firmware graphics can
+be handed to the legacy payload; actual boot behavior still requires an
+emulator or hardware test.

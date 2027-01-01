@@ -363,7 +363,7 @@ EOF
 modules=(
     part_gpt part_msdos fat iso9660
     search search_fs_file
-    normal configfile echo
+    normal configfile echo efi_gop
     multiboot multiboot2
     reboot halt
 )
