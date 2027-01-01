@@ -8,6 +8,8 @@ fixture="$scratch/firmware"
 src="$fixture/toolchains/grub"
 mkdir -p "$src/build-aux" "$src/grub-core" "$fixture/scripts" "$fixture/src" "$scratch/bin"
 cp "$root/build.sh" "$fixture/"
+mkdir -p "$fixture/seeds"
+cp "$root/seeds/git.sh" "$fixture/seeds/"
 cp "$root/scripts/build-grub-efi.bash" "$fixture/scripts/"
 touch "$fixture/Makefile" "$fixture/src/Kconfig"
 echo CONFIG_GRUB_HYBRID_ISO=y > "$fixture/.config"
@@ -20,6 +22,8 @@ cat > "$src/bootstrap" <<'MOCK'
 #!/bin/sh
 set -eu
 echo bootstrap >> "$TEST_LOG"
+case "$(command -v git)" in */git-bin/git) ;; *) exit 17;; esac
+git --version >/dev/null
 touch configure
 chmod +x configure
 MOCK
@@ -43,7 +47,7 @@ pin="$(git -C "$src" rev-parse HEAD)"
 git -C "$fixture" init -q
 git -C "$fixture" config user.email test@example.invalid
 git -C "$fixture" config user.name Test
-git -C "$fixture" add build.sh scripts/build-grub-efi.bash Makefile src/Kconfig config.grub
+git -C "$fixture" add build.sh seeds/git.sh scripts/build-grub-efi.bash Makefile src/Kconfig config.grub
 git -C "$fixture" update-index --add --cacheinfo "160000,$pin,toolchains/grub"
 git -C "$fixture" commit -qm firmware
 cat > "$scratch/bin/mkimage" <<'MOCK'

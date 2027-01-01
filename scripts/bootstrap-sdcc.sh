@@ -4,7 +4,8 @@
 set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
 src="$root/toolchains/sdcc"
-git=${GIT:-git}
+git=$("$root/seeds/git.sh" --print-seed) || exit "$?"
+export GIT="$git" SEABIOS_GIT_SEED="$git"
 make=${MAKE:-make}
 jobs=${SDCC_JOBS:-2}
 case "$jobs" in ''|*[!0-9]*|0) echo 'SDCC_JOBS must be positive' >&2; exit 2;; esac

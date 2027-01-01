@@ -35,6 +35,8 @@ class UpdateTests(unittest.TestCase):
         (self.source / "Makefile").write_text("")
         (self.source / ".gitignore").write_text(".config\nignored.txt\n")
         shutil.copy2(ROOT / "build.sh", self.source / "build.sh")
+        (self.source / "seeds").mkdir()
+        shutil.copy2(ROOT / "seeds/git.sh", self.source / "seeds/git.sh")
         (self.source / "marker").write_text("old\n")
         self.commit(self.source, "initial")
         self.git(self.source, "remote", "add", "origin", str(self.remote))
@@ -211,6 +213,22 @@ cat marker >> "$MAKE_LOG"
         self.assertEqual((grub / "source").read_text(), "local\n")
         self.assertEqual(self.git(grub, "rev-parse", "HEAD"), first)
         self.assertFalse(self.log.exists())
+
+    def test_selected_git_used_for_parent_fetch(self):
+        import shlex
+        provider = self.work / "selected git"
+        trace = self.work / "seed-trace"
+        provider.write_text("#!/bin/sh\nprintf '%s\\n' \"$*\" >> " +
+                            shlex.quote(str(trace)) + "\nexec " +
+                            shlex.quote(shutil.which("git")) + ' "$@"\n')
+        provider.chmod(0o755)
+        head = self.advance()
+        result = self.run_launcher(None, "update", SEABIOS_GIT_SEED=str(provider))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.git(self.checkout, "rev-parse", "HEAD"), head)
+        self.assertIn("fetch --no-tags --no-recurse-submodules -- origin refs/heads/main",
+                      trace.read_text())
+        self.assertIn("merge --ff-only", trace.read_text())
 
     def test_update_only_does_not_require_make(self):
         head = self.advance()

@@ -311,6 +311,13 @@ revalidating GRUB's existing Gnulib patches, separately from the provider swap. 
 GRUB's parallel build (default 2). The two validated EFI tools are cached
 under the source revision and toolchain fingerprint, and the generated
 `tools.env` is published only when both formats pass a real mkimage probe.
+The standalone `seeds/git.sh --check` reports the selected Git executable.
+Use `SEABIOS_GIT_SEED=/absolute/path/to/git` to override discovery; an
+existing `GIT` or `WHP_GIT_SEED` is also honored. The seed checks a real
+local fetch before selecting a provider, prefers working non-system Git
+(including Homebrew on macOS), and passes the same executable to parent,
+nested GRUB/SDCC and gnulib bootstrap operations. It never installs Git.
+
 Set `GRUB_SOURCE_AUTO_INIT=0` to require an existing exact gitlink checkout. Otherwise a clean detached older checkout fast-forwards to the committed pin; newer, dirty, attached or divergent checkouts are preserved. QEMU's existing
 compiler/bootstrap path retains its matching GRUB pin until that path is
 migrated; CI checks that the two source revisions agree.

@@ -8,6 +8,8 @@ src="$scratch/sdcc"
 fixture="$scratch/firmware"
 mkdir -p "$src" "$fixture/scripts"
 cp "$root/scripts/bootstrap-sdcc.sh" "$fixture/scripts/"
+mkdir -p "$fixture/seeds"
+cp "$root/seeds/git.sh" "$fixture/seeds/"
 git -C "$src" init -q
 git -C "$src" config user.name Test
 git -C "$src" config user.email test@example.invalid
@@ -25,7 +27,7 @@ git -C "$fixture" init -q
 git -C "$fixture" config user.name Test
 git -C "$fixture" config user.email test@example.invalid
 GIT_ALLOW_PROTOCOL=file git -C "$fixture" submodule add -q "$src" toolchains/sdcc
-git -C "$fixture" add scripts
+git -C "$fixture" add scripts seeds
 git -C "$fixture" commit -qm firmware
 git -C "$fixture" submodule deinit -f toolchains/sdcc >/dev/null
 if SDCC_SOURCE_AUTO_INIT=0 "$fixture/scripts/bootstrap-sdcc.sh" "$scratch/install" >"$scratch/off.log" 2>&1; then

@@ -91,6 +91,7 @@ jobs:
           python3 scripts/test-menuconfig-curses.py
           python3 scripts/test-build-launcher.py
           python3 scripts/test-build-git-update.py
+          python3 scripts/test-git-seed.py
       - name: Build native menuconfig without Homebrew curses or firmware compiler
         run: |
           make CC=false HOSTCC=clang PKG_CONFIG=false OUT=out-menu/ KCONFIG_CONFIG="$PWD/.config-menu" olddefconfig
@@ -246,6 +247,7 @@ jobs:
           python3 scripts/test-menuconfig-curses.py
           python3 scripts/test-build-launcher.py
           python3 scripts/test-build-git-update.py
+          python3 scripts/test-git-seed.py
 
       - name: Build native menuconfig without a firmware compiler
         run: |

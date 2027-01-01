@@ -12,57 +12,59 @@ make_cmd="${MAKE:-make}"
 jobs="${GRUB_JOBS:-2}"
 case "$jobs" in ''|0|*[!0-9]*) die "GRUB_JOBS must be a positive integer";; esac
 case "${GRUB_SOURCE_AUTO_INIT:-1}" in 0|1) ;; *) die "GRUB_SOURCE_AUTO_INIT must be 0 or 1";; esac
-command -v git >/dev/null || die "Git is required to build pinned GRUB"
+SEABIOS_GIT_SEED="$("$root/seeds/git.sh" --print-seed)" || die "Git seed selection failed"
+export SEABIOS_GIT_SEED
+export GIT="$SEABIOS_GIT_SEED"
 [[ -e "$root/.git" ]] || die "source builds require a Git checkout; use installed tools for release archives"
-[[ "$(git -C "$root" ls-tree HEAD "$path" | cut -d ' ' -f 1)" == 160000 ]] ||
+[[ "$("$SEABIOS_GIT_SEED" -C "$root" ls-tree HEAD "$path" | cut -d ' ' -f 1)" == 160000 ]] ||
     die "missing GRUB source gitlink"
-revision="$(git -C "$root" rev-parse --verify "HEAD:$path")"
+revision="$("$SEABIOS_GIT_SEED" -C "$root" rev-parse --verify "HEAD:$path")"
 [[ ! -L "$src" ]] || die "refusing symlinked GRUB source checkout"
-[[ "$(git -C "$root" ls-files --stage -- "$path")" == "160000 $revision 0"$'\t'"$path" ]] ||
+[[ "$("$SEABIOS_GIT_SEED" -C "$root" ls-files --stage -- "$path")" == "160000 $revision 0"$'\t'"$path" ]] ||
     die "staged GRUB gitlink differs from HEAD; commit it first"
 if [[ ! -e "$src/.git" ]]; then
     [[ "${GRUB_SOURCE_AUTO_INIT:-1}" == 1 ]] ||
         die "initialize $path before an offline build"
-    git -C "$root" submodule update --init --checkout -- "$path"
+    "$SEABIOS_GIT_SEED" -C "$root" submodule update --init --checkout -- "$path"
 fi
-top="$(git -C "$src" rev-parse --show-toplevel)"
+top="$("$SEABIOS_GIT_SEED" -C "$src" rev-parse --show-toplevel)"
 [[ "$(cd "$top" && pwd -P)" == "$(cd "$src" && pwd -P)" ]] ||
     die "GRUB source is not its own checkout"
-current="$(git -C "$src" rev-parse HEAD)"
+current="$("$SEABIOS_GIT_SEED" -C "$src" rev-parse HEAD)"
 if [[ "$current" != "$revision" ]]; then
     [[ "${GRUB_SOURCE_AUTO_INIT:-1}" == 1 ]] ||
         die "GRUB checkout differs from the pinned revision; resolve it before building"
-    [[ -z "$(git -C "$src" status --porcelain --untracked-files=all)" ]] ||
+    [[ -z "$("$SEABIOS_GIT_SEED" -C "$src" status --porcelain --untracked-files=all)" ]] ||
         die "GRUB has local changes; refusing to move its checkout"
-    if git -C "$src" symbolic-ref -q HEAD >/dev/null; then
+    if "$SEABIOS_GIT_SEED" -C "$src" symbolic-ref -q HEAD >/dev/null; then
         die "GRUB is on a development branch; refusing to move its checkout"
     fi
-    if ! git -C "$src" cat-file -e "$revision^{commit}" 2>/dev/null; then
-        git -C "$src" fetch --no-tags --no-recurse-submodules origin "$revision"
+    if ! "$SEABIOS_GIT_SEED" -C "$src" cat-file -e "$revision^{commit}" 2>/dev/null; then
+        "$SEABIOS_GIT_SEED" -C "$src" fetch --no-tags --no-recurse-submodules origin "$revision"
     fi
-    if ! git -C "$src" merge-base --is-ancestor "$current" "$revision" &&
-       [[ "$(git -C "$src" rev-parse --is-shallow-repository)" == true ]]; then
+    if ! "$SEABIOS_GIT_SEED" -C "$src" merge-base --is-ancestor "$current" "$revision" &&
+       [[ "$("$SEABIOS_GIT_SEED" -C "$src" rev-parse --is-shallow-repository)" == true ]]; then
         # Recover enough ancestry to distinguish an older checkout from
         # a divergent or newer local one. Never guess from a shallow clone.
         for deepen in 64 256 1024; do
-            git -C "$src" fetch --deepen="$deepen" --no-tags --no-recurse-submodules origin "$revision"
-            git -C "$src" merge-base --is-ancestor "$current" "$revision" && break
+            "$SEABIOS_GIT_SEED" -C "$src" fetch --deepen="$deepen" --no-tags --no-recurse-submodules origin "$revision"
+            "$SEABIOS_GIT_SEED" -C "$src" merge-base --is-ancestor "$current" "$revision" && break
         done
     fi
-    git -C "$src" merge-base --is-ancestor "$current" "$revision" ||
+    "$SEABIOS_GIT_SEED" -C "$src" merge-base --is-ancestor "$current" "$revision" ||
         die "GRUB checkout differs from the pinned revision (not a fast-forward); preserving it"
-    [[ "$(git -C "$root" rev-parse --verify "HEAD:$path")" == "$revision" &&
-       "$(git -C "$root" ls-files --stage -- "$path")" == "160000 $revision 0"$'\t'"$path" &&
-       "$(git -C "$src" rev-parse HEAD)" == "$current" &&
-       -z "$(git -C "$src" status --porcelain --untracked-files=all)" ]] ||
+    [[ "$("$SEABIOS_GIT_SEED" -C "$root" rev-parse --verify "HEAD:$path")" == "$revision" &&
+       "$("$SEABIOS_GIT_SEED" -C "$root" ls-files --stage -- "$path")" == "160000 $revision 0"$'\t'"$path" &&
+       "$("$SEABIOS_GIT_SEED" -C "$src" rev-parse HEAD)" == "$current" &&
+       -z "$("$SEABIOS_GIT_SEED" -C "$src" status --porcelain --untracked-files=all)" ]] ||
         die "GRUB checkout or pin changed during refresh"
-    git -C "$src" checkout --detach "$revision"
+    "$SEABIOS_GIT_SEED" -C "$src" checkout --detach "$revision"
 fi
-[[ "$(git -C "$src" rev-parse HEAD)" == "$revision" ]] ||
+[[ "$("$SEABIOS_GIT_SEED" -C "$src" rev-parse HEAD)" == "$revision" ]] ||
     die "GRUB checkout differs from the pinned revision; resolve it before building"
 # Git archive deliberately ignores uncommitted files, but refusing dirty
 # tracked sources makes that policy clear rather than silently losing edits.
-[[ -z "$(git -C "$src" status --porcelain --untracked-files=no)" ]] ||
+[[ -z "$("$SEABIOS_GIT_SEED" -C "$src" status --porcelain --untracked-files=no)" ]] ||
     die "GRUB has tracked local edits; commit and update the pin first"
 
 command -v "$make_cmd" >/dev/null || die "GNU Make not found: $make_cmd"
@@ -106,6 +108,15 @@ base="$out/$revision-$key"
 modules=(part_gpt part_msdos fat iso9660 search search_fs_file normal configfile echo efi_gop multiboot multiboot2 reboot halt)
 work="$(mktemp -d "$out/.grub-build.XXXXXX")"
 trap 'rm -rf -- "$work"' EXIT
+# GRUB and gnulib bootstrap call the literal command "git"; route it to
+# the selected executable even if that executable has a different name.
+mkdir "$work/git-bin"
+cat > "$work/git-bin/git" <<'GIT_WRAPPER'
+#!/bin/sh
+exec "$SEABIOS_GIT_SEED" "$@"
+GIT_WRAPPER
+chmod +x "$work/git-bin/git"
+export PATH="$work/git-bin:$PATH"
 usable() {
     local platform="$1" prefix="$2" tool="$2/bin/$1-grub-mkimage" dir="$2/lib/grub/$1"
     [[ -x "$tool" && -f "$dir/moddep.lst" && -f "$prefix/.whp-grub-source" ]] &&
@@ -128,7 +139,7 @@ PY
 prepare_source() {
     [[ -x "$work/source/configure" ]] && return
     mkdir -p "$work/source"
-    git -C "$src" archive --format=tar "$revision" | tar -xf - -C "$work/source"
+    "$SEABIOS_GIT_SEED" -C "$src" archive --format=tar "$revision" | tar -xf - -C "$work/source"
     [[ -x "$work/source/bootstrap" && -x "$work/source/build-aux/whp-configure-toolchain" ]] ||
         die "the pinned fork lacks bootstrap or its LLVM configure frontend"
     (

@@ -5,6 +5,7 @@ on:
       - 'firmware/ct1741/**'
       - '.github/workflows/ct1741.yml'
       - 'scripts/bootstrap-sdcc.sh'
+      - 'seeds/git.sh'
       - 'scripts/test-sdcc-source-init.sh'
       - 'toolchains/sdcc'
       - '.gitmodules'

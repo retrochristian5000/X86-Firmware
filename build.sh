@@ -40,7 +40,9 @@ Clean standalone branches automatically fast-forward from their configured
 Git upstream. Dirty, detached, no-upstream and submodule checkouts are
 not changed. Initialized clean detached dependencies fast-forward to their
 committed gitlinks; unused toolchains remain lazy. Set SEABIOS_AUTO_PULL=0
-for offline or exact-source builds.
+for offline or exact-source builds. SEABIOS_GIT_SEED selects one Git
+executable for source operations; ./seeds/git.sh --check reports the
+validated provider. GIT or WHP_GIT_SEED may supply an existing provider.
 USAGE
 }
 
@@ -62,6 +64,14 @@ case "$mode" in
         test -t 0 && test -t 1 || die "menuconfig requires an interactive terminal; use olddefconfig for scripts" ;;
 esac
 
+# The selected Git path is shared by the updater and its nested processes.
+# Archive-only and explicit no-update builds do not need a Git seed.
+if [ "${SEABIOS_AUTO_PULL-1}" = 1 ] && [ -e .git ]; then
+    SEABIOS_GIT_SEED=$("$root/seeds/git.sh" --print-seed) ||
+        die "Git seed selection failed; set SEABIOS_GIT_SEED or disable automatic updates"
+    export SEABIOS_GIT_SEED
+fi
+
 # Follow the checked-in .gitmodules only for initialized source dependencies.
 # Git's foreach supplies each module's own index gitlink and worktree root.
 # An unused SDCC or GRUB checkout remains lazy; an attached, dirty, newer,
@@ -69,58 +79,57 @@ esac
 refresh_gitlinks() {
     [ "${SEABIOS_AUTO_PULL-1}" = 1 ] || return 0
     [ -e .git ] && [ -f .gitmodules ] || return 0
-    command -v git >/dev/null 2>&1 || die "Git is required for automatic update"
-    gitlink_root=$(git rev-parse --show-toplevel) || die "cannot inspect dependency checkout"
+    gitlink_root=$("$SEABIOS_GIT_SEED" rev-parse --show-toplevel) || die "cannot inspect dependency checkout"
     [ "$(cd "$gitlink_root" && pwd -P)" = "$(pwd -P)" ] ||
         die "Git root does not match the SeaBIOS source directory"
-    git rev-parse --verify HEAD:.gitmodules >/dev/null 2>&1 || return 0
-    if ! git diff --quiet HEAD -- .gitmodules; then
+    "$SEABIOS_GIT_SEED" rev-parse --verify HEAD:.gitmodules >/dev/null 2>&1 || return 0
+    if ! "$SEABIOS_GIT_SEED" diff --quiet HEAD -- .gitmodules; then
         printf '%s\n' "SeaBIOS: locally modified .gitmodules; preserving dependency checkouts." >&2
         return 0
     fi
-    git submodule foreach --quiet '
+    "$SEABIOS_GIT_SEED" submodule foreach --quiet '
         warn() { printf "SeaBIOS: %s: %s\n" "$sm_path" "$*" >&2; }
-        parent=$(git -C "$toplevel" rev-parse HEAD) || exit 1
-        pin=$(git -C "$toplevel" rev-parse --verify "HEAD:$sm_path") || exit 1
-        mode=$(git -C "$toplevel" ls-tree HEAD -- "$sm_path" | cut -d" " -f1)
+        parent=$("$SEABIOS_GIT_SEED" -C "$toplevel" rev-parse HEAD) || exit 1
+        pin=$("$SEABIOS_GIT_SEED" -C "$toplevel" rev-parse --verify "HEAD:$sm_path") || exit 1
+        mode=$("$SEABIOS_GIT_SEED" -C "$toplevel" ls-tree HEAD -- "$sm_path" | cut -d" " -f1)
         if [ "$mode" != 160000 ] || [ "$sha1" != "$pin" ]; then
             warn "staged gitlink differs from HEAD; preserving checkout"
             exit 0
         fi
-        top=$(git rev-parse --show-toplevel) || exit 1
+        top=$("$SEABIOS_GIT_SEED" rev-parse --show-toplevel) || exit 1
         [ "$(cd "$top" && pwd -P)" = "$(pwd -P)" ] || exit 1
-        current=$(git rev-parse HEAD) || exit 1
+        current=$("$SEABIOS_GIT_SEED" rev-parse HEAD) || exit 1
         [ "$current" != "$pin" ] || exit 0
-        changes=$(git status --porcelain --untracked-files=all) || exit 1
-        if [ -n "$changes" ] || git symbolic-ref -q HEAD >/dev/null; then
+        changes=$("$SEABIOS_GIT_SEED" status --porcelain --untracked-files=all) || exit 1
+        if [ -n "$changes" ] || "$SEABIOS_GIT_SEED" symbolic-ref -q HEAD >/dev/null; then
             warn "local changes or development branch; preserving checkout"
             exit 0
         fi
-        if ! git cat-file -e "$pin^{commit}" 2>/dev/null; then
-            git fetch --no-tags --no-recurse-submodules origin "$pin" ||
+        if ! "$SEABIOS_GIT_SEED" cat-file -e "$pin^{commit}" 2>/dev/null; then
+            "$SEABIOS_GIT_SEED" fetch --no-tags --no-recurse-submodules origin "$pin" ||
                 { warn "cannot fetch pinned source; preserving checkout"; exit 0; }
         fi
-        if ! git merge-base --is-ancestor "$current" "$pin" &&
-           ! git merge-base --is-ancestor "$pin" "$current" &&
-           [ "$(git rev-parse --is-shallow-repository)" = true ]; then
+        if ! "$SEABIOS_GIT_SEED" merge-base --is-ancestor "$current" "$pin" &&
+           ! "$SEABIOS_GIT_SEED" merge-base --is-ancestor "$pin" "$current" &&
+           [ "$("$SEABIOS_GIT_SEED" rev-parse --is-shallow-repository)" = true ]; then
             for depth in 64 256 1024; do
-                git fetch --deepen="$depth" --no-tags --no-recurse-submodules origin "$pin" ||
+                "$SEABIOS_GIT_SEED" fetch --deepen="$depth" --no-tags --no-recurse-submodules origin "$pin" ||
                     { warn "cannot deepen pinned history; preserving checkout"; exit 0; }
-                if git merge-base --is-ancestor "$current" "$pin" ||
-                   git merge-base --is-ancestor "$pin" "$current"; then break; fi
+                if "$SEABIOS_GIT_SEED" merge-base --is-ancestor "$current" "$pin" ||
+                   "$SEABIOS_GIT_SEED" merge-base --is-ancestor "$pin" "$current"; then break; fi
             done
         fi
-        if ! git merge-base --is-ancestor "$current" "$pin"; then
+        if ! "$SEABIOS_GIT_SEED" merge-base --is-ancestor "$current" "$pin"; then
             warn "not a proven fast-forward; preserving checkout"
             exit 0
         fi
-        [ "$(git -C "$toplevel" rev-parse HEAD)" = "$parent" ] &&
-        [ "$(git -C "$toplevel" rev-parse ":$sm_path")" = "$pin" ] &&
-        [ "$(git rev-parse HEAD)" = "$current" ] &&
-        [ -z "$(git status --porcelain --untracked-files=all)" ] &&
-        ! git symbolic-ref -q HEAD >/dev/null || exit 1
-        git checkout --detach --no-overwrite-ignore "$pin" || exit 1
-        [ "$(git rev-parse HEAD)" = "$pin" ] || exit 1
+        [ "$("$SEABIOS_GIT_SEED" -C "$toplevel" rev-parse HEAD)" = "$parent" ] &&
+        [ "$("$SEABIOS_GIT_SEED" -C "$toplevel" rev-parse ":$sm_path")" = "$pin" ] &&
+        [ "$("$SEABIOS_GIT_SEED" rev-parse HEAD)" = "$current" ] &&
+        [ -z "$("$SEABIOS_GIT_SEED" status --porcelain --untracked-files=all)" ] &&
+        ! "$SEABIOS_GIT_SEED" symbolic-ref -q HEAD >/dev/null || exit 1
+        "$SEABIOS_GIT_SEED" checkout --detach --no-overwrite-ignore "$pin" || exit 1
+        [ "$("$SEABIOS_GIT_SEED" rev-parse HEAD)" = "$pin" ] || exit 1
         warn "refreshed to committed gitlink $pin"
     ' || die "cannot safely refresh initialized dependency checkouts"
 }
@@ -139,44 +148,43 @@ auto_pull() {
         printf '%s\n' "SeaBIOS: no standalone Git checkout; using existing sources." >&2
         return 0
     fi
-    command -v git >/dev/null 2>&1 || die "Git is required for automatic update; set SEABIOS_AUTO_PULL=0 to use existing sources"
-    git_root=$(git rev-parse --show-toplevel 2>/dev/null) ||
+    git_root=$("$SEABIOS_GIT_SEED" rev-parse --show-toplevel 2>/dev/null) ||
         die "cannot read Git checkout"
     [ "$(cd "$git_root" && pwd -P)" = "$(pwd -P)" ] ||
         die "Git root does not match the SeaBIOS source directory"
-    superproject=$(git rev-parse --show-superproject-working-tree) ||
+    superproject=$("$SEABIOS_GIT_SEED" rev-parse --show-superproject-working-tree) ||
         die "cannot determine Git superproject"
     if [ -n "$superproject" ]; then
         printf '%s\n' "SeaBIOS: preserving superproject's pinned firmware revision." >&2
         return 0
     fi
-    if ! branch=$(git symbolic-ref --quiet --short HEAD); then
+    if ! branch=$("$SEABIOS_GIT_SEED" symbolic-ref --quiet --short HEAD); then
         printf '%s\n' "SeaBIOS: detached HEAD; preserving the selected revision." >&2
         return 0
     fi
-    if ! git rev-parse --verify '@{upstream}' >/dev/null 2>&1; then
+    if ! "$SEABIOS_GIT_SEED" rev-parse --verify '@{upstream}' >/dev/null 2>&1; then
         printf '%s\n' "SeaBIOS: no configured upstream; preserving current branch." >&2
         return 0
     fi
-    changes=$(git status --porcelain --untracked-files=no --ignore-submodules=none) ||
+    changes=$("$SEABIOS_GIT_SEED" status --porcelain --untracked-files=no --ignore-submodules=none) ||
         die "cannot inspect tracked Git changes"
     if [ -n "$changes" ]; then
         printf '%s\n' "SeaBIOS: tracked local changes; skipping automatic update." >&2
         return 0
     fi
 
-    remote=$(git config --get "branch.$branch.remote") || die "missing upstream remote"
-    merge_ref=$(git config --get "branch.$branch.merge") || die "missing upstream ref"
-    old_head=$(git rev-parse HEAD) || die "cannot read current commit"
+    remote=$("$SEABIOS_GIT_SEED" config --get "branch.$branch.remote") || die "missing upstream remote"
+    merge_ref=$("$SEABIOS_GIT_SEED" config --get "branch.$branch.merge") || die "missing upstream ref"
+    old_head=$("$SEABIOS_GIT_SEED" rev-parse HEAD) || die "cannot read current commit"
     printf 'SeaBIOS: checking %s (%s) for a fast-forward update.\n' "$remote" "$merge_ref" >&2
-    git fetch --no-tags --no-recurse-submodules -- "$remote" "$merge_ref" ||
+    "$SEABIOS_GIT_SEED" fetch --no-tags --no-recurse-submodules -- "$remote" "$merge_ref" ||
         die "Git fetch failed; set SEABIOS_AUTO_PULL=0 to intentionally use local sources"
-    new_head=$(git rev-parse --verify 'FETCH_HEAD^{commit}') || die "cannot read fetched commit"
+    new_head=$("$SEABIOS_GIT_SEED" rev-parse --verify 'FETCH_HEAD^{commit}') || die "cannot read fetched commit"
     # This is the fetch+merge equivalent of pull --ff-only, with additional
     # protection for ignored local .config and build files.
-    git -c submodule.recurse=false merge --ff-only --no-autostash --no-overwrite-ignore "$new_head" ||
+    "$SEABIOS_GIT_SEED" -c submodule.recurse=false merge --ff-only --no-autostash --no-overwrite-ignore "$new_head" ||
         die "cannot safely fast-forward; resolve Git state or use SEABIOS_AUTO_PULL=0"
-    if [ "$(git rev-parse HEAD)" != "$old_head" ]; then
+    if [ "$("$SEABIOS_GIT_SEED" rev-parse HEAD)" != "$old_head" ]; then
         refresh_gitlinks
         # The update can replace this script as well. Re-enter the new source
         # exactly once with the same action and arguments.
