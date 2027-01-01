@@ -139,7 +139,7 @@ do_resize:
 			 data);
 
 	while (!done) {
-		key = wgetch(dialog);
+		key = dialog_getch(dialog);
 		switch (key) {
 		case 'E':	/* Exit */
 		case 'e':

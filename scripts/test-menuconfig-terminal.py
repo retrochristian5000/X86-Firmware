@@ -1,0 +1,77 @@
+#!/usr/bin/env python3
+"""Exercise the built native mconf in a real pseudo-terminal."""
+import errno
+import fcntl
+import os
+from pathlib import Path
+import pty
+import select
+import struct
+import subprocess
+import sys
+import termios
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+BINARY = Path(sys.argv[1]).resolve()
+CONFIG = Path(sys.argv[2]).resolve()
+
+
+def environment(term, lines, cols):
+    return dict(os.environ, TERM=term, LINES=str(lines), COLUMNS=str(cols),
+                KCONFIG_CONFIG=str(CONFIG), srctree=str(ROOT), LC_ALL="C")
+
+
+def run_pty(rows, cols, term, env_rows, env_cols, interactive=False):
+    master, slave = pty.openpty()
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+    p = subprocess.Popen([str(BINARY), str(ROOT / "src/Kconfig")],
+                         cwd=ROOT, stdin=slave, stdout=slave, stderr=slave,
+                         env=environment(term, env_rows, env_cols))
+    os.close(slave)
+    data = bytearray()
+    start = time.monotonic()
+    sent = answered = False
+    try:
+        while time.monotonic() - start < 12:
+            if select.select([master], [], [], 0.1)[0]:
+                try:
+                    chunk = os.read(master, 4096)
+                except OSError as exc:
+                    if exc.errno != errno.EIO:
+                        raise
+                    break
+                if not chunk:
+                    break
+                data.extend(chunk)
+            if interactive and not sent and data and time.monotonic() - start > 0.5:
+                os.write(master, b"\t\r")  # Exit button, Terminal carriage return.
+                sent = True
+            if interactive and sent and not answered and b"Do you wish to save" in data:
+                os.write(master, b"n")
+                answered = True
+            if p.poll() is not None:
+                break
+        if p.poll() is None:
+            p.wait(timeout=2)
+        return p.returncode, bytes(data)
+    finally:
+        if p.poll() is None:
+            p.kill()
+            p.wait()
+        os.close(master)
+
+
+# 100x30 actual TTY wins even when Terminal inherited a tiny old geometry.
+rc, output = run_pty(30, 100, "xterm-256color", 6, 12, True)
+assert rc == 0 and b"End of the configuration" in output, (rc, output[-2000:])
+# Conversely, an actual small terminal is not rescued by fake env geometry.
+rc, output = run_pty(10, 40, "xterm-256color", 80, 120)
+assert rc != 0 and b"display is too small" in output, (rc, output[-1000:])
+rc, output = run_pty(30, 100, "whp-nonexistent-terminal", 30, 100)
+assert rc != 0 and b"Unable to initialize terminal" in output, (rc, output[-1000:])
+r = subprocess.run([str(BINARY), str(ROOT / "src/Kconfig")],
+                   cwd=ROOT, env=environment("xterm-256color", 30, 100),
+                   stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
+assert r.returncode != 0 and b"interactive terminal" in r.stderr
+print("SeaBIOS menuconfig: terminal geometry, carriage return, bad TERM and redirection passed")

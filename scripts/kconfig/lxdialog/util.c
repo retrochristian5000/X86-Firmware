@@ -316,7 +316,12 @@ int init_dialog(const char *backtitle)
 {
 	int height, width;
 
-	initscr();		/* Init curses */
+	SCREEN *screen = newterm(NULL, stdout, stdin);
+
+	/* Unlike initscr(), newterm() lets the caller report missing terminfo. */
+	if (!screen)
+		return -1;
+	set_term(screen);
 
 	/* Get current cursor position for signal handler in mconf.c */
 	getyx(stdscr, saved_y, saved_x);
@@ -324,6 +329,7 @@ int init_dialog(const char *backtitle)
 	getmaxyx(stdscr, height, width);
 	if (height < WINDOW_HEIGTH_MIN || width < WINDOW_WIDTH_MIN) {
 		endwin();
+		delscreen(screen);
 		return -ERRDISPLAYTOOSMALL;
 	}
 
@@ -578,6 +584,14 @@ int on_key_esc(WINDOW *win)
 		ungetch(key);
 
 	return -1;
+}
+
+/* Terminal.app and some keypad modes return KEY_ENTER or carriage return
+ * instead of literal LF. Normalize for all five dialog types. */
+int dialog_getch(WINDOW *win)
+{
+	int key = wgetch(win);
+	return key == KEY_ENTER || key == '\r' ? '\n' : key;
 }
 
 /* redraw screen in new size */

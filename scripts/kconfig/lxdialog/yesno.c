@@ -76,7 +76,7 @@ do_resize:
 	print_buttons(dialog, height, width, 0);
 
 	while (key != KEY_ESC) {
-		key = wgetch(dialog);
+		key = dialog_getch(dialog);
 		switch (key) {
 		case 'Y':
 		case 'y':

@@ -280,7 +280,7 @@ do_resize:
 	wrefresh(menu);
 
 	while (key != KEY_ESC) {
-		key = wgetch(menu);
+		key = dialog_getch(menu);
 
 		if (key < 256 && isalpha(key))
 			key = tolower(key);

@@ -18,6 +18,7 @@
 #include <signal.h>
 #include <unistd.h>
 #include <locale.h>
+#include <sys/ioctl.h>
 
 #include "lkc.h"
 #include "lxdialog/dialog.h"
@@ -1013,7 +1014,23 @@ int main(int ac, char **av)
 	bindtextdomain(PACKAGE, LOCALEDIR);
 	textdomain(PACKAGE);
 
-	signal(SIGINT, sig_handler);
+	/* menuconfig is interactive. Avoid ncurses aborting or consuming a
+	 * redirected input stream. The TTY dimensions are more trustworthy
+	 * than inherited LINES/COLUMNS after a Terminal window resize. */
+	if (!isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO)) {
+		fprintf(stderr, "menuconfig requires an interactive terminal; use make olddefconfig for scripts.\n");
+		return 1;
+	}
+#ifdef TIOCGWINSZ
+	{
+		struct winsize size;
+		if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &size) == 0 &&
+		    size.ws_row && size.ws_col) {
+			unsetenv("LINES");
+			unsetenv("COLUMNS");
+		}
+	}
+#endif
 
 	conf_parse(av[1]);
 	conf_read(NULL);
@@ -1024,11 +1041,17 @@ int main(int ac, char **av)
 			single_menu_mode = 1;
 	}
 
-	if (init_dialog(NULL)) {
-		fprintf(stderr, N_("Your display is too small to run Menuconfig!\n"));
-		fprintf(stderr, N_("It must be at least 19 lines by 80 columns.\n"));
+	res = init_dialog(NULL);
+	if (res) {
+		if (res == -ERRDISPLAYTOOSMALL) {
+			fprintf(stderr, N_("Your display is too small to run Menuconfig!\n"));
+			fprintf(stderr, N_("It must be at least 19 lines by 80 columns.\n"));
+		} else {
+			fprintf(stderr, "Unable to initialize terminal (check TERM and terminfo).\n");
+		}
 		return 1;
 	}
+	signal(SIGINT, sig_handler);
 
 	set_config_filename(conf_get_configname());
 	conf_set_message_callback(conf_message_callback);

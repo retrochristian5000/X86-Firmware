@@ -128,10 +128,22 @@ help:
 # lxdialog stuff
 check-lxdialog  := $(srctree)/$(src)/lxdialog/check-lxdialog.sh
 
-# Use recursively expanded variables so we do not call gcc unless
-# we really need to do so. (Do not call gcc as part of make mrproper)
+# Only the graphical terminal frontend needs curses. Select a matched
+# header/library pair once per invocation using the actual host compiler,
+# flags and SDK. The stamp changes only when the selected arguments change.
 ifneq ($(filter menuconfig menuconfig-build,$(MAKECMDGOALS)),)
-HOST_EXTRACFLAGS += $(shell $(CONFIG_SHELL) $(check-lxdialog) -ccflags)
+PYTHON ?= python3
+PKG_CONFIG ?= pkg-config
+curses-config := $(obj)/.whp-curses.mk
+ifneq ($(origin HOST_CURSES_CFLAGS)$(origin HOST_CURSES_LIBS),undefinedundefined)
+curses-override := --override $(HOST_CURSES_CFLAGS) --libs $(HOST_CURSES_LIBS)
+endif
+curses-probe := $(shell PYTHON="$(PYTHON)" $(CONFIG_SHELL) "$(check-lxdialog)" "$(curses-config)" "$(PKG_CONFIG)" $(HOSTCC) $(HOSTCFLAGS) $(HOST_EXTRACFLAGS) --link $(HOSTLDFLAGS) $(HOST_LOADLIBES) $(curses-override) && echo yes)
+ifneq ($(curses-probe),yes)
+$(error SeaBIOS menuconfig curses detection failed)
+endif
+include $(curses-config)
+HOST_EXTRACFLAGS += $(WHP_CURSES_CFLAGS)
 endif
 HOST_EXTRACFLAGS += -DLOCALE
 
@@ -194,14 +206,6 @@ clean-files	+= zconf.tab.c zconf.lex.c zconf.hash.c gconf.glade.h
 clean-files     += mconf qconf gconf nconf
 clean-files     += config.pot linux.pot
 
-# Check that we have the required ncurses stuff installed for lxdialog (menuconfig)
-PHONY += $(obj)/dochecklxdialog
-$(addprefix $(obj)/,$(lxdialog)): $(obj)/dochecklxdialog
-$(obj)/dochecklxdialog:
-	$(Q)$(CONFIG_SHELL) $(check-lxdialog) -check $(HOSTCC) $(HOSTCFLAGS) $(HOST_EXTRACFLAGS) -x c - -x none $(HOSTLOADLIBES_mconf)
-
-always := dochecklxdialog
-
 # Add environment specific flags
 HOST_EXTRACFLAGS += $(shell $(CONFIG_SHELL) $(srctree)/$(src)/check.sh $(HOSTCC) $(HOSTCFLAGS))
 
@@ -219,7 +223,7 @@ HOSTLOADLIBES_gconf	= `pkg-config --libs gtk+-2.0 gmodule-2.0 libglade-2.0`
 HOSTCFLAGS_gconf.o	= `pkg-config --cflags gtk+-2.0 gmodule-2.0 libglade-2.0` \
                           -Wno-missing-prototypes
 
-HOSTLOADLIBES_mconf   = $(shell $(CONFIG_SHELL) $(check-lxdialog) -ldflags $(HOSTCC))
+HOSTLOADLIBES_mconf   = $(WHP_CURSES_LIBS)
 
 HOSTLOADLIBES_nconf	= $(shell \
 				pkg-config --libs menu panel ncurses 2>/dev/null \
@@ -330,6 +334,9 @@ $(obj)/%:: $(src)/%_shipped
 host-cobjs      := $(sort $(foreach m,$(hostprogs-y),$($(m)-objs)))
 host-cobjs      := $(addprefix $(obj)/,$(host-cobjs))
 hostprogs-y     := $(addprefix $(obj)/,$(hostprogs-y))
+ifneq ($(curses-config),)
+$(host-cobjs): $(curses-config)
+endif
 $(host-cobjs) : $(obj)/%.o : $(src)/%.c
 	$(Q)$(HOSTCC) -I$(obj) -I$(srctree)/$(src) $(HOSTCFLAGS) $(HOSTCFLAGS_$(@F)) $(HOST_EXTRACFLAGS) -c -o $@ $<
 $(hostprogs-y) : $(obj)/% : $(host-cobjs)

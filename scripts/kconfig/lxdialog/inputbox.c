@@ -117,7 +117,7 @@ do_resize:
 	wrefresh(dialog);
 
 	while (key != KEY_ESC) {
-		key = wgetch(dialog);
+		key = dialog_getch(dialog);
 
 		if (button == -1) {	/* Input box selected */
 			switch (key) {

@@ -206,7 +206,7 @@ do_resize:
 	doupdate();
 
 	while (key != KEY_ESC) {
-		key = wgetch(dialog);
+		key = dialog_getch(dialog);
 
 		for (i = 0; i < max_choice; i++) {
 			item_set(i + scroll);

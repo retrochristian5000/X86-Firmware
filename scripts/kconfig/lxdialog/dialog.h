@@ -199,6 +199,7 @@ int item_is_tag(char tag);
 /* generic key handlers */
 int on_key_esc(WINDOW *win);
 int on_key_resize(void);
+int dialog_getch(WINDOW *win);
 
 /* minimum (re)size values */
 #define CHECKLIST_HEIGTH_MIN 6	/* For dialog_checklist() */

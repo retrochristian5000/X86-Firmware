@@ -9,6 +9,23 @@ First, [obtain the code](Download.md). SeaBIOS can be compiled for
 several different build targets. It is also possible to configure
 additional compile time options - run **make menuconfig** to do this.
 
+The configuration menu is a native host program, not x86 firmware.
+On macOS it can use the active Apple SDK curses library even when no
+Homebrew ncurses or pkg-config entry exists. Curses packages are
+compile/link-probed as matched header/library pairs; an incompatible
+installed package does not mask a usable SDK. `HOST_CURSES_CFLAGS`
+and `HOST_CURSES_LIBS` explicitly select another pair.
+For example, with Xcode Command Line Tools:
+
+```sh
+make HOSTCC=clang PKG_CONFIG=false menuconfig
+```
+
+Use a Terminal window at least 80 columns by 19 rows. Actual terminal
+dimensions take priority over stale inherited LINES and COLUMNS.
+Return and keypad Enter select consistently. For noninteractive builds,
+`make olddefconfig` does not require curses or a firmware compiler.
+
 Build for QEMU (along with KVM, Xen, and Bochs)
 -----------------------------------------------
 

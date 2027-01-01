@@ -14,6 +14,21 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  menuconfig-darwin:
+    name: Native macOS SDK menuconfig and terminal
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Check matching curses selection with SDK fallback
+        run: python3 scripts/test-menuconfig-curses.py
+      - name: Build native menuconfig without Homebrew curses or firmware compiler
+        run: |
+          make CC=false HOSTCC=clang PKG_CONFIG=false OUT=out-menu/ KCONFIG_CONFIG="$PWD/.config-menu" olddefconfig
+          make CC=false HOSTCC=clang PKG_CONFIG=false OUT=out-menu/ KCONFIG_CONFIG="$PWD/.config-menu" menuconfig-build
+          file out-menu/scripts/kconfig/mconf
+          python3 scripts/test-menuconfig-terminal.py out-menu/scripts/kconfig/mconf .config-menu
+
   darwin-legacy:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -56,8 +71,14 @@ jobs:
             python3 \
             qemu-system-x86
 
+      - name: Check paired host curses selection
+        run: python3 scripts/test-menuconfig-curses.py
+
       - name: Build native menuconfig without a firmware compiler
-        run: make CC=false HOSTCC=cc menuconfig-build
+        run: |
+          make CC=false HOSTCC=cc KCONFIG_CONFIG="$PWD/.config-menu" olddefconfig
+          make CC=false HOSTCC=cc KCONFIG_CONFIG="$PWD/.config-menu" menuconfig-build
+          python3 scripts/test-menuconfig-terminal.py out/scripts/kconfig/mconf .config-menu
 
       - name: Verify Kconfig defaults and round trip
         run: |
