@@ -148,6 +148,7 @@ void mtrr_setup(void);
 // fw/multiboot.c
 void multiboot_preinit(void);
 void multiboot_init(void);
+int multiboot_pci_maxbus(void);
 void multiboot_setup_legacy_irqs(void);
 
 // fw/pciinit.c

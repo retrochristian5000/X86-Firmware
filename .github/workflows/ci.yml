@@ -39,6 +39,7 @@ jobs:
           test -s out/grub-payload/bios.bin.elf
           test -s out/grub-payload/vgabios.bin
           python3 scripts/test-multiboot-handoff.py
+          python3 scripts/test-grub-pci-handoff.py
           python3 scripts/test-multiboot-video.py
           python3 scripts/test-multiboot-keyboard.py
       - name: Verify mock handoffs and real FAT/ISO media generation

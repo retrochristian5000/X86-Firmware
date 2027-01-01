@@ -467,3 +467,35 @@ multiboot_init(void)
 
     multiboot_prepare_vga(mbi);
 }
+
+// Only a real Multiboot launch may consume this optional GRUB hint. The
+// actual PCI enumeration still reads live configuration space and never
+// invents devices from the bitmap.
+static int
+multiboot_pci_bitmap_maxbus(const u8 *record, int size)
+{
+    if (!record || size != 40 || memcmp(record, "WHPB", 4)
+        || record[4] != 1 || record[5] != 40 || record[6] || record[7])
+        return -1;
+    int bus;
+    for (bus = 255; bus >= 0; bus--)
+        if (record[8 + bus / 8] & (1U << (bus % 8)))
+            return bus;
+    return -1;
+}
+
+int
+multiboot_pci_maxbus(void)
+{
+    if (!get_multiboot_info())
+        return -1;
+    struct romfile_s *file = romfile_find("etc/whp-pci-buses");
+    u8 record[40];
+    if (!file || file->size != sizeof(record)
+        || file->copy(file, record, sizeof(record)) != sizeof(record))
+        return -1;
+    int limit = multiboot_pci_bitmap_maxbus(record, sizeof(record));
+    if (limit >= 0)
+        dprintf(1, "Multiboot: PCI segment 0 discovery hint through bus %02x.\n", limit);
+    return limit;
+}

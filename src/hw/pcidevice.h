@@ -63,6 +63,7 @@ struct pci_device_id {
     }
 
 void pci_probe_devices(void);
+void pci_probe_devices_to(int hinted_bus);
 struct pci_device *pci_find_device(u16 vendid, u16 devid);
 struct pci_device *pci_find_class(u16 classid);
 int pci_init_device(const struct pci_device_id *ids

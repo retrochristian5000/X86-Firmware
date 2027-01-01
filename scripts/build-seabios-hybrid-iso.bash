@@ -321,7 +321,7 @@ menuentry "SeaBIOS legacy environment" {
     # EFI GRUB already owns a working GOP framebuffer. Preserve that mode so
     # Multiboot reports its address, pitch, dimensions, bpp, and RGB masks.
     set gfxpayload=keep
-    if multiboot /boot/seabios/seabios-grub.elf; then
+    if multiboot /boot/seabios/seabios-grub.elf whp-seabios-pci; then
         if module /boot/seabios/seabios-grub-vgabios.bin name=vgaroms/whp-grub-framebuffer.rom; then
             boot
         else

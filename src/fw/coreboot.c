@@ -255,7 +255,7 @@ coreboot_platform_setup(void)
 {
     if (!CONFIG_COREBOOT)
         return;
-    pci_probe_devices();
+    pci_probe_devices_to(multiboot_pci_maxbus());
 
     struct cb_memory *cbm = CBMemTable;
     if (!cbm)

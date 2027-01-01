@@ -79,7 +79,8 @@ static void multiboot_prepare_vga(struct multiboot_info *p) {(void)p;vga_calls++
 '''
 module_code = source[source.index("static int\nmbfs_copyfile"):
                      source.index("// SeaVGABIOS")]
-module_code += source[source.index("void\nmultiboot_init(void)"):]
+module_code += source[source.index("void\nmultiboot_init(void)"):
+                      source.index("// Only a real Multiboot launch")]
 tests = r'''
 static struct multiboot_info mbi;
 static struct multiboot_mmap_entry map[3];

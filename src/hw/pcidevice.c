@@ -18,7 +18,7 @@ int MaxPCIBus VARFSEG;
 
 // Find all PCI devices and populate PCIDevices linked list.
 void
-pci_probe_devices(void)
+pci_probe_devices_to(int hinted_bus)
 {
     dprintf(3, "PCI probe\n");
     struct pci_device *busdevs[256];
@@ -26,7 +26,8 @@ pci_probe_devices(void)
     struct hlist_node **pprev = &PCIDevices.first;
     int extraroots = romfile_loadint("etc/extra-pci-roots", 0);
     int bus = -1, lastbus = 0, rootbuses = 0, count=0;
-    while (bus < 0xff && (bus < MaxPCIBus || rootbuses < extraroots)) {
+    while (bus < 0xff && (bus < MaxPCIBus || bus < hinted_bus
+                          || rootbuses < extraroots)) {
         bus++;
         int bdf;
         foreachbdf(bdf, bus) {
@@ -85,6 +86,12 @@ pci_probe_devices(void)
         }
     }
     dprintf(1, "Found %d PCI devices (max PCI bus is %02x)\n", count, MaxPCIBus);
+}
+
+void
+pci_probe_devices(void)
+{
+    pci_probe_devices_to(-1);
 }
 
 // Search for a device with the specified vendor and device ids.
