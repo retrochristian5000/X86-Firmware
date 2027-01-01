@@ -24,12 +24,17 @@ def environment(term, lines, cols):
                 KCONFIG_CONFIG=str(CONFIG), srctree=str(ROOT), LC_ALL="C")
 
 
-def run_pty(rows, cols, term, env_rows, env_cols, interactive=False):
+def run_pty(rows, cols, term, env_rows, env_cols, interactive=False, diagnose=False):
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
-    p = subprocess.Popen([str(BINARY), str(ROOT / "src/Kconfig")],
+    env = environment(term, env_rows, env_cols)
+    if diagnose:
+        env.update(MENUCONFIG_TEXT="ascii", MENUCONFIG_GLYPHS="ascii",
+                   MENUCONFIG_COLOR="mono")
+    arg = "--diagnose" if diagnose else str(ROOT / "src/Kconfig")
+    p = subprocess.Popen([str(BINARY), arg],
                          cwd=ROOT, stdin=slave, stdout=slave, stderr=slave,
-                         env=environment(term, env_rows, env_cols))
+                         env=env)
     os.close(slave)
     data = bytearray()
     start = time.monotonic()
@@ -77,6 +82,17 @@ r = subprocess.run([str(BINARY), str(ROOT / "src/Kconfig")],
                    cwd=ROOT, env=environment("xterm-256color", 30, 100),
                    stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
 assert r.returncode != 0 and b"interactive terminal" in r.stderr
+
+# The diagnosis is available even for a too-small terminal and never
+# opens the user's configuration. The reported mode is the runtime choice.
+before = CONFIG.read_bytes()
+rc, output = run_pty(10, 40, "xterm-256color", 90, 120, diagnose=True)
+assert rc == 0 and b"SeaBIOS menuconfig diagnostics" in output, (rc, output)
+assert b"Runtime provider:" in output and b"10 rows x 40 columns" in output
+assert b"Effective graphics: ASCII" in output
+assert b"Effective text: ASCII replacements" in output
+assert b"Effective color: monochrome" in output
+assert CONFIG.read_bytes() == before
 
 # The save dialog must cancel without destroying the active SCREEN.
 # External SIGINT is delivered while wgetch is blocked, not inside an

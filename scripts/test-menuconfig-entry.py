@@ -171,4 +171,35 @@ os.execvp(cmd[0], cmd + args)
                 p.wait()
             os.close(master)
         assert "POSIX" in log.read_text().splitlines(), "interactive locale was forced to C"
+        # Test the public diagnostic entry point through make and build.sh.
+        original = config.read_bytes()
+        master, slave = pty.openpty()
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
+        p = subprocess.Popen(command("menuconfig-diagnose", f"KCONFIG_CONFIG={relative}"),
+                             cwd=root, env=env, stdin=slave, stdout=slave, stderr=slave)
+        os.close(slave)
+        data = bytearray()
+        try:
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline:
+                if select.select([master], [], [], 0.1)[0]:
+                    try:
+                        chunk = os.read(master, 4096)
+                    except OSError as exc:
+                        if exc.errno != errno.EIO:
+                            raise
+                        break
+                    if not chunk:
+                        break
+                    data.extend(chunk)
+                if p.poll() is not None:
+                    break
+            assert p.wait(timeout=2) == 0 and b"SeaBIOS menuconfig diagnostics" in data, bytes(data[-2000:])
+            assert b"Terminal: 30 rows x 100 columns" in data, bytes(data[-2000:])
+            assert config.read_bytes() == original
+        finally:
+            if p.poll() is None:
+                p.kill()
+                p.wait()
+            os.close(master)
     print("SeaBIOS host-only make entry, config paths, shell and cache checks passed")

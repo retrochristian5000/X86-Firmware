@@ -83,7 +83,7 @@ SRC32SEG=string.c output.c pcibios.c apm.c stacks.c hw/pci.c hw/serialio.c
 DIRS=src src/hw src/fw vgasrc
 
 # Configuration-only commands do not need a working firmware toolchain.
-config-only := $(if $(MAKECMDGOALS),$(if $(filter-out %onfig menuconfig-build help,$(MAKECMDGOALS)),,y))
+config-only := $(if $(MAKECMDGOALS),$(if $(filter-out %onfig menuconfig-build menuconfig-diagnose help,$(MAKECMDGOALS)),,y))
 
 include $(dir $(lastword $(MAKEFILE_LIST)))scripts/cpu-profile.mk
 
@@ -554,7 +554,7 @@ endef
 
 $(OUT)autoconf.h : $(KCONFIG_CONFIG) ; $(call do-kconfig, silentoldconfig)
 $(KCONFIG_CONFIG): src/Kconfig vgasrc/Kconfig ; $(call do-kconfig, olddefconfig)
-KCONFIG_TARGETS := menuconfig menuconfig-build config oldconfig olddefconfig \
+KCONFIG_TARGETS := menuconfig menuconfig-build menuconfig-diagnose config oldconfig olddefconfig \
     oldnoconfig silentoldconfig defconfig savedefconfig listnewconfig \
     allnoconfig allyesconfig allmodconfig alldefconfig randconfig \
     nconfig xconfig gconfig localmodconfig localyesconfig help

@@ -23,8 +23,10 @@ gconfig: $(obj)/gconf
 menuconfig: $(obj)/mconf
 	$< $(Kconfig)
 
-.PHONY: menuconfig-build
+.PHONY: menuconfig-build menuconfig-diagnose
 menuconfig-build: $(obj)/mconf
+menuconfig-diagnose: $(obj)/mconf
+	$< --diagnose
 
 config: $(obj)/conf
 	$< --oldaskconfig $(Kconfig)
@@ -119,7 +121,7 @@ check-lxdialog  := $(srctree)/$(src)/lxdialog/check-lxdialog.sh
 # Only the graphical terminal frontend needs curses. Select a matched
 # header/library pair once per invocation using the actual host compiler,
 # flags and SDK. The stamp changes only when the selected arguments change.
-ifneq ($(filter menuconfig menuconfig-build,$(MAKECMDGOALS)),)
+ifneq ($(filter menuconfig menuconfig-build menuconfig-diagnose,$(MAKECMDGOALS)),)
 PYTHON ?= python3
 PKG_CONFIG ?= pkg-config
 curses-config := $(obj)/.whp-curses.mk
@@ -165,7 +167,7 @@ ifeq ($(MAKECMDGOALS),nconfig)
 	hostprogs-y += nconf
 endif
 
-ifneq ($(filter menuconfig menuconfig-build,$(MAKECMDGOALS)),)
+ifneq ($(filter menuconfig menuconfig-build menuconfig-diagnose,$(MAKECMDGOALS)),)
 	hostprogs-y += mconf
 endif
 

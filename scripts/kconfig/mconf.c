@@ -1030,7 +1030,7 @@ int main(int ac, char **av)
 	struct sigaction action = { 0 };
 
 	if (ac != 2) {
-		fprintf(stderr, "Usage: %s Kconfig\n", av[0]);
+		fprintf(stderr, "Usage: %s Kconfig | --diagnose\n", av[0]);
 		return 1;
 	}
 
@@ -1055,6 +1055,9 @@ int main(int ac, char **av)
 		}
 	}
 #endif
+
+	if (!strcmp(av[1], "--diagnose"))
+		return dialog_diagnose();
 
 	conf_parse(av[1]);
 	conf_read(NULL);

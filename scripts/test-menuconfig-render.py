@@ -89,13 +89,16 @@ with tempfile.TemporaryDirectory() as tmp:
             for theme in ("unknown-theme", "classic", "blackbg", "mono")
             for loc in ("C", utf8)
         ]
-    for mode, terminal, glyph_mode, expected, loc, palette in cases:
+    cases = [(*case, "auto") for case in cases] + [
+        ("unknown-theme", "xterm-256color", "ascii", "ascii", utf8, "normal", "ascii"),
+    ]
+    for mode, terminal, glyph_mode, expected, loc, palette, textmode in cases:
         master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 30, 100, 0, 0))
         env = dict(os.environ, TERM=terminal, MENUCONFIG_COLOR=mode,
-                   MENUCONFIG_GLYPHS=glyph_mode,
+                   MENUCONFIG_GLYPHS=glyph_mode, MENUCONFIG_TEXT=textmode,
                    LINES="30", COLUMNS="100", LC_ALL=loc)
-        if loc != "C" and "-lncursesw" in shlex.split(flags["WHP_CURSES_LIBS"]):
+        if textmode != "ascii" and loc != "C" and "-lncursesw" in shlex.split(flags["WHP_CURSES_LIBS"]):
             env["WHP_TEST_REQUIRE_WIDE"] = "1"
         if terminal.startswith("whp-"):
             env["TERMINFO"] = str(database)

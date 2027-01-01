@@ -68,6 +68,12 @@ case "$1" in -s) echo Darwin;; -m) echo arm64;; esac
         self.assertEqual(self.log.read_text(), "OUT=out/ menuconfig\n")
         self.assertNotEqual(self.run_build("menuconfig").returncode, 0)
 
+    def test_menu_diagnosis_needs_no_cross_tools(self):
+        r = self.run_build("menuconfig-diagnose", interactive=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.log.read_text(), "OUT=out/ menuconfig-diagnose\n")
+        self.assertNotEqual(self.run_build("menuconfig-diagnose").returncode, 0)
+
     def test_missing_cross_and_explicit_prefix(self):
         r = self.run_build("build")
         self.assertNotEqual(r.returncode, 0)

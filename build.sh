@@ -10,9 +10,10 @@ die() {
 
 usage() {
     cat <<'USAGE'
-Usage: ./build.sh [build|menuconfig|configure-build|olddefconfig|update|help] [make options or VAR=value ...]
+Usage: ./build.sh [build|menuconfig|menuconfig-diagnose|configure-build|olddefconfig|update|help] [make options or VAR=value ...]
   build            Build the configured x86 firmware (default).
   menuconfig       Open the native host configuration menu only.
+  menuconfig-diagnose  Report terminal/curses capabilities without reading or saving configuration.
   configure-build  Open menuconfig, then build after it exits successfully.
   olddefconfig     Apply Kconfig defaults without a terminal.
   update           Fast-forward the standalone checkout without building.
@@ -37,7 +38,7 @@ USAGE
 
 mode=build
 case "${1-}" in
-    build|menuconfig|configure-build|olddefconfig|update) mode=$1; shift ;;
+    build|menuconfig|menuconfig-diagnose|configure-build|olddefconfig|update) mode=$1; shift ;;
     help|-h|--help) usage; exit 0 ;;
     ''|-*|*=*) ;;
     *) die "unknown action '$1' (see ./build.sh help)" ;;
@@ -49,7 +50,7 @@ test -f Makefile && test -f src/Kconfig || die "SeaBIOS source tree not found"
 
 # Fail before network access if the requested UI cannot be opened.
 case "$mode" in
-    menuconfig|configure-build)
+    menuconfig|menuconfig-diagnose|configure-build)
         test -t 0 && test -t 1 || die "menuconfig requires an interactive terminal; use olddefconfig for scripts" ;;
 esac
 
@@ -184,6 +185,8 @@ if [ "$mode" = menuconfig ] || [ "$mode" = configure-build ]; then
     test -t 0 && test -t 1 || die "menuconfig requires an interactive terminal; use olddefconfig for scripts"
     "$make_tool" "$@" menuconfig
     [ "$mode" = configure-build ] || exit 0
+elif [ "$mode" = menuconfig-diagnose ]; then
+    exec "$make_tool" "$@" menuconfig-diagnose
 elif [ "$mode" = olddefconfig ]; then
     exec "$make_tool" "$@" olddefconfig
 fi

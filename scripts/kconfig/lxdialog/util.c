@@ -28,6 +28,7 @@
 #include <poll.h>
 #include <termios.h>
 #include <wchar.h>
+#include <locale.h>
 
 #include "dialog.h"
 
@@ -134,7 +135,11 @@ static void text_setup(void)
 	size_t n = wcrtomb(sample, L'\u754c', &state);
 	WINDOW *probe;
 
+	const char *mode = getenv("MENUCONFIG_TEXT");
+
 	unicode_display = false;
+	if (mode && !strcmp(mode, "ascii"))
+		return;
 	if (n == (size_t)-1 || wcwidth(L'\u754c') != 2)
 		return;
 	probe = newwin(1, 8, 0, 0);
@@ -568,7 +573,7 @@ int dialog_refresh(WINDOW *frame, WINDOW *content, WINDOW *focus)
 /*
  * Do some initialization for dialog
  */
-int init_dialog(const char *backtitle)
+static int init_dialog_internal(const char *backtitle, bool require_size)
 {
 	int height, width;
 
@@ -602,7 +607,7 @@ int init_dialog(const char *backtitle)
 
 
 	getmaxyx(stdscr, height, width);
-	if (height < WINDOW_HEIGTH_MIN || width < WINDOW_WIDTH_MIN) {
+	if (require_size && (height < WINDOW_HEIGTH_MIN || width < WINDOW_WIDTH_MIN)) {
 		endwin();
 		delscreen(screen);
 		dialog_screen = NULL;
@@ -622,6 +627,82 @@ int init_dialog(const char *backtitle)
 	}
 	dialog_clear();
 
+	return 0;
+}
+
+int init_dialog(const char *backtitle)
+{
+	return init_dialog_internal(backtitle, true);
+}
+
+static const char *diagnostic_env(const char *name)
+{
+	const char *value = getenv(name);
+
+	return value && *value ? value : "(unset)";
+}
+
+/* Report the active provider and locale without opening any Kconfig file.
+ * Apple Terminal profiles can change encoding, ANSI colors, and ambiguous
+ * character widths without exposing those choices to a child process.
+ * Report what the library actually knows rather than guessing the profile. */
+int dialog_diagnose(void)
+{
+	char version[128] = "unknown";
+	int rows = 0, cols = 0, colors = -1, pairs = -1, ncv = -1;
+	bool graphics = false, utf8 = false, color = false;
+	int error = init_dialog_internal(NULL, false);
+
+	if (!error) {
+#if defined(NCURSES_VERSION) || defined(PDCURSES)
+		snprintf(version, sizeof(version), "%s", curses_version());
+#endif
+		getmaxyx(stdscr, rows, cols);
+#ifdef PDCURSES
+		colors = COLORS;
+		pairs = COLOR_PAIRS;
+#else
+		colors = tigetnum("colors");
+		pairs = tigetnum("pairs");
+		ncv = tigetnum("ncv");
+#endif
+		graphics = glyphs.hline != '-' || glyphs.vline != '|';
+		utf8 = unicode_display;
+		color = color_enabled;
+		end_dialog();
+	}
+	printf("SeaBIOS menuconfig diagnostics\n");
+#ifdef PDCURSES
+	printf("Compile-time provider: PDCursesMod %d (chtype %zu bytes)\n",
+	       PDC_BUILD, sizeof(chtype));
+#elif defined(NCURSES_VERSION)
+	printf("Compile-time provider: ncurses %s (chtype %zu bytes)\n",
+	       NCURSES_VERSION, sizeof(chtype));
+#else
+	printf("Compile-time provider: curses (chtype %zu bytes)\n", sizeof(chtype));
+#endif
+	printf("Runtime provider: %s\n", version);
+	printf("TERM: %s\n", diagnostic_env("TERM"));
+	printf("TERM_PROGRAM: %s\n", diagnostic_env("TERM_PROGRAM"));
+	printf("TERMINFO: %s\n", diagnostic_env("TERMINFO"));
+	printf("TERMINFO_DIRS: %s\n", diagnostic_env("TERMINFO_DIRS"));
+	printf("LC_CTYPE: %s\n", setlocale(LC_CTYPE, NULL));
+	printf("Locale wcwidth: U+2500=%d U+00B7=%d U+754C=%d\n",
+	       wcwidth(L'\u2500'), wcwidth(L'\u00b7'), wcwidth(L'\u754c'));
+	if (error) {
+		printf("Terminal initialization failed; check TERM and its database.\n");
+		return 1;
+	}
+	printf("Terminal: %d rows x %d columns%s\n", rows, cols,
+	       rows < WINDOW_HEIGTH_MIN || cols < WINDOW_WIDTH_MIN ?
+	       " (too small for menuconfig)" : "");
+	printf("Advertised colors: %d, pairs: %d, ncv: %d\n", colors, pairs, ncv);
+	printf("Effective graphics: %s\n", graphics ? "terminal ACS" : "ASCII");
+	printf("Effective text: %s\n", utf8 ? "multibyte" : "ASCII replacements");
+	printf("Effective color: %s\n", color ? "enabled" : "monochrome");
+#ifdef __APPLE__
+	printf("Terminal profile color/font and ambiguous-width settings are not reported by curses.\n");
+#endif
 	return 0;
 }
 

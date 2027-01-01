@@ -91,6 +91,26 @@ too few pairs, the menu falls back to monochrome. To explicitly request
 the monochrome theme use `MENUCONFIG_COLOR=mono ./build.sh menuconfig`.
 The Terminal profile still controls the actual RGB values.
 
+Apple documents profile-specific [text and ANSI color settings](https://support.apple.com/guide/terminal/trmltxt/mac)
+and [terminal type, encoding and keyboard settings](https://support.apple.com/guide/terminal/trmladvn/mac),
+including the option to display East Asian Ambiguous Unicode characters as
+wide. Apple also [builds wide curses without a separate w library suffix](https://github.com/apple-oss-distributions/ncurses/blob/1d2f7b26157890a542d967be0d1236e7a97f8f5b/patches.applied/make.diff).
+Thus the library name alone cannot establish the character ABI. Run the
+read-only terminal capability comparison from the affected Terminal window:
+
+```sh
+./build.sh menuconfig-diagnose
+```
+
+It reports build/runtime curses versions, TERM, locale cell widths, actual
+dimensions and effective graphics/color/text selection. It does not load or
+save a configuration. If Terminal uses ambiguous-wide glyphs or a font with
+unexpected widths, compare the same menu with both ASCII overrides:
+
+```sh
+MENUCONFIG_GLYPHS=ascii MENUCONFIG_TEXT=ascii ./build.sh menuconfig
+```
+
 Terminal fonts are selected by the terminal emulator, not ncurses or the
 firmware. Menuconfig checks the terminal's advertised alternate graphics
 characters and uses printable ASCII for missing mappings. If boxes or

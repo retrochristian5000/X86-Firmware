@@ -213,6 +213,7 @@ int dialog_getch(WINDOW *win);
 #define WINDOW_WIDTH_MIN 80
 
 int init_dialog(const char *backtitle);
+int dialog_diagnose(void);
 void set_dialog_backtitle(const char *backtitle);
 void set_dialog_subtitles(struct subtitle_list *subtitles);
 void end_dialog(void);

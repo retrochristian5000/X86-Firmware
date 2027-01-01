@@ -146,6 +146,8 @@ int main(int argc, char **argv)
 		assert(wide_cells == 1 || wide_cells == 2);
 		if (getenv("WHP_TEST_REQUIRE_WIDE"))
 			assert(wide_cells == 2 && accent_cells == 1);
+		if (getenv("MENUCONFIG_TEXT") && !strcmp(getenv("MENUCONFIG_TEXT"), "ascii"))
+			assert(wide_cells == 1 && accent_cells == 2);
 		assert(dialog_text_next(wide, strlen(wide)) == 3);
 		assert(dialog_text_width(mixed, strlen(mixed)) == wide_cells + 2);
 		assert(dialog_text_width("\t", 1) == 1);
