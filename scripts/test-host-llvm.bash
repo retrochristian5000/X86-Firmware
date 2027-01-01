@@ -7,7 +7,7 @@ trap 'rm -rf "$tmp"' EXIT
 fixture="$tmp/firmware"
 mkdir -p "$fixture"/{scripts,seeds,src,toolchains/llvm-project/llvm}
 cp "$root/scripts/build-host-llvm.bash" "$fixture/scripts/"
-cp "$root/seeds/git.sh" "$fixture/seeds/"
+cp "$root/seeds/git.sh" "$root/seeds/ld.sh" "$root/seeds/ld.py" "$fixture/seeds/"
 cp "$root/scripts/host-sdk.bash" "$root/scripts/resolve-host-sdk.py" "$fixture/scripts/"
 cp "$root/build.sh" "$fixture/"
 chmod +x "$fixture/build.sh"
@@ -25,6 +25,16 @@ cat > "$tmp/cmake" <<'MOCK'
 set -eu
 if [[ "$1" == --version ]]; then echo 'cmake version fixture'; exit; fi
 printf '%s\n' "$*" >> "$TEST_LOG"
+if [[ "$1" == -S ]]; then
+    linker= default=
+    for arg do
+        case "$arg" in
+            -DCMAKE_LINKER=*) linker="${arg#*=}" ;;
+            -DCLANG_DEFAULT_LINKER=*) default="${arg#*=}" ;;
+        esac
+    done
+    [[ -x "$linker" && "$default" == "$linker" ]]
+fi
 if [[ "$1" == --build ]]; then
     # The firmware bootstrap may build compiler dependencies, not extra tools.
     [[ $# == 7 && "$3" == --target && "$4" == clang && "$5" == clang-resource-headers && "$6" == --parallel ]] || {
@@ -50,6 +60,12 @@ unset GRUB_HOST_ARCH
 bin="$(cd "$fixture" && ./build.sh host-llvm "$tmp/output")"
 test -x "$bin/clang"
 test "$bin" = "$(cd "$fixture" && ./build.sh host-llvm "$tmp/output")"
+test "$(wc -l < "$TEST_LOG")" = 2
+# A broken explicit native linker must fail before CMake is invoked.
+if (cd "$fixture" && SEABIOS_LD_SEED=false ./build.sh host-llvm "$tmp/output") >"$tmp/error" 2>&1; then
+    echo "broken native linker accepted" >&2; exit 1
+fi
+grep -Fq "explicit SEABIOS_LD_SEED is unusable" "$tmp/error"
 test "$(wc -l < "$TEST_LOG")" = 2
 grep -Fxq 'targets=clang clang-resource-headers' "$(dirname "$bin")/.whp-host-llvm"
 for option in -DLLVM_ENABLE_PROJECTS=clang -DLLVM_BUILD_TOOLS=OFF \

@@ -406,6 +406,14 @@ SeaBIOS payload build, independently of the native HOSTCC selection.
 This happens before any PATH-based x86 compiler discovery, so an ARM64e
 host does not need an installed x86 cross compiler to enter the build.
 Normal ROM and menuconfig builds remain lazy and do not build LLVM.
+The native linker seed is selected before LLVM configuration. It must
+actually link and run C and C++ through the compiler driver, including
+the selected macOS architecture and SDK. A stable local adapter routes the seed compiler to the same provider;
+the firmware-only Clang records that provider's exact path as its default.
+Set `SEABIOS_LD_SEED=/path/to/ld` to require an explicit native linker,
+or inspect the selection with `./seeds/ld.sh --check`. This never changes
+the x86 ELF `LD` or the GNU cross-compiler prefix.
+
 The native host bootstrap builds only Clang (with its `clang++` driver
 alias), resource headers, and required compiler build-time dependencies.
 It does not build the LLVM archive tools, linker, analysis utilities,

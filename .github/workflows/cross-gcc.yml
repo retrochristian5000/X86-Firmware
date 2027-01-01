@@ -4,6 +4,9 @@ on:
     paths:
       - 'toolchains/llvm-project'
       - 'scripts/build-host-llvm.bash'
+      - 'seeds/ld.sh'
+      - 'seeds/ld.py'
+      - 'scripts/test-host-linker.py'
       - 'scripts/host-sdk.bash'
       - 'scripts/resolve-host-sdk.py'
       - 'scripts/test-host-sdk.py'
@@ -55,6 +58,8 @@ jobs:
           else
             python3 scripts/test-host-sdk.py
           fi
+      - name: Verify native linker selection
+        run: python3 scripts/test-host-linker.py
       - name: Verify launcher, pin and ELF-link fixtures
         if: runner.os == 'Linux'
         run: |

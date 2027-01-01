@@ -56,6 +56,13 @@ source "$root/scripts/host-sdk.bash"
 if [[ "$host_os" == Darwin ]]; then
     arch_args+=("-DCMAKE_OSX_SYSROOT=$SDKROOT")
 fi
+# Resolve a native linker before configuring LLVM. The seed proves that
+# the compiler driver really invokes it and can execute native C/C++.
+native_ld="$("$root/seeds/ld.sh" --cc "$seed_cc" --cxx "$seed_cxx" \
+    --arch "$requested" --prepare "$out/native-linker")" || die "native linker seed failed"
+native_ld_provider="$(cat "$(dirname "$native_ld")/provider.path")" || die "native linker identity is missing"
+[[ -x "$native_ld_provider" ]] || die "native linker provider is unavailable"
+native_ld_flag="$(python3 -c 'import os,shlex,sys; print(shlex.quote("-B" + os.path.dirname(sys.argv[1]) + "/"))' "$native_ld")"
 # Only the host driver and its compiler-generated/resource headers are
 # requested. LLVM_INCLUDE_TOOLS must remain ON: LLVM loads the Clang
 # project from its tools directory, while LLVM_BUILD_TOOLS controls the
@@ -74,10 +81,15 @@ native_profile=(
     -DLLVM_INCLUDE_BENCHMARKS=OFF -DLLVM_INCLUDE_DOCS=OFF
     -DLLVM_ENABLE_ZLIB=OFF -DLLVM_ENABLE_ZSTD=OFF -DLLVM_ENABLE_LIBXML2=OFF
     -DLLVM_ENABLE_LIBEDIT=OFF -DLLVM_ENABLE_LIBPFM=OFF
+    "-DCMAKE_LINKER=$native_ld_provider"
+    "-DCMAKE_EXE_LINKER_FLAGS=$native_ld_flag"
+    "-DCMAKE_SHARED_LINKER_FLAGS=$native_ld_flag"
+    "-DCMAKE_MODULE_LINKER_FLAGS=$native_ld_flag"
+    "-DCLANG_DEFAULT_LINKER=$native_ld_provider"
     -DCLANG_BUILD_TOOLS=OFF -DCLANG_LINKS_TO_CREATE=clang++
     -DCLANG_ENABLE_STATIC_ANALYZER=OFF
 )
-identity="$(printf '%s\n' schema=3 "$pin" "$host_os" "$requested" "$target" "$cmake_cmd" "$ninja_cmd" "$seed_cc" "$seed_cxx" "${SDKROOT-}" "$host_sdk_identity" "${MACOSX_DEPLOYMENT_TARGET-}" \
+identity="$(printf '%s\n' schema=4 "$pin" "$host_os" "$requested" "$target" "$cmake_cmd" "$ninja_cmd" "$seed_cc" "$seed_cxx" "${SDKROOT-}" "$host_sdk_identity" "${MACOSX_DEPLOYMENT_TARGET-}" \
     "${native_profile[@]}" "targets=${native_targets[*]}"; "$seed_cc" --version; "$seed_cxx" --version; "$cmake_cmd" --version; "$ninja_cmd" --version)"
 key="$(printf '%s\n' "$identity" | python3 -c 'import hashlib,sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())')"
 build="$out/$pin-$key"
