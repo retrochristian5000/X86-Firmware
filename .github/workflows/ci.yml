@@ -65,6 +65,8 @@ jobs:
           git submodule update --init --checkout -- toolchains/grub
           sh toolchains/grub/tests/whp_bootstrap_checkout_test.sh
           WHP_TEST_ELF_CC=/usr/bin/clang bash toolchains/grub/tests/whp_efi_cross_target_test.sh
+          WHP_TEST_ELF_CC=/usr/bin/clang bash toolchains/grub/tests/whp_relocatable_link_test.sh
+          WHP_TEST_ELF_CC=/usr/bin/gcc bash toolchains/grub/tests/whp_relocatable_link_test.sh
       - name: Build ISO through the normal menu-selected launcher
         run: |
           printf 'CONFIG_QEMU=y\nCONFIG_GRUB_HYBRID_ISO=y\n' > .config-grub-ci
@@ -82,12 +84,21 @@ jobs:
           grep -Fq 'using validated x86_64-efi' grub-reuse.log
 
   grub-source-arm64e:
-    name: Build x86 EFI GRUB tools on ARM64e macOS
-    runs-on: macos-15
+    name: Build x86 EFI GRUB tools on ${{ matrix.host_arch }} macOS
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - host_arch: arm64
+            runner: macos-15
+          - host_arch: arm64e
+            runner: macos-26
     env:
       SEABIOS_AUTO_PULL: '0'
       GRUB_JOBS: '2'
+      GRUB_HOST_ARCH: ${{ matrix.host_arch }}
       HOMEBREW_NO_AUTO_UPDATE: '1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -111,25 +122,35 @@ jobs:
           ln -s "$lld/ld.lld" "$bin/ld.lld"
           printf 'GRUB_LLVM_BIN=%s\n' "$bin" >> "$GITHUB_ENV"
           printf '%s\n' "$bin" >> "$GITHUB_PATH"
-      - name: Verify native ARM64e compiler and both x86 ELF linkers
+      - name: Verify both x86 ELF linkers independently of native execution
+        run: |
+          git submodule update --init --checkout -- toolchains/grub
+          WHP_TEST_ELF_CC="$GRUB_LLVM_BIN/clang" bash toolchains/grub/tests/whp_efi_cross_target_test.sh
+          WHP_TEST_ELF_CC="$GRUB_LLVM_BIN/clang" bash toolchains/grub/tests/whp_relocatable_link_test.sh
+      - name: Verify native host compiler and execution
         run: |
           test "$(uname -m)" = arm64
           hostcc="$RUNNER_TEMP/grub-host-cc"
-          printf '#!/bin/sh\nexec /usr/bin/clang -arch arm64e "$@"\n' > "$hostcc"
+          printf '#!/bin/sh\nexec /usr/bin/clang -arch %s "$@"\n' "$GRUB_HOST_ARCH" > "$hostcc"
           chmod +x "$hostcc"
           printf 'int main(void) { return 0; }\n' | "$hostcc" -x c - -o "$RUNNER_TEMP/host-probe"
-          test "$(lipo -archs "$RUNNER_TEMP/host-probe")" = arm64e
-          "$RUNNER_TEMP/host-probe"
-          printf 'GRUB_HOST_CC=%s\n' "$hostcc" >> "$GITHUB_ENV"
-          git submodule update --init --checkout -- toolchains/grub
-          WHP_TEST_ELF_CC="$GRUB_LLVM_BIN/clang" bash toolchains/grub/tests/whp_efi_cross_target_test.sh
+          test "$(lipo -archs "$RUNNER_TEMP/host-probe")" = "$GRUB_HOST_ARCH"
+          if "$RUNNER_TEMP/host-probe"; then
+            printf 'GRUB_HOST_CC=%s\n' "$hostcc" >> "$GITHUB_ENV"
+          else
+            status=$?
+            file "$RUNNER_TEMP/host-probe"
+            codesign -dv --verbose=4 "$RUNNER_TEMP/host-probe" 2>&1 || true
+            printf 'Native %s executable failed with status %s; refusing ABI fallback\n' "$GRUB_HOST_ARCH" "$status" >&2
+            exit "$status"
+          fi
       - name: Compile and validate both x86 EFI toolchains
         run: |
           MAKE="$(brew --prefix make)/bin/gmake" ./build.sh grub-tools out/grub-arm64e
           source out/grub-arm64e/tools.env
           test "$GRUB_SOURCE_REVISION" = "$(git rev-parse HEAD:toolchains/grub)"
-          test "$(lipo -archs "$GRUB_I386_MKIMAGE")" = arm64e
-          test "$(lipo -archs "$GRUB_X86_64_MKIMAGE")" = arm64e
+          test "$(lipo -archs "$GRUB_I386_MKIMAGE")" = "$GRUB_HOST_ARCH"
+          test "$(lipo -archs "$GRUB_X86_64_MKIMAGE")" = "$GRUB_HOST_ARCH"
 
   menuconfig-darwin:
     name: Native macOS SDK menuconfig and terminal
