@@ -23,6 +23,7 @@ class UpdateTests(unittest.TestCase):
         self.make = self.work / "fake-make"
         self.env = dict(os.environ, SEABIOS_AUTO_PULL="1", MAKE=str(self.make),
                         MAKE_LOG=str(self.log), GIT_CONFIG_NOSYSTEM="1",
+                        GIT_ALLOW_PROTOCOL="file",
                         GIT_CONFIG_GLOBAL=os.devnull)
         for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
             self.env.pop(name, None)
@@ -158,6 +159,58 @@ cat marker >> "$MAKE_LOG"
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("no configured upstream", r.stderr)
         self.assertEqual(self.git(self.checkout, "rev-parse", "HEAD"), old)
+
+    def test_update_refreshes_initialized_gitlinks_but_not_unused_ones(self):
+        child = self.work / "grub-origin"
+        self.git(self.work, "init", "-q", "--initial-branch=main", str(child))
+        self.identity(child)
+        (child / "source").write_text("old\n")
+        first = self.commit(child, "first")
+        for subpath in ("toolchains/grub", "toolchains/sdcc"):
+            self.git(self.source, "-c", "protocol.file.allow=always",
+                     "submodule", "add", "-q", str(child), subpath)
+        self.commit(self.source, "introduce optional toolchains")
+        self.git(self.source, "push", "-q", "origin", "main")
+        self.assertEqual(self.run_launcher(None, "update").returncode, 0)
+        self.git(self.checkout, "-c", "protocol.file.allow=always",
+                 "submodule", "update", "--init", "--checkout", "toolchains/grub")
+        grub = self.checkout / "toolchains/grub"
+        self.assertEqual(self.git(grub, "rev-parse", "HEAD"), first)
+        (child / "source").write_text("new\n")
+        second = self.commit(child, "second")
+        self.git(self.source / "toolchains/grub", "fetch", "origin", "main")
+        self.git(self.source / "toolchains/grub", "checkout", "-q", "--detach", second)
+        self.commit(self.source, "advance GRUB gitlink")
+        self.git(self.source, "push", "-q", "origin", "main")
+        result = self.run_launcher(None, "update")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.git(grub, "rev-parse", "HEAD"), second, result.stderr)
+        self.assertFalse((self.checkout / "toolchains/sdcc/.git").exists())
+        # An unchanged parent still reconciles stale initialized checkouts.
+        self.git(grub, "checkout", "-q", "--detach", first)
+        result = self.run_launcher(None, "update")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.git(grub, "rev-parse", "HEAD"), second)
+        # Offline updates never move either checkout.
+        self.git(grub, "checkout", "-q", "--detach", first)
+        result = self.run_launcher(None, "update", SEABIOS_AUTO_PULL="0")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.git(grub, "rev-parse", "HEAD"), first)
+        # Staged gitlinks remain distinct from committed gitlinks.
+        self.git(self.checkout, "update-index", "--cacheinfo",
+                 f"160000,{first},toolchains/grub")
+        result = self.run_launcher(None, "update")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.git(grub, "rev-parse", "HEAD"), first)
+        self.git(self.checkout, "update-index", "--cacheinfo",
+                 f"160000,{second},toolchains/grub")
+        # A developer checkout is never silently reset.
+        (grub / "source").write_text("local\n")
+        result = self.run_launcher(None, "update")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((grub / "source").read_text(), "local\n")
+        self.assertEqual(self.git(grub, "rev-parse", "HEAD"), first)
+        self.assertFalse(self.log.exists())
 
     def test_update_only_does_not_require_make(self):
         head = self.advance()
