@@ -470,10 +470,40 @@ matching SeaBIOS ELF/VGA ROM, configuration and content marker. The
 partition and GPT checksums are verified before publishing. This is a
 512-byte-sector x86 UEFI disk image, not a legacy BIOS/MBR bootloader,
 an Apple Silicon boot disk, or a Secure Boot-signed application.
-The builder writes regular image files only, never an actual USB device.
+Image generation writes regular files only; physical delivery is a separate,
+explicitly confirmed step.
 Test the image as a removable disk in an x86 UEFI VM before writing it to
 physical media. Physical boot and compatibility remain hardware-dependent.
 
 References: UEFI GPT disk layout and removable boot selection:
 https://uefi.org/specs/UEFI/2.11/05_GUID_Partition_Table_Format.html
 https://uefi.org/specs/UEFI/2.10_A/03_Boot_Manager.html
+
+
+### File or physical media destination
+
+The new menu setting **Ask whether to write physical USB/optical media
+after building** enables a destination question for each selected image.
+File is the default, and unattended builds always retain files only.
+The original verified ISO/USB image remains available even after physical
+delivery. To deliver an existing image:
+
+    ./build.sh grub-write-usb out/whp-seabios-usb.img
+    ./build.sh grub-burn-iso out/whp-seabios-hybrid.iso
+
+Both require an interactive terminal and an exact target confirmation.
+USB delivery lists eligible whole external USB disks (macOS or Linux);
+it rejects internal devices, partitions, unknown/non-512-byte sector
+geometry and other unsafe destinations. Linux volumes must be unmounted
+first. macOS requests a normal unmount only after confirmation. The GPT
+backup is relocated to the disk's actual final sector, and the written
+ranges are read back and checked. The remaining disk area is not securely
+erased. The operation destroys the old partition map and may destroy
+existing data. No automatic privilege escalation is attempted.
+
+Optical delivery lists actual optical drives and accepts a selected
+burner: macOS uses the native hdiutil device list and verified burn,
+Linux uses xorriso with blank-media admission and byte readback. CD-R,
+DVD and BD support depends on the drive and inserted blank media; no
+erase/format option is issued. The caller must provide suitable media.
+No physical media is automatically selected or used during CI.

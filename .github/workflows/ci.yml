@@ -43,6 +43,8 @@ jobs:
           python3 scripts/test-multiboot-video.py
           python3 scripts/test-multiboot-keyboard.py
           python3 scripts/test-usb-legacy-handoff.py
+      - name: Verify physical media writer safeguards without devices
+        run: python3 scripts/test-write-grub-media.py
       - name: Verify mock handoffs and real FAT/ISO/USB media generation
         run: WHP_ISO_TEST_AUTO_BUILD=1 WHP_ISO_TEST_REAL_TOOLS=1 bash scripts/test-grub-iso.bash
 

@@ -10,7 +10,7 @@ die() {
 
 usage() {
     cat <<'USAGE'
-Usage: ./build.sh [build|menuconfig|menuconfig-diagnose|configure-build|olddefconfig|grub-payload|grub-tools|host-bash|host-llvm|cross-gcc|grub-iso|grub-usb|grub-media|update|help] [make options or VAR=value ...]
+Usage: ./build.sh [build|menuconfig|menuconfig-diagnose|configure-build|olddefconfig|grub-payload|grub-tools|host-bash|host-llvm|cross-gcc|grub-iso|grub-usb|grub-media|grub-write-usb|grub-burn-iso|update|help] [make options or VAR=value ...]
   build            Build the configured x86 firmware (default).
   menuconfig       Open the native host configuration menu only.
   menuconfig-diagnose  Report terminal/curses capabilities without reading or saving configuration.
@@ -24,6 +24,8 @@ Usage: ./build.sh [build|menuconfig|menuconfig-diagnose|configure-build|olddefco
   grub-iso         Assemble a dual-UEFI ISO from TOOL_CONFIG PAYLOAD OUTPUT_ISO.
   grub-usb         Assemble a raw GPT USB disk from TOOL_CONFIG PAYLOAD OUTPUT_IMG.
   grub-media       Assemble both from TOOL_CONFIG PAYLOAD OUTPUT_ISO OUTPUT_IMG.
+  grub-write-usb   Interactively write a generated disk image: IMAGE [DEVICE].
+  grub-burn-iso    Interactively burn a generated ISO: IMAGE [OPTICAL_DEVICE].
   update           Fast-forward the standalone checkout without building.
   help             Show this help without needing any build tools.
 
@@ -56,7 +58,7 @@ USAGE
 
 mode=build
 case "${1-}" in
-    build|menuconfig|menuconfig-diagnose|configure-build|olddefconfig|grub-payload|grub-tools|host-bash|host-llvm|cross-gcc|grub-iso|grub-usb|grub-media|update) mode=$1; shift ;;
+    build|menuconfig|menuconfig-diagnose|configure-build|olddefconfig|grub-payload|grub-tools|host-bash|host-llvm|cross-gcc|grub-iso|grub-usb|grub-media|grub-write-usb|grub-burn-iso|update) mode=$1; shift ;;
     help|-h|--help) usage; exit 0 ;;
     ''|-*|*=*) ;;
     *) die "unknown action '$1' (see ./build.sh help)" ;;
@@ -223,6 +225,11 @@ case "$mode" in
     grub-media)
         [ "$#" -eq 4 ] || die "grub-media needs TOOL_CONFIG PAYLOAD OUTPUT_ISO OUTPUT_IMG"
         exec "$root/seeds/bash.sh" "$root/scripts/build-seabios-hybrid-iso.bash" --both "$@" ;;
+    grub-write-usb|grub-burn-iso)
+        [ "$#" -eq 1 ] || [ "$#" -eq 2 ] || die "$mode needs IMAGE [DEVICE]"
+        [ -t 0 ] && [ -t 1 ] || die "physical media delivery requires an interactive terminal"
+        if [ "$mode" = grub-write-usb ]; then kind=usb; else kind=optical; fi
+        exec "${PYTHON-python3}" "$root/scripts/write-grub-media.py" "$kind" "$@" ;;
 esac
 
 is_gnu_make() {
@@ -457,6 +464,22 @@ if [ "$want_iso" = 1 ] || [ "$want_usb" = 1 ]; then
     fi
     SEABIOS_VGABIOS="${grub_out}vgabios.bin" SEABIOS_AUTO_PULL=0 \
         "$root/build.sh" "$@"
+    if grep -qx 'CONFIG_GRUB_MEDIA_DESTINATION_PROMPT=y' "$selected_config"; then
+        if [ -t 0 ] && [ -t 1 ]; then
+            if [ "$want_iso" = 1 ]; then
+                printf 'ISO destination: [f]ile (default), [d]isc? '
+                IFS= read -r answer || answer=f
+                case "$answer" in d|disc) SEABIOS_AUTO_PULL=0 "$root/build.sh" grub-burn-iso "$iso" ;; esac
+            fi
+            if [ "$want_usb" = 1 ]; then
+                printf 'USB destination: [f]ile (default), [d]isk? '
+                IFS= read -r answer || answer=f
+                case "$answer" in d|disk) SEABIOS_AUTO_PULL=0 "$root/build.sh" grub-write-usb "$usb" ;; esac
+            fi
+        else
+            printf '%s\n' 'SeaBIOS: noninteractive build; retaining image files only.'
+        fi
+    fi
     exit 0
 fi
 

@@ -48,6 +48,16 @@ endchoice
             the ISO to build both using the same payload and GRUB tools.
             The image is a regular file; this never writes a physical disk.
 
+    config GRUB_MEDIA_DESTINATION_PROMPT
+        bool "Ask whether to write physical USB/optical media after building"
+        depends on GRUB_HYBRID_ISO || GRUB_USB_DISK
+        default n
+        help
+            Keep the validated output file, then offer a physical-media
+            destination in an interactive terminal. Device selection and
+            explicit confirmation are required for every write. Unattended
+            builds retain only image files.
+
     config QEMU_HARDWARE
         bool "Support hardware found on emulators (QEMU/Xen/KVM/Bochs)" if !QEMU
         default n
